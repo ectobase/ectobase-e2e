@@ -1,0 +1,93 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package harness
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Verbose makes Run log every command it runs (E2E_VERBOSE=1).
+var Verbose = os.Getenv("E2E_VERBOSE") == "1"
+
+// Cmd is a command to run.
+type Cmd struct {
+	Name string
+	Args []string
+	// Dir is the working directory; "" is the current one.
+	Dir string
+	// Stdin is the standard input; nil is none.
+	Stdin io.Reader
+	// Env is added to the process's environment.
+	Env []string
+}
+
+func (c Cmd) String() string { return strings.Join(append([]string{c.Name}, c.Args...), " ") }
+
+// Run runs c and returns its standard output, also when it fails; the
+// error of a failure names the command and carries its standard error.
+func (c Cmd) Run(ctx context.Context) (string, error) {
+	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
+	cmd.Dir = c.Dir
+	cmd.Stdin = c.Stdin
+	if len(c.Env) > 0 {
+		cmd.Env = append(os.Environ(), c.Env...)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if Verbose {
+		log.Printf("+ %s", c)
+	}
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), &CmdError{Cmd: c.String(), Err: err, Stderr: strings.TrimSpace(stderr.String())}
+	}
+	return stdout.String(), nil
+}
+
+// Run runs name with args (see Cmd.Run).
+func Run(ctx context.Context, name string, args ...string) (string, error) {
+	return Cmd{Name: name, Args: args}.Run(ctx)
+}
+
+// CmdError is a command that failed.
+type CmdError struct {
+	Cmd    string
+	Err    error
+	Stderr string
+}
+
+func (e *CmdError) Error() string {
+	if e.Stderr == "" {
+		return fmt.Sprintf("%s: %v", e.Cmd, e.Err)
+	}
+	return fmt.Sprintf("%s: %v: %s", e.Cmd, e.Err, e.Stderr)
+}
+
+func (e *CmdError) Unwrap() error { return e.Err }
+
+// ExitCode is the exit status of the command err comes from, or -1 when
+// it did not exit (it did not start, or a signal killed it).
+func ExitCode(err error) int {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return -1
+}
+
+// Stderr is the standard error of the command err comes from, or "".
+func Stderr(err error) string {
+	var ce *CmdError
+	if errors.As(err, &ce) {
+		return ce.Stderr
+	}
+	return ""
+}
