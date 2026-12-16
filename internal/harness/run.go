@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -36,6 +37,9 @@ type Cmd struct {
 	Stdin io.Reader
 	// Env is added to the process's environment.
 	Env []string
+	// ShowStderr also copies standard error, as it comes, to the harness's
+	// own when E2E_VERBOSE=1 (nix's build log).
+	ShowStderr bool
 }
 
 func (c Cmd) String() string { return strings.Join(append([]string{c.Name}, c.Args...), " ") }
@@ -46,12 +50,31 @@ func (c Cmd) Run(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Stdin = c.Stdin
+	// A process group of its own: a terminal's ^C goes to the harness
+	// only, which then ends its commands through their contexts, while
+	// Down's commands run on. Pdeathsig kills the command when the harness
+	// dies (strictly: when the OS thread that started it ends; the Go
+	// runtime ends a thread only when a goroutine locked to it with
+	// runtime.LockOSThread exits, which the harness never does).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	// The end of the context interrupts the whole group (SIGINT, as a ^C
+	// would); waitDelay later, the command is killed and its pipes closed.
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 	cmd.WaitDelay = waitDelay
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if Verbose && c.ShowStderr {
+		cmd.Stderr = io.MultiWriter(&stderr, os.Stderr)
+	}
 	if Verbose {
 		log.Printf("+ %s", c)
 	}

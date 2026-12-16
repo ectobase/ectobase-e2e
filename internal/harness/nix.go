@@ -10,7 +10,9 @@ import (
 )
 
 // Nix builds and evaluates the flake's outputs. Every call carries
-// E2E_NIX_FLAGS (make LOCAL=1: --override-input <input> git+file://…).
+// E2E_NIX_FLAGS (make LOCAL=1: --override-input <input> git+file://…);
+// with E2E_VERBOSE=1 their standard error (the build log) shows as it
+// comes.
 type Nix struct {
 	Repo  string
 	Flags []string
@@ -25,7 +27,7 @@ func NewNix(repo string) *Nix {
 
 func (n *Nix) nix(ctx context.Context, verb string, args ...string) (string, error) {
 	all := append(append([]string{verb}, n.Flags...), args...)
-	return Cmd{Name: "nix", Args: all, Dir: n.Repo}.Run(ctx)
+	return Cmd{Name: "nix", Args: all, Dir: n.Repo, ShowStderr: true}.Run(ctx)
 }
 
 // Build builds the outputs attrs (in one call, so Nix builds them in

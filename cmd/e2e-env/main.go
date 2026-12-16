@@ -49,10 +49,16 @@ func run() int {
 		err = harness.Preflight(ctx, repo)
 	case "up":
 		if _, err = harness.Up(ctx, repo); err != nil && !errors.Is(err, harness.ErrPreflight) && os.Getenv("E2E_KEEP_ON_FAILURE") != "1" {
-			log.Printf("%v\nremoving what up made (E2E_KEEP_ON_FAILURE=1 keeps it)", err)
+			log.Print(err)
+			if ctx.Err() != nil {
+				log.Print("interrupted; cleaning up (Down runs to its end; further interrupts are ignored)")
+			}
+			log.Print("removing what up made (E2E_KEEP_ON_FAILURE=1 keeps it)")
 			if derr := down(repo); derr != nil {
 				log.Print(derr)
 			}
+			log.Print("up: failed")
+			return 1
 		}
 	case "down":
 		err = down(repo)
@@ -69,7 +75,8 @@ func run() int {
 }
 
 // down runs Down on a context of its own: an interrupt must not stop the
-// cleanup.
+// cleanup. Its commands run in process groups of their own (harness.Run),
+// so a terminal's ^C does not reach them either.
 func down(repo string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()

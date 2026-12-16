@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -76,5 +78,21 @@ func TestRunReturnsOnCancelDespiteAGrandchild(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Run = %v; want an error carrying context.DeadlineExceeded", err)
+	}
+}
+
+// A command runs in a process group of its own (a terminal's second ^C
+// does not reach it), and the end of its context interrupts the whole
+// group with SIGINT, which a command can handle.
+func TestRunInterruptsItsOwnProcessGroup(t *testing.T) {
+	out, err := Run(t.Context(), "sh", "-c", `set -- $(cat /proc/$$/stat); echo $5`)
+	if err != nil || strings.TrimSpace(out) == strconv.Itoa(syscall.Getpgrp()) {
+		t.Errorf("the command's process group = %q, %v; want one of its own, not %d", out, err, syscall.Getpgrp())
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	out, err = Run(ctx, "sh", "-c", `trap 'echo interrupted; exit 7' INT; sleep 5; echo not interrupted`)
+	if out != "interrupted\n" || ExitCode(err) != 7 {
+		t.Errorf("Run of a command that handles SIGINT = %q, %v; want it interrupted (status 7)", out, err)
 	}
 }
