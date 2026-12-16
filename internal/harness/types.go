@@ -162,7 +162,8 @@ type EnforcerStatus struct {
 }
 
 // Enforced reports whether every enforcer the Fence names reported
-// Enforced.
+// Enforced. A Fence that names no enforcers is not Enforced: it returns
+// false, so a Fence read before its spec is complete never passes.
 func (f Fence) Enforced() bool {
 	for _, name := range f.Spec.Enforcers {
 		ok := false
