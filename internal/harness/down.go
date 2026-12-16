@@ -1,0 +1,211 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+// machineGrace bounds Down's wait for the Machines' deletion.
+const machineGrace = 5 * time.Minute
+
+// Down removes what the suite makes: after a run, after a failed or
+// interrupted Up, and without a state directory (it then removes the
+// suite's clusters and containers by name and label). In order:
+//  1. the Machines, gracefully, while central answers (best effort);
+//  2. on every running host: the VM and relay units (systemd stops
+//     cloud-hypervisor's slice) and the evpn devices (best effort);
+//  3. the kind clusters;
+//  4. the krbd mappings of the suite's pool, forced (they are the host
+//     kernel's and outlive the nodes);
+//  5. the labelled containers (Ceph, the registry);
+//  6. the Docker images this run loaded.
+//
+// It succeeds when the host is clean afterwards (VerifyClean), and only
+// then removes the state directory.
+func Down(ctx context.Context, repo string) error {
+	e, _, err := LoadEnv(repo)
+	if err != nil {
+		log.Printf("down: %v; going on without the state", err)
+		e = &Env{Dir: StateDir(repo), Repo: repo}
+		e.init()
+	}
+	n := NewNix(repo)
+	images := slices.Clone(e.LoadedImages)
+	var errs []error
+	step := func(name string, mustWork bool, f func() error) {
+		log.Printf("down: %s", name)
+		if err := f(); err != nil {
+			log.Printf("down: %s: %v", name, err)
+			if mustWork {
+				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			}
+		}
+	}
+	step("machines", false, func() error { return deleteMachines(ctx, e) })
+	step("hosts", false, func() error { return cleanHosts(ctx) })
+	step("clusters", true, func() error { return deleteClusters(ctx, e) })
+	step("krbd mappings", true, func() error { return UnmapSuiteRBD(ctx, e, n) })
+	step("containers", true, func() error { return removeContainers(ctx) })
+	step("images", true, func() error { return removeImages(ctx, e) })
+	images = append(images, e.LoadedImages...)
+	if err := VerifyClean(ctx, images); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	if err := os.RemoveAll(e.Dir); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		log.Printf("down: the host is clean")
+	}
+	return errors.Join(errs...)
+}
+
+// deleteMachines deletes the tenant's Machines and waits until they are
+// gone: their hosts unstage their volumes and detach their interfaces.
+func deleteMachines(ctx context.Context, e *Env) error {
+	if !exists(e.Kubeconfig(CentralCluster)) || !containerRunning(ctx, ControlPlane(CentralCluster)) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, machineGrace)
+	defer cancel()
+	if _, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "delete", "machines.compute.ectobase.dev", "--all", "--wait=false"); err != nil {
+		if IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	return Wait(ctx, machineGrace, 5*time.Second, "the Machines' deletion", func(ctx context.Context) (bool, error) {
+		out, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "get", "machines.compute.ectobase.dev", "-o", "name")
+		return err == nil && strings.TrimSpace(out) == "", err
+	})
+}
+
+// cleanHosts stops every VM and relay unit (cloud-hypervisor's slice) and
+// deletes the evpn devices on each running host.
+func cleanHosts(ctx context.Context) error {
+	var errs []error
+	for _, node := range AllWorkers() {
+		if !containerRunning(ctx, node) {
+			continue
+		}
+		if _, err := Run(ctx, "docker", "exec", node, "systemctl", "stop", "ectobase-vms.slice"); err != nil && !strings.Contains(Stderr(err), "not loaded") {
+			errs = append(errs, err)
+		}
+		out, err := Run(ctx, "docker", "exec", node, "ip", "-o", "link", "show")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, l := range ParseLinkNames(out) {
+			if !IsEctobaseLink(l) {
+				continue
+			}
+			if _, err := Run(ctx, "docker", "exec", node, "ip", "link", "del", l); err != nil && !strings.Contains(Stderr(err), "Cannot find device") {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func deleteClusters(ctx context.Context, e *Env) error {
+	var errs []error
+	for _, c := range Clusters {
+		args := []string{"delete", "cluster", "--name", c}
+		if exists(e.Kubeconfig(c)) {
+			args = append(args, "--kubeconfig", e.Kubeconfig(c))
+		}
+		if _, err := Run(ctx, "kind", args...); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func removeContainers(ctx context.Context) error {
+	out, err := Run(ctx, "docker", "ps", "-aq", "--filter", "label="+ContainerLabel)
+	if err != nil {
+		return err
+	}
+	ids := strings.Fields(out)
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err = Run(ctx, "docker", append([]string{"rm", "-f", "-v"}, ids...)...)
+	return err
+}
+
+func removeImages(ctx context.Context, e *Env) error {
+	var errs []error
+	var left []string
+	for _, ref := range e.LoadedImages {
+		if _, err := Run(ctx, "docker", "image", "rm", ref); err != nil && !strings.Contains(Stderr(err), "No such image") {
+			errs = append(errs, err)
+			left = append(left, ref)
+		}
+	}
+	e.LoadedImages = left
+	if exists(e.Dir) {
+		if err := e.Save(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// containerRunning reports whether Docker runs a container of that name.
+func containerRunning(ctx context.Context, name string) bool {
+	out, err := Run(ctx, "docker", "inspect", "--format", "{{.State.Running}}", name)
+	return err == nil && strings.TrimSpace(out) == "true"
+}
+
+// VerifyClean checks that nothing of the suite is left: no cluster of the
+// suite, no labelled container, no krbd mapping of the suite's pool, no
+// evpn-named device in the host's network namespace, none of images.
+func VerifyClean(ctx context.Context, images []string) error {
+	var p []string
+	out, err := Run(ctx, "kind", "get", "clusters")
+	if err != nil {
+		p = append(p, fmt.Sprintf("kind get clusters: %v", err))
+	}
+	for _, c := range Clusters {
+		if slices.Contains(strings.Fields(out), c) {
+			p = append(p, "kind cluster "+c)
+		}
+	}
+	if out, err := Run(ctx, "docker", "ps", "-a", "--filter", "label="+ContainerLabel, "--format", "{{.Names}}"); err != nil {
+		p = append(p, fmt.Sprintf("docker ps: %v", err))
+	} else if names := strings.Fields(out); len(names) > 0 {
+		p = append(p, "containers "+strings.Join(names, ", "))
+	}
+	if ms, err := ListRBDMappings("/sys"); err != nil {
+		p = append(p, fmt.Sprintf("krbd mappings: %v", err))
+	} else {
+		for _, m := range SuiteMappings(ms) {
+			p = append(p, fmt.Sprintf("krbd mapping rbd%s (pool %s, image %s)", m.ID, m.Pool, m.Image))
+		}
+	}
+	if links, err := HostLinks("/sys"); err != nil {
+		p = append(p, fmt.Sprintf("network devices: %v", err))
+	} else if len(links) > 0 {
+		p = append(p, "network devices "+strings.Join(links, ", "))
+	}
+	for _, ref := range images {
+		if _, err := Run(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref); err == nil {
+			p = append(p, "Docker image "+ref)
+		}
+	}
+	if len(p) > 0 {
+		return fmt.Errorf("the host is not clean; hack/cleanup-host.sh removes what is left:\n  - %s", strings.Join(p, "\n  - "))
+	}
+	return nil
+}
