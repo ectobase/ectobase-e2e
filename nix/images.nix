@@ -39,6 +39,9 @@ in
     config = {
       Entrypoint = [ "${pkgs.distribution}/bin/registry" "serve" "/etc/registry/config.yml" ];
       ExposedPorts = { "5000/tcp" = { }; };
+      # distribution 3 exports OpenTelemetry traces by default, and logs
+      # every failed export.
+      Env = [ "OTEL_TRACES_EXPORTER=none" ];
     };
   };
 }
