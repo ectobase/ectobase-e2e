@@ -1,0 +1,125 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package harness
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// StaleClusters returns the names among `kind get clusters`' lines that
+// start with ClusterPrefix: the suite's, or another ectobase run's (core's
+// kind smoke), which would compete for the host.
+func StaleClusters(kindGetClusters string) []string {
+	var out []string
+	for _, l := range strings.Split(kindGetClusters, "\n") {
+		if l = strings.TrimSpace(l); strings.HasPrefix(l, ClusterPrefix) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// ectobaseLink matches the evpn agent's devices (provider-evpn
+// docs/operations.md, "Devices"): br-<vni> and vx-<vni> with a VNI of at
+// most 5 digits, and the taps, ecto<11 hex digits>. Docker's network
+// bridges, br-<12 hex digits>, do not match.
+var ectobaseLink = regexp.MustCompile(`^(br-[0-9]{1,5}|vx-[0-9]{1,5}|ecto[0-9a-f]{11})$`)
+
+// IsEctobaseLink reports whether a network device is named like the evpn
+// agent's.
+func IsEctobaseLink(name string) bool { return ectobaseLink.MatchString(name) }
+
+// ParseLinkNames returns the device names of `ip -o link show` output
+// ("<index>: <name>[@<peer>]: <flags> …", one device per line).
+func ParseLinkNames(out string) []string {
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		i := strings.Index(line, ": ")
+		if i < 0 {
+			continue
+		}
+		rest := line[i+2:]
+		j := strings.Index(rest, ":")
+		if j < 0 {
+			continue
+		}
+		name, _, _ := strings.Cut(rest[:j], "@")
+		names = append(names, name)
+	}
+	return names
+}
+
+// HostLinks returns the evpn-named devices of this process's network
+// namespace, from sysfs (normally "/sys"), sorted.
+func HostLinks(sysfs string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(sysfs, "class", "net"))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if IsEctobaseLink(e.Name()) {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// RBDMapping is a krbd mapping, from the world-readable attributes of
+// /sys/bus/rbd/devices/<id> (config_info, which names the client, is
+// root's only).
+type RBDMapping struct {
+	ID, Pool, Namespace, Image, ClientID string
+}
+
+// ListRBDMappings lists the host's krbd mappings under sysfs (normally
+// "/sys"), by id; none when rbd is not loaded. krbd mappings are global:
+// every kind node's mappings are the host's.
+func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
+	dir := filepath.Join(sysfs, "bus", "rbd", "devices")
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	read := func(id, attr string) string {
+		b, err := os.ReadFile(filepath.Join(dir, id, attr))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(b))
+	}
+	var out []RBDMapping
+	for _, e := range entries {
+		id := e.Name()
+		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id")})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, _ := strconv.Atoi(out[i].ID)
+		b, _ := strconv.Atoi(out[j].ID)
+		return a < b
+	})
+	return out, nil
+}
+
+// SuiteMappings are the mappings of the suite's Ceph pool.
+func SuiteMappings(ms []RBDMapping) []RBDMapping {
+	var out []RBDMapping
+	for _, m := range ms {
+		if m.Pool == CephPool {
+			out = append(out, m)
+		}
+	}
+	return out
+}
