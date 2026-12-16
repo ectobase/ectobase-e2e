@@ -17,12 +17,18 @@ import (
 var Tools = []string{"docker", "kind", "kubectl", "helm", "nix", "go", "oras"}
 
 // MinFreeGiB is the free space the preflight wants on the filesystems of
-// Docker's root and /nix/store: E2E_MIN_FREE_GIB, 15 by default.
-func MinFreeGiB() uint64 {
-	if n, err := strconv.ParseUint(os.Getenv("E2E_MIN_FREE_GIB"), 10, 64); err == nil {
-		return n
+// Docker's root and /nix/store: E2E_MIN_FREE_GIB, 15 when unset. A value
+// that is not a whole number of GiB is an error, not the default.
+func MinFreeGiB() (uint64, error) {
+	v := os.Getenv("E2E_MIN_FREE_GIB")
+	if v == "" {
+		return 15, nil
 	}
-	return 15
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("E2E_MIN_FREE_GIB=%q is not a whole number of GiB", v)
+	}
+	return n, nil
 }
 
 // Preflight checks the host and refuses stale state. It reports every
@@ -48,8 +54,10 @@ func Preflight(ctx context.Context, repo string) error {
 	} else {
 		root, ps := CheckDockerInfo(strings.TrimSpace(out))
 		problems = append(problems, ps...)
-		if root != "" {
-			problems = append(problems, FreeSpace(MinFreeGiB(), root, "/nix/store")...)
+		if minGiB, err := MinFreeGiB(); err != nil {
+			problems = append(problems, err.Error())
+		} else if root != "" {
+			problems = append(problems, FreeSpace(minGiB, root, "/nix/store")...)
 		}
 	}
 	problems = append(problems, StaleState(ctx, repo)...)
@@ -60,9 +68,10 @@ func Preflight(ctx context.Context, repo string) error {
 }
 
 // CheckDockerInfo checks `docker info`'s "<cgroup version>|<security
-// options as JSON>|<root dir>": rootful Docker (privileged containers with
-// the host's root: modules, krbd) on cgroup v2 (cloud-hypervisor's
-// freezer). It returns the root dir.
+// options as JSON>|<root dir>": rootful Docker without user-namespace
+// remapping (privileged containers with the host's root: modules, krbd;
+// a remapped root is not the host's) on cgroup v2
+// (cloud-hypervisor's freezer). It returns the root dir.
 func CheckDockerInfo(info string) (string, []string) {
 	parts := strings.SplitN(info, "|", 3)
 	if len(parts) != 3 {
@@ -75,12 +84,18 @@ func CheckDockerInfo(info string) (string, []string) {
 	if strings.Contains(parts[1], "rootless") {
 		problems = append(problems, "docker is rootless; the suite needs privileged containers with the host's root (kernel modules, krbd)")
 	}
+	if strings.Contains(parts[1], "name=userns") {
+		problems = append(problems, "docker remaps user namespaces (userns-remap); the suite needs privileged containers with the host's root (kernel modules, krbd)")
+	}
 	return parts[2], problems
 }
 
 // FreeSpace reports each filesystem of paths with less than minGiB free,
-// once: a filesystem is known by its type and size (btrfs subvolumes, such
-// as /var/lib/docker and /nix/store here, have fsids of their own).
+// once: a filesystem is known by its type, block size and block count,
+// not by its fsid, because btrfs subvolumes (such as /var/lib/docker and
+// /nix/store here) have fsids of their own but share one pool of space.
+// The limitation: two distinct filesystems of the same type and exactly
+// the same size count as one, and only the first path's is checked.
 func FreeSpace(minGiB uint64, paths ...string) []string {
 	var problems []string
 	seen := map[[3]uint64]bool{}

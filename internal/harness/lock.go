@@ -14,11 +14,13 @@ import (
 // Lock is the host-wide lock of one run: one environment per host.
 type Lock struct{ f *os.File }
 
-// LockPath is the lock file: ${XDG_RUNTIME_DIR:-$TMPDIR}/ectobase-e2e.lock.
+// LockPath is the lock file: ${XDG_RUNTIME_DIR:-/tmp}/ectobase-e2e.lock.
+// The fallback is /tmp itself, never $TMPDIR (os.TempDir): nix develop
+// sets TMPDIR per shell, and two runs in two shells must take one lock.
 func LockPath() string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" {
-		dir = os.TempDir()
+		dir = "/tmp"
 	}
 	return filepath.Join(dir, "ectobase-e2e.lock")
 }

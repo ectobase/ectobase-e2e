@@ -13,7 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
+
+// waitDelay bounds how long Run waits for a command after its context
+// ended (or after it exited) for its output pipes: a grandchild that
+// keeps them open must not keep Run waiting.
+var waitDelay = 10 * time.Second
 
 // Verbose makes Run log every command it runs (E2E_VERBOSE=1).
 var Verbose = os.Getenv("E2E_VERBOSE") == "1"
@@ -21,6 +27,8 @@ var Verbose = os.Getenv("E2E_VERBOSE") == "1"
 // Cmd is a command to run.
 type Cmd struct {
 	Name string
+	// Args appear in errors and in E2E_VERBOSE's log: a secret never goes
+	// in them, but on Stdin or in a file.
 	Args []string
 	// Dir is the working directory; "" is the current one.
 	Dir string
@@ -38,6 +46,7 @@ func (c Cmd) Run(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Dir = c.Dir
 	cmd.Stdin = c.Stdin
+	cmd.WaitDelay = waitDelay
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...)
 	}
@@ -47,6 +56,9 @@ func (c Cmd) Run(ctx context.Context) (string, error) {
 		log.Printf("+ %s", c)
 	}
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("%w (%w)", err, ctx.Err())
+		}
 		return stdout.String(), &CmdError{Cmd: c.String(), Err: err, Stderr: strings.TrimSpace(stderr.String())}
 	}
 	return stdout.String(), nil

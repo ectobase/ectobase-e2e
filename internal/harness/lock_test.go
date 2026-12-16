@@ -29,3 +29,13 @@ func TestLockIsExclusive(t *testing.T) {
 	}
 	third.Release()
 }
+
+// The fallback is /tmp itself, not os.TempDir(): nix develop sets TMPDIR
+// per shell, and two runs must find one lock.
+func TestLockPathFallsBackToTmp(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	if got := LockPath(); got != "/tmp/ectobase-e2e.lock" {
+		t.Fatalf("LockPath() without XDG_RUNTIME_DIR = %q, want /tmp/ectobase-e2e.lock", got)
+	}
+}

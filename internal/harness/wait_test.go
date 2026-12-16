@@ -30,3 +30,43 @@ func TestWaitTimesOutWithTheLastError(t *testing.T) {
 		t.Fatalf("Wait = %v; want a timeout naming what and the last error", err)
 	}
 }
+
+// An attempt that the end of the wait cuts short says nothing about what
+// was awaited: the error keeps the earlier, informative one, and Wait
+// returns at once when its parent context ends.
+func TestWaitKeepsTheInformativeErrorOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	n := 0
+	start := time.Now()
+	err := Wait(ctx, time.Minute, time.Millisecond, "the thing", func(ctx context.Context) (bool, error) {
+		n++
+		if n == 1 {
+			return false, errors.New("informative")
+		}
+		cancel()
+		<-ctx.Done()
+		return false, ctx.Err()
+	})
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("Wait took %v after its parent was cancelled", took)
+	}
+	if err == nil || !strings.Contains(err.Error(), "informative") || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Wait = %v; want context.Canceled with the last error \"informative\"", err)
+	}
+}
+
+// A later attempt that succeeds without being done clears an earlier
+// error: it no longer describes the state.
+func TestWaitForgetsAnErrorAfterASuccessfulAttempt(t *testing.T) {
+	n := 0
+	err := Wait(t.Context(), 50*time.Millisecond, 5*time.Millisecond, "the thing", func(context.Context) (bool, error) {
+		n++
+		if n == 1 {
+			return false, errors.New("transient")
+		}
+		return false, nil
+	})
+	if err == nil || strings.Contains(err.Error(), "transient") {
+		t.Fatalf("Wait = %v; want a timeout without the stale error", err)
+	}
+}

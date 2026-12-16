@@ -11,7 +11,9 @@ import (
 
 // Wait calls cond every interval until it reports done, timeout passes or
 // ctx ends. cond gets a context that ends with the timeout. The error
-// names what was awaited and carries cond's last error.
+// names what was awaited and carries the error of cond's last attempt
+// that the wait's end did not cut short (none when that attempt
+// succeeded without being done).
 func Wait(ctx context.Context, timeout, interval time.Duration, what string, cond func(context.Context) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -21,7 +23,9 @@ func Wait(ctx context.Context, timeout, interval time.Duration, what string, con
 		if err == nil && done {
 			return nil
 		}
-		if err != nil {
+		// An attempt that the end of the wait cut short says nothing about
+		// what was awaited: keep the one before.
+		if ctx.Err() == nil {
 			last = err
 		}
 		select {

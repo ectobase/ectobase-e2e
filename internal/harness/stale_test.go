@@ -22,14 +22,18 @@ func TestStaleClusters(t *testing.T) {
 
 func TestIsEctobaseLink(t *testing.T) {
 	for name, want := range map[string]bool{
-		"br-10000":        true,
-		"vx-10000":        true,
-		"ecto0123456789a": true,
-		"br-6669384359b5": false, // Docker's network bridge
-		"br-123456789012": false, // Docker's, all digits
-		"ecto0123":        false,
-		"eth0":            false,
-		"vxlan.calico":    false,
+		"br-10000":         true,
+		"vx-10000":         true,
+		"ecto0123456789a":  true,
+		"br-6669384359b5":  false, // Docker's network bridge
+		"br-123456789012":  false, // Docker's, all digits
+		"ecto0123":         false,
+		"eth0":             false,
+		"vxlan.calico":     false,
+		"br-100000":        false, // six digits: no VNI of the agent
+		"vx-100000":        false,
+		"ecto0123456789ab": false, // twelve hex digits
+		"ecto0123456789A":  false, // upper case
 	} {
 		if got := IsEctobaseLink(name); got != want {
 			t.Errorf("IsEctobaseLink(%q) = %v, want %v", name, got, want)

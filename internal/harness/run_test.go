@@ -4,9 +4,12 @@
 package harness
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunReturnsStdout(t *testing.T) {
@@ -56,5 +59,22 @@ func TestExitCodeOfANonExitError(t *testing.T) {
 	_, err := Run(t.Context(), "/nonexistent/e2e-binary")
 	if err == nil || ExitCode(err) != -1 {
 		t.Fatalf("Run of a missing binary = %v, ExitCode %d; want an error and -1", err, ExitCode(err))
+	}
+}
+
+// A grandchild that keeps the pipes open must not keep Run waiting after
+// its context ends, and the error says that the context ended.
+func TestRunReturnsOnCancelDespiteAGrandchild(t *testing.T) {
+	defer func(d time.Duration) { waitDelay = d }(waitDelay)
+	waitDelay = 500 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := Run(ctx, "sh", "-c", "sleep 3; echo x")
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("Run took %v after its context ended", took)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Run = %v; want an error carrying context.DeadlineExceeded", err)
 	}
 }
