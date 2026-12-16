@@ -49,6 +49,18 @@ tidy: ## Tidy go.mod
 guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check its init
 	p=$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#guest) && hack/guest-smoke.sh "$$p"
 
+.PHONY: e2e-preflight
+e2e-preflight: ## Check the host: tools, /dev/kvm, Docker, free disk, stale state
+	$(GO) run ./cmd/e2e-env preflight
+
+.PHONY: e2e-up
+e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keeps a failed one)
+	$(GO) run ./cmd/e2e-env up
+
+.PHONY: e2e-down
+e2e-down: ## Remove the environment and check that the host is clean
+	$(GO) run ./cmd/e2e-env down
+
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads
 	nix flake update ectobase provider-ceph provider-ch provider-evpn

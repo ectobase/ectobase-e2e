@@ -1,0 +1,77 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// Command e2e-env makes and removes the end-to-end environment by hand:
+//
+//	e2e-env preflight   check the host: tools, devices, Docker, disk, stale state
+//	e2e-env up          make the environment and leave it running
+//	e2e-env down        remove it and check that the host is clean
+//
+// make e2e does the same around the scenarios. E2E_KEEP_ON_FAILURE=1
+// keeps what a failed up made, for a look; make e2e-down removes it.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/ectobase/ectobase-e2e/internal/harness"
+)
+
+func main() { os.Exit(run()) }
+
+func run() int {
+	if len(os.Args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	repo, err := harness.RepoRoot(".")
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	lock, err := harness.AcquireLock()
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	defer lock.Release()
+	switch os.Args[1] {
+	case "preflight":
+		err = harness.Preflight(ctx, repo)
+	case "up":
+		if _, err = harness.Up(ctx, repo); err != nil && !errors.Is(err, harness.ErrPreflight) && os.Getenv("E2E_KEEP_ON_FAILURE") != "1" {
+			log.Printf("%v\nremoving what up made (E2E_KEEP_ON_FAILURE=1 keeps it)", err)
+			if derr := down(repo); derr != nil {
+				log.Print(derr)
+			}
+		}
+	case "down":
+		err = down(repo)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down")
+		return 2
+	}
+	if err != nil {
+		log.Print(err)
+		return 1
+	}
+	log.Printf("%s: ok", os.Args[1])
+	return 0
+}
+
+// down runs Down on a context of its own: an interrupt must not stop the
+// cleanup.
+func down(repo string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	return harness.Down(ctx, repo)
+}
