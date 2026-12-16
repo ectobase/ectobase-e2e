@@ -67,10 +67,28 @@ e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keep
 e2e-down: ## Remove the environment and check that the host is clean
 	$(E2E_ENV_BUILD) && exec bin/e2e-env down
 
+# go test's -timeout. Its own alarm starts only at m.Run, after TestMain's
+# Up, but the go command kills the test binary (SIGQUIT, with a goroutine
+# dump) E2E_TIMEOUT + 1 min after it started: Up and the scenarios get
+# that together. Down does not run then; make e2e's own Down does.
+E2E_TIMEOUT ?= 120m
+export E2E_KEEP
+
+.PHONY: e2e
+e2e: ## Up, the scenarios, Down (also after a go test timeout); E2E_KEEP=1 keeps the environment
+	@$(E2E_ENV_BUILD) || exit 1; \
+	rc=0; $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $(E2E_TIMEOUT) $(testargs) || rc=$$?; \
+	if [ "$(E2E_KEEP)" != 1 ]; then bin/e2e-env down || rc=1; fi; \
+	exit $$rc
+
+.PHONY: e2e-test
+e2e-test: ## The scenarios against the environment make e2e-up made (it stays; the scenarios expect a fresh one)
+	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $(E2E_TIMEOUT) $(testargs)
+
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads
 	nix flake update ectobase provider-ceph provider-ch provider-evpn
 
 .PHONY: help
 help: ## List the targets
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'

@@ -1,0 +1,414 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ectobase/ectobase-e2e/internal/harness"
+)
+
+const (
+	ns      = harness.TenantNamespace
+	central = harness.CentralCluster
+	// vmA is the Machine the scenarios move; vmB its peer, which pings it.
+	vmA = "vm-a"
+	vmB = "vm-b"
+	// network is the tenant's evpn Network; iface every Machine's interface.
+	network = "e2e-net"
+	iface   = "net0"
+	// maxLostPings bounds the pings (one per 0.2 s) a live migration may
+	// lose: 5 s of traffic.
+	maxLostPings = 25
+)
+
+// s carries what one scenario leaves the next.
+var s struct {
+	// ipA and macA are vm-a's address and MAC, which every epoch keeps;
+	// ipB is vm-b's address.
+	ipA, macA, ipB string
+	// dataHash is the SHA-256 of what the latest write put into vm-a's
+	// data area.
+	dataHash string
+}
+
+func networkYAML() string {
+	return fmt.Sprintf(`apiVersion: evpn.ectobase.dev/v1alpha1
+kind: Network
+metadata:
+  namespace: %s
+  name: %s
+spec:
+  cidr: 10.20.0.0/24
+`, ns, network)
+}
+
+// volumeYAML is Machine name's boot volume, imported from the guest
+// artifact with the tenant's pull Secret.
+func volumeYAML(name string) string {
+	return fmt.Sprintf(`apiVersion: storage.ectobase.dev/v1alpha1
+kind: Volume
+metadata:
+  namespace: %s
+  name: %s-root
+spec:
+  volumeClassRef: {name: %s}
+  size: 1Gi
+  source:
+    image:
+      reference: %s
+      pullSecretRef: {name: e2e-registry}
+`, ns, name, harness.VolumeClass, harness.GuestReference())
+}
+
+func machineYAML(name string) string {
+	return fmt.Sprintf(`apiVersion: compute.ectobase.dev/v1alpha1
+kind: Machine
+metadata:
+  namespace: %[2]s
+  name: %[1]s
+spec:
+  power: "On"
+  machineClassRef: {name: %[3]s}
+  interfaces:
+    - name: %[4]s
+      attachment:
+        className: evpn
+        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: %[5]s}
+  volumes:
+    - name: root
+      volumeRef: {name: %[1]s-root}
+`, name, ns, harness.MachineClass, iface, network)
+}
+
+func kubectl(t *testing.T, cluster string, args ...string) string {
+	t.Helper()
+	out, err := env.Kubectl(ctx, cluster, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// apply applies manifest in central.
+func apply(t *testing.T, manifest string) {
+	t.Helper()
+	if err := env.Apply(ctx, central, []byte(manifest)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// patch merge-patches Machine name (a null value removes a field).
+func patch(t *testing.T, name string, body map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubectl(t, central, "-n", ns, "patch", harness.ResMachine, name, "--type", "merge", "-p", string(b))
+}
+
+// eventually polls cond every 3 s until it reports done, and fails the
+// test after timeout with cond's last state and error.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() (bool, string, error)) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var state string
+	var last error
+	for {
+		done, st, err := cond()
+		if err == nil && done {
+			return
+		}
+		if st != "" {
+			state = st
+		}
+		if err != nil {
+			last = err
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			t.Fatalf("waited %v for %s; last state: %s; last error: %v", timeout, what, state, last)
+		}
+		time.Sleep(3 * time.Second)
+	}
+}
+
+func statusOf(m harness.Machine) string {
+	b, _ := json.Marshal(m.Status)
+	return string(b)
+}
+
+func machine(t *testing.T, name string) harness.Machine {
+	t.Helper()
+	m, err := env.Machine(ctx, ns, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// waitMachine waits until cond accepts Machine name; an error from cond
+// fails the test at once.
+func waitMachine(t *testing.T, name string, timeout time.Duration, what string, cond func(harness.Machine) (bool, error)) harness.Machine {
+	t.Helper()
+	var m harness.Machine
+	eventually(t, timeout, what, func() (bool, string, error) {
+		got, err := env.Machine(ctx, ns, name)
+		if err != nil {
+			return false, "", err
+		}
+		m = got
+		done, ferr := cond(m)
+		if ferr != nil {
+			t.Fatalf("%s: %v; the Machine's status: %s", what, ferr, statusOf(m))
+		}
+		return done, statusOf(m), nil
+	})
+	return m
+}
+
+// running accepts a Running Machine on one of hosts (any host when none).
+func running(hosts ...string) func(harness.Machine) (bool, error) {
+	return func(m harness.Machine) (bool, error) {
+		return m.Status.State == "Running" && m.Status.Host != "" && (len(hosts) == 0 || slices.Contains(hosts, m.Status.Host)), nil
+	}
+}
+
+// waitMigrated waits until Machine name's migration away from epoch from
+// succeeded and it runs on one of hosts; a migration that rolled back or
+// is blocked fails at once.
+func waitMigrated(t *testing.T, name string, from int64, hosts ...string) harness.Machine {
+	t.Helper()
+	return waitMachine(t, name, 15*time.Minute, fmt.Sprintf("%s to migrate from epoch %d to %v", name, from, hosts), func(m harness.Machine) (bool, error) {
+		c := harness.ConditionOf(m.Status.Conditions, "Migration")
+		active := m.Status.Migration != nil && m.Status.Migration.Phase != ""
+		if c != nil && !active && m.Status.Epoch == from && (c.Reason == "RolledBack" || c.Reason == "Blocked") {
+			return false, fmt.Errorf("the migration %s: %s", c.Reason, c.Message)
+		}
+		ok, _ := running(hosts...)(m)
+		return ok && !active && m.Status.Epoch > from && c != nil && c.Status == "True" && c.Reason == "Succeeded", nil
+	})
+}
+
+// waitRecovered waits until Machine name moved past epoch from by a
+// recovery and runs on one of hosts.
+func waitRecovered(t *testing.T, name string, from int64, hosts ...string) harness.Machine {
+	t.Helper()
+	return waitMachine(t, name, 15*time.Minute, fmt.Sprintf("%s to recover from epoch %d onto %v", name, from, hosts), func(m harness.Machine) (bool, error) {
+		ok, _ := running(hosts...)(m)
+		return ok && m.Status.Epoch > from && harness.IsTrue(m.Status.Conditions, "Recovery"), nil
+	})
+}
+
+// requestMigration asks for Machine name's migration away from epoch,
+// with mode and the optional host and pool hints (a hint left empty is
+// removed).
+func requestMigration(t *testing.T, name string, epoch int64, mode, host, pool string) {
+	t.Helper()
+	ann := map[string]any{
+		"compute.ectobase.dev/migrate":      strconv.FormatInt(epoch, 10),
+		"compute.ectobase.dev/migrate-mode": mode,
+		"compute.ectobase.dev/migrate-host": nil,
+		"compute.ectobase.dev/migrate-pool": nil,
+	}
+	if host != "" {
+		ann["compute.ectobase.dev/migrate-host"] = host
+	}
+	if pool != "" {
+		ann["compute.ectobase.dev/migrate-pool"] = pool
+	}
+	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": ann}})
+}
+
+func setPower(t *testing.T, name, power string) {
+	t.Helper()
+	patch(t, name, map[string]any{"spec": map[string]any{"power": power}})
+}
+
+// guest is Machine name's current instance, once it has one.
+func guest(t *testing.T, name string) harness.Guest {
+	t.Helper()
+	var g harness.Guest
+	eventually(t, 2*time.Minute, name+"'s instance", func() (bool, string, error) {
+		got, err := env.GuestOf(ctx, ns, name)
+		if err != nil {
+			return false, "", err
+		}
+		g = got
+		return true, "", nil
+	})
+	return g
+}
+
+// runRC runs script on g's console and returns its output and status.
+func runRC(t *testing.T, g harness.Guest, script string, timeout time.Duration) (string, int) {
+	t.Helper()
+	out, rc, err := env.Console(ctx, g, script, timeout)
+	if err != nil {
+		t.Fatalf("the console of %s (epoch %d) on %s: %v\n%s", g.ID, g.Epoch, g.Node, err, out)
+	}
+	return out, rc
+}
+
+// run runs script on g's console and fails unless it exits 0.
+func run(t *testing.T, g harness.Guest, script string, timeout time.Duration) string {
+	t.Helper()
+	out, rc := runRC(t, g, script, timeout)
+	if rc != 0 {
+		t.Fatalf("on the console of %s on %s, %q exited %d:\n%s", g.ID, g.Node, script, rc, out)
+	}
+	return out
+}
+
+// address waits for g's DHCP address and returns it with g's MAC.
+func address(t *testing.T, g harness.Guest) (ip, mac string) {
+	t.Helper()
+	eventually(t, 3*time.Minute, "the DHCP address of "+g.ID, func() (bool, string, error) {
+		out, rc, err := env.Console(ctx, g, "ip -4 -o addr show dev eth0; cat /sys/class/net/eth0/address", time.Minute)
+		if err != nil {
+			return false, "", err
+		}
+		if rc != 0 {
+			return false, out, nil
+		}
+		var ok bool
+		ip, mac, ok = harness.GuestAddress(out)
+		return ok, out, nil
+	})
+	return ip, mac
+}
+
+// ping waits until at least 3 of 5 pings from g to ip are answered (the
+// fabric's routes may take a moment after a guest comes up).
+func ping(t *testing.T, from harness.Guest, ip string) {
+	t.Helper()
+	eventually(t, 2*time.Minute, "pings from "+from.ID+" to "+ip, func() (bool, string, error) {
+		out, _, err := env.Console(ctx, from, "ping -c 5 -w 20 "+ip, time.Minute)
+		if err != nil {
+			return false, "", err
+		}
+		tx, rx, ok := harness.PingCount(out)
+		return ok && tx == 5 && rx >= 3, out, nil
+	})
+}
+
+// writeData writes new random data into g's data area and returns its hash.
+func writeData(t *testing.T, g harness.Guest) string {
+	t.Helper()
+	out := run(t, g, harness.WriteDataScript, 2*time.Minute)
+	h, ok := harness.SHA256Of(out)
+	if !ok {
+		t.Fatalf("writing the data area: %q", out)
+	}
+	return h
+}
+
+// readData returns the hash of g's data area.
+func readData(t *testing.T, g harness.Guest) string {
+	t.Helper()
+	out := run(t, g, harness.ReadDataScript, 2*time.Minute)
+	h, ok := harness.SHA256Of(out)
+	if !ok {
+		t.Fatalf("reading the data area: %q", out)
+	}
+	return h
+}
+
+// poolHosts are the hosts of pool ("pool-a").
+func poolHosts(pool string) []string { return harness.Workers(harness.ClusterPrefix + pool) }
+
+// otherPoolAHost is pool-a's host that is not h.
+func otherPoolAHost(t *testing.T, h string) string {
+	t.Helper()
+	for _, w := range poolHosts("pool-a") {
+		if w != h {
+			return w
+		}
+	}
+	t.Fatalf("pool-a has no host but %s", h)
+	return ""
+}
+
+// vmUnits are the running VM and relay units on node, of instance id (all
+// with id ""). Failed units of killed VMs are not running VMs.
+func vmUnits(t *testing.T, node, id string) []string {
+	t.Helper()
+	out, err := harness.Run(ctx, "docker", "exec", node, "systemctl", "list-units", "--plain", "--no-legend",
+		"--state=active,activating,deactivating", "ectobase-vm-"+id+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var units []string
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if f := strings.Fields(l); len(f) > 0 {
+			units = append(units, f[0])
+		}
+	}
+	return units
+}
+
+// taps are the evpn agent's taps on node.
+func taps(t *testing.T, node string) []string {
+	t.Helper()
+	out, err := harness.Run(ctx, "docker", "exec", node, "ip", "-o", "link", "show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out2 []string
+	for _, l := range harness.ParseLinkNames(out) {
+		if strings.HasPrefix(l, "ecto") && harness.IsEctobaseLink(l) {
+			out2 = append(out2, l)
+		}
+	}
+	return out2
+}
+
+// waitMappings waits until the host has n krbd mappings of the suite's
+// pool (each running VM has its boot volume mapped once).
+func waitMappings(t *testing.T, n int) {
+	t.Helper()
+	eventually(t, 5*time.Minute, fmt.Sprintf("%d krbd mappings of pool %s", n, harness.CephPool), func() (bool, string, error) {
+		ms, err := harness.ListRBDMappings("/sys")
+		if err != nil {
+			return false, "", err
+		}
+		suite := harness.SuiteMappings(ms)
+		return len(suite) == n, fmt.Sprintf("%+v", suite), nil
+	})
+}
+
+// leaseOf is the NetworkLease of Machine uid's interface.
+func leaseOf(t *testing.T, uid string) harness.NetworkLease {
+	t.Helper()
+	var leases harness.List[harness.NetworkLease]
+	if err := env.Get(ctx, central, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range leases.Items {
+		if l.Spec.MachineID == uid && l.Spec.Interface == iface {
+			return l
+		}
+	}
+	t.Fatalf("no NetworkLease for machine %s's %s among %d", uid, iface, len(leases.Items))
+	return harness.NetworkLease{}
+}
+
+// This keeps the unused linter quiet about the helpers the scenarios
+// (Tasks 15–20) use and the skeleton does not yet. Task 20, the last
+// scenario, removes it.
+var _ = []any{
+	vmA, vmB, network, iface, maxLostPings, &s,
+	networkYAML, volumeYAML, machineYAML, kubectl, apply, patch,
+	machine, waitMigrated, waitRecovered, requestMigration, setPower,
+	guest, runRC, run, address, ping, writeData, readData,
+	otherPoolAHost, vmUnits, taps, waitMappings, leaseOf,
+}
