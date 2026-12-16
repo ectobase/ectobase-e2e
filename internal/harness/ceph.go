@@ -14,9 +14,12 @@ import (
 )
 
 // CephIP is the Ceph container's address in the kind network's subnet:
-// its last address less 55 (a.b.255.200 in a /16, a.b.c.200 in a /24),
-// far above Docker's allocations, which start at the bottom. It must be
-// fixed: the monitor's address goes into the monmap at bootstrap.
+// its last address less cephIPOffset (a.b.254.211 in a /16), far above
+// Docker's allocations, which start at the bottom, and outside
+// a.b.255.200–250, the range kind's MetalLB guide hands to MetalLB (a
+// load balancer set up next to the suite must not take it). The subnet
+// needs at least 512 addresses. It must be fixed: the monitor's address
+// goes into the monmap at bootstrap.
 func CephIP(subnet string) (string, error) {
 	_, n, err := net.ParseCIDR(subnet)
 	if err != nil {
@@ -27,13 +30,16 @@ func CephIP(subnet string) (string, error) {
 		return "", fmt.Errorf("%s is not an IPv4 subnet", subnet)
 	}
 	ones, bits := n.Mask.Size()
-	if bits-ones < 8 {
-		return "", fmt.Errorf("the subnet %s is too small for a fixed address", subnet)
+	if bits-ones < 9 {
+		return "", fmt.Errorf("the subnet %s is too small for a fixed address (at least a /23)", subnet)
 	}
 	last := binary.BigEndian.Uint32(ip) | ^binary.BigEndian.Uint32(net.IP(n.Mask).To4())
-	v := last - 55
+	v := last - cephIPOffset
 	return net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v)).String(), nil
 }
+
+// cephIPOffset is CephIP's distance from the subnet's last address.
+const cephIPOffset = 300
 
 // CephConf and CephKeyring are the provider's client files in the state
 // directory: the cluster's ceph.conf and client.ectobase's keyring.
@@ -68,8 +74,20 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 		"--network", KindNetwork, "--ip", ip, "-e", "MON_IP="+ip, "-e", "CEPH_POOL="+CephPool, CephTestImage); err != nil {
 		return err
 	}
+	// The bootstrap ends the container when it fails: then there is
+	// nothing to wait for.
 	if err := Wait(ctx, 3*time.Minute, 2*time.Second, "the Ceph container's cluster", func(ctx context.Context) (bool, error) {
-		_, err := Run(ctx, "docker", "exec", CephContainer, "test", "-e", "/out/ready")
+		state, err := Run(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CephContainer)
+		if err != nil {
+			return false, err
+		}
+		if exited, err := containerExited(state); err != nil || exited {
+			if err == nil {
+				err = StopWaiting(fmt.Errorf("the container is not running (running, exit code: %s)", strings.TrimSpace(state)))
+			}
+			return false, err
+		}
+		_, err = Run(ctx, "docker", "exec", CephContainer, "test", "-e", "/out/ready")
 		return err == nil, nil
 	}); err != nil {
 		logs, _ := Run(ctx, "docker", "logs", "--tail", "50", CephContainer)
@@ -84,8 +102,8 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(keyring, "[client."+CephUser+"]") {
-		return fmt.Errorf("auth get-or-create returned no keyring: %q", keyring)
+	if err := checkKeyring(keyring); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(e.Path("ceph"), 0o700); err != nil {
 		return err
@@ -104,4 +122,23 @@ func Ceph(ctx context.Context, args ...string) (string, error) {
 // RBD runs the rbd CLI as client.admin in the Ceph container.
 func RBD(ctx context.Context, args ...string) (string, error) {
 	return Run(ctx, "docker", append([]string{"exec", CephContainer, "rbd", "-c", "/out/ceph.conf", "-k", "/out/ceph.client.admin.keyring"}, args...)...)
+}
+
+// containerExited reads docker inspect's "{{.State.Running}}
+// {{.State.ExitCode}}" and reports whether the container stopped.
+func containerExited(state string) (bool, error) {
+	f := strings.Fields(state)
+	if len(f) != 2 || (f[0] != "true" && f[0] != "false") {
+		return false, fmt.Errorf("unexpected container state %q", state)
+	}
+	return f[0] == "false", nil
+}
+
+// checkKeyring checks that auth get-or-create returned client.ectobase's
+// keyring. Its error never quotes the output: it holds the key.
+func checkKeyring(keyring string) error {
+	if !strings.Contains(keyring, "[client."+CephUser+"]") {
+		return fmt.Errorf("auth get-or-create returned no [client.%s] section (%d bytes of output, not shown: it may hold a key)", CephUser, len(keyring))
+	}
+	return nil
 }

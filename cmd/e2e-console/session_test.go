@@ -54,6 +54,10 @@ type fakeShell struct {
 	// prompt).
 	interrupts []string
 	running    string
+	// afterEnd, when set, is called a moment (20 ms, well inside a
+	// 100 ms tick of the client) after the command "late" printed its end
+	// marker: the client's deadline passes right after the result came.
+	afterEnd func()
 }
 
 func (f *fakeShell) counts() (starts, ends int, interrupts []string) {
@@ -154,6 +158,14 @@ func (f *fakeShell) line(line string, send func(string) error) error {
 		f.mu.Unlock()
 		_ = send("E2EB" + m[1] + "\r\n")
 		return status.Error(codes.NotFound, "the machine was deleted")
+	case "late":
+		after := f.afterEnd
+		f.mu.Unlock()
+		err := send("E2EB" + m[1] + "\r\nlate\r\nE2EE" + m[1] + " rc=0\r\n/ # ")
+		if after != nil {
+			time.AfterFunc(20*time.Millisecond, after)
+		}
+		return err
 	}
 	f.mu.Unlock()
 	out, rc := fakeRun(m[2])
@@ -271,6 +283,24 @@ func TestSessionInterruptsACommandThatTimesOut(t *testing.T) {
 	}
 	if starts, ends, intr := f.counts(); starts != 1 || ends != 1 || !slices.Equal(intr, []string{"", "hang"}) {
 		t.Errorf("%d starts, %d ends, interrupts %q; want 1, 1 and the command interrupted", starts, ends, intr)
+	}
+}
+
+// A deadline that passes after the end marker came, before the session
+// looked at it, is no timeout: the command ran, and its result stands.
+func TestSessionReturnsAResultThatCameBeforeTheDeadline(t *testing.T) {
+	for i := range 5 {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		f := &fakeShell{want: ref, afterEnd: cancel}
+		c := client(t, f)
+		body, rc, err := session(ctx, c, ref, "late", "n9", 50*time.Millisecond)
+		cancel()
+		if err != nil || body != "late\n" || rc != 0 {
+			t.Fatalf("run %d: session whose deadline passed after the end marker = %q, %d, %v; want %q, 0", i, body, rc, err, "late\n")
+		}
+		if _, _, intr := f.counts(); !slices.Equal(intr, []string{""}) {
+			t.Errorf("run %d: interrupts %q; want only the first ^C, at the prompt", i, intr)
+		}
 	}
 }
 

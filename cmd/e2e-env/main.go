@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
@@ -78,7 +77,7 @@ func run() int {
 // cleanup. Its commands run in process groups of their own (harness.Run),
 // so a terminal's ^C does not reach them either.
 func down(repo string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), harness.DownTimeout)
 	defer cancel()
 	return harness.Down(ctx, repo)
 }

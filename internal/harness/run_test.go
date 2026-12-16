@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -64,21 +65,48 @@ func TestExitCodeOfANonExitError(t *testing.T) {
 	}
 }
 
-// A grandchild that keeps the pipes open must not keep Run waiting after
-// its context ends, and the error says that the context ended.
+// A grandchild that ignores SIGINT and keeps the pipes open must not keep
+// Run waiting after its context ends, nor outlive Run: Run kills the
+// command's whole process group. The error says that the context ended.
 func TestRunReturnsOnCancelDespiteAGrandchild(t *testing.T) {
 	defer func(d time.Duration) { waitDelay = d }(waitDelay)
 	waitDelay = 500 * time.Millisecond
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := Run(ctx, "sh", "-c", "sleep 3; echo x")
-	if took := time.Since(start); took > 2*time.Second {
+	// sh ignores SIGINT (trap ""), so only waitDelay ends it; the
+	// background sleep inherits the ignored SIGINT and the pipes.
+	out, err := Run(ctx, "sh", "-c", `trap "" INT; sleep 30 & echo $!; wait`)
+	if took := time.Since(start); took > 200*time.Millisecond+waitDelay+time.Second {
 		t.Errorf("Run took %v after its context ended", took)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("Run = %v; want an error carrying context.DeadlineExceeded", err)
 	}
+	pid, perr := strconv.Atoi(strings.TrimSpace(out))
+	if perr != nil {
+		t.Fatalf("the grandchild's pid: %q: %v", out, perr)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !processGone(pid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !processGone(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("the grandchild %d outlived Run", pid)
+	}
+}
+
+// processGone reports whether pid is no process, or a zombie that its new
+// parent has yet to reap.
+func processGone(pid int) bool {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return true
+	}
+	s := string(b)
+	f := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	return len(f) > 0 && f[0] == "Z"
 }
 
 // A command runs in a process group of its own (a terminal's second ^C

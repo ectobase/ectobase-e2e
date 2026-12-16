@@ -236,7 +236,15 @@ func attempt(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *m
 	}
 	sent := false
 	fail := func(err error) (string, int, error) { return "", 0, &sessionError{typed: sent, err: err} }
+	// timedOut ends a session whose deadline passed. An end marker that
+	// came before the session saw it is no timeout: the command ran, and
+	// its result stands (nothing is interrupted).
 	timedOut := func() (string, int, error) {
+		if body, rc, done := result(output(), nonce); sent && done {
+			_ = stream.CloseSend()
+			waitEnd(slack)
+			return body, rc, nil
+		}
 		if sent {
 			_ = stream.Send(&machinev1alpha1.ExecRequest{Input: &machinev1alpha1.ExecRequest_Stdin{Stdin: []byte{0x03}}})
 		}

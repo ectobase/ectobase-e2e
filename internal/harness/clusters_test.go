@@ -14,3 +14,17 @@ func TestIPv4Subnet(t *testing.T) {
 		t.Error("IPv4Subnet of an IPv6-only network succeeded")
 	}
 }
+
+func TestTaintAlreadyGone(t *testing.T) {
+	for stderr, want := range map[string]bool{
+		`error: taint "node-role.kubernetes.io/control-plane:NoSchedule" not found`:      true,
+		`error: taint "node-role.kubernetes.io/control-plane" not found`:                 true,
+		`Error from server (NotFound): nodes "ectobase-central-control-plane" not found`: false,
+		`error: taint "other" not found`:                                                 false,
+		``:                                                                               false,
+	} {
+		if got := taintAlreadyGone(stderr); got != want {
+			t.Errorf("taintAlreadyGone(%q) = %v, want %v", stderr, got, want)
+		}
+	}
+}

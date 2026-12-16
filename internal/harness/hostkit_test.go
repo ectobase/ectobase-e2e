@@ -59,7 +59,7 @@ func rbdSysfs(t *testing.T, ms map[string][2]string) string {
 	return sysfs
 }
 
-const mon = "172.18.255.200"
+const mon = "172.18.254.211"
 
 func suiteConfig(mons, name string) string {
 	return mons + " name=" + name + ",key=client." + name + ",noshare,ms_mode=prefer-crc,mount_timeout=30,_pool_ns=v-abc ectobase img -"
@@ -71,7 +71,7 @@ func TestUnmapScriptChecksEachMapping(t *testing.T) {
 	sysfs := rbdSysfs(t, map[string][2]string{
 		"3": {"ectobase", suiteConfig(mon+":3300", "ecto-a1")},
 		"4": {"ectobase", suiteConfig("172.18.255.2:3300", "ecto-a2")},          // another monitor
-		"5": {"ectobase", suiteConfig("72.18.255.200:3300", "ecto-a3")},         // a monitor that only ends like it
+		"5": {"ectobase", suiteConfig("72.18.254.211:3300", "ecto-a3")},         // a monitor that only ends like it
 		"6": {"rbd", suiteConfig(mon+":3300", "ecto-a4")},                       // another pool
 		"7": {"ectobase", suiteConfig(mon+":3300", "admin")},                    // another client
 		"8": {"ectobase", suiteConfig("10.0.0.1:3300,"+mon+":3300", "ecto-a5")}, // the suite's among others

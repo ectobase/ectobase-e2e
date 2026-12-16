@@ -43,31 +43,21 @@ func Down(ctx context.Context, repo string) error {
 		e = &Env{Dir: StateDir(repo), Repo: repo}
 		e.init()
 	}
-	n := NewNix(repo)
 	images := slices.Clone(e.LoadedImages)
 	var errs []error
-	step := func(name string, mustWork bool, limit time.Duration, f func(context.Context) error) {
-		log.Printf("down: %s", name)
-		sctx, cancel := context.WithTimeout(ctx, limit)
-		defer cancel()
-		if err := f(sctx); err != nil {
-			log.Printf("down: %s: %v", name, err)
-			if mustWork {
-				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+	for _, s := range downSteps(e, NewNix(repo)) {
+		log.Printf("down: %s", s.name)
+		sctx, cancel := context.WithTimeout(ctx, s.limit)
+		if err := s.run(sctx); err != nil {
+			log.Printf("down: %s: %v", s.name, err)
+			if s.mustWork {
+				errs = append(errs, fmt.Errorf("%s: %w", s.name, err))
 			}
 		}
+		cancel()
 	}
-	unmap := func(ctx context.Context) error { return UnmapSuiteRBD(ctx, e, n) }
-	step("partitions", false, 2*time.Minute, removeSuiteRules)
-	step("machines", false, machineGrace+time.Minute, func(ctx context.Context) error { return deleteMachines(ctx, e) })
-	step("hosts", false, 5*time.Minute, cleanHosts)
-	step("krbd mappings (hosts up)", false, 10*time.Minute, unmap)
-	step("clusters", true, 5*time.Minute, func(ctx context.Context) error { return deleteClusters(ctx, e) })
-	step("krbd mappings", true, 10*time.Minute, unmap)
-	step("containers", true, 2*time.Minute, removeContainers)
-	step("images", true, 2*time.Minute, func(ctx context.Context) error { return removeImages(ctx, e) })
 	images = append(images, e.LoadedImages...)
-	vctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	vctx, cancel := context.WithTimeout(ctx, verifyLimit)
 	defer cancel()
 	if err := VerifyClean(vctx, images); err != nil {
 		return errors.Join(append(errs, err)...)
@@ -79,6 +69,38 @@ func Down(ctx context.Context, repo string) error {
 		log.Printf("down: the host is clean")
 	}
 	return errors.Join(errs...)
+}
+
+// DownTimeout is the time a caller gives Down: more than the sum of its
+// steps' limits and the final check's (44 min), so that no step runs out
+// of the caller's time before its own limit.
+const DownTimeout = 60 * time.Minute
+
+// verifyLimit bounds Down's final check (VerifyClean).
+const verifyLimit = 2 * time.Minute
+
+// downStep is one step of Down: a step that must work makes Down fail;
+// the others are best effort.
+type downStep struct {
+	name     string
+	mustWork bool
+	limit    time.Duration
+	run      func(context.Context) error
+}
+
+// downSteps are Down's steps, in order (see Down).
+func downSteps(e *Env, n *Nix) []downStep {
+	unmap := func(ctx context.Context) error { return UnmapSuiteRBD(ctx, e, n) }
+	return []downStep{
+		{"partitions", false, 2 * time.Minute, removeSuiteRules},
+		{"machines", false, machineGrace + time.Minute, func(ctx context.Context) error { return deleteMachines(ctx, e) }},
+		{"hosts", false, 5 * time.Minute, cleanHosts},
+		{"krbd mappings (hosts up)", false, 10 * time.Minute, unmap},
+		{"clusters", true, 5 * time.Minute, func(ctx context.Context) error { return deleteClusters(ctx, e) }},
+		{"krbd mappings", true, 10 * time.Minute, unmap},
+		{"containers", true, 2 * time.Minute, removeContainers},
+		{"images", true, 2 * time.Minute, func(ctx context.Context) error { return removeImages(ctx, e) }},
+	}
 }
 
 // SuiteRuleTag starts the comment of every iptables rule the suite adds

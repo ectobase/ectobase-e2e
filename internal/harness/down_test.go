@@ -28,3 +28,16 @@ func TestSuiteRuleDeletes(t *testing.T) {
 		t.Errorf("suiteRuleDeletes =\n%q\nwant\n%q", got, want)
 	}
 }
+
+// DownTimeout, the budget callers give Down, covers every step's limit
+// and the final check: a step never runs out of the caller's time first.
+func TestDownTimeoutCoversItsSteps(t *testing.T) {
+	steps := downSteps(&Env{}, nil)
+	sum := verifyLimit
+	for _, s := range steps {
+		sum += s.limit
+	}
+	if len(steps) != 8 || sum >= DownTimeout {
+		t.Fatalf("%d steps whose limits and the check's sum to %v; want 8, less than DownTimeout %v", len(steps), sum, DownTimeout)
+	}
+}
