@@ -1,0 +1,6 @@
+# The harness's state (kubeconfigs, env.json, the console binary).
+/.e2e/
+# Failure logs (make e2e).
+/artifacts/
+/bin/
+/result*
