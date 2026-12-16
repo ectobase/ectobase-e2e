@@ -1,0 +1,94 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The suite's guest, after provider-cloud-hypervisor's nix/test-guest.nix: a
+# UEFI-bootable raw disk (GPT, one ESP with a unified kernel image) whose
+# initramfs init reports on the serial port
+#   E2E-GUEST-UP                the init started
+#   E2E-DHCP <event> <ip>/<n>   udhcpc configured eth0 (bound, renew)
+#   E2E-NET-NONE                the machine has no eth0
+#   E2E-PWRBTN <event>          the ACPI power button is armed
+#   E2E-POWEROFF                the power button was pressed
+# and leaves a root shell on ttyS0, which the suite drives through the
+# MachineRuntime's Exec (core passes no user data, so the guest configures
+# itself). udhcpc keeps the lease in the background. The disk is 128 MiB:
+# the ESP fills 1..63 MiB; from 64 MiB on is the suite's data area (zeros).
+{ runCommand, linuxPackages, makeModulesClosure, makeInitrd, pkgsStatic, writeScript, systemdUkify, util-linux, mtools, dosfstools }:
+let
+  kernel = linuxPackages.kernel;
+  modules = makeModulesClosure {
+    kernel = kernel.modules;
+    firmware = kernel.modules;
+    allowMissing = true;
+    # af_packet: udhcpc's raw sockets (built in on some kernels).
+    rootModules = [ "virtio_pci" "virtio_blk" "virtio_net" "af_packet" "button" "evdev" ];
+  };
+  busybox = pkgsStatic.busybox;
+  # udhcpc's script: $interface, $ip, $mask (the prefix length), $mtu.
+  dhcp = writeScript "e2e-dhcp" ''
+    #!/bin/sh
+    case "$1" in
+      deconfig)
+        ip -4 addr flush dev "$interface"
+        ip link set "$interface" up
+        ;;
+      bound|renew)
+        if ! ip -4 addr show dev "$interface" | grep -q "inet $ip/$mask "; then
+          ip -4 addr flush dev "$interface"
+          ip addr add "$ip/$mask" dev "$interface"
+        fi
+        if [ -n "$mtu" ]; then ip link set "$interface" mtu "$mtu"; fi
+        echo "E2E-DHCP $1 $ip/$mask"
+        ;;
+    esac
+    exit 0
+  '';
+  init = writeScript "init" ''
+    #!/bin/sh
+    export PATH=/bin
+    mount -t proc proc /proc
+    mount -t sysfs sys /sys
+    mount -t devtmpfs dev /dev
+    mkdir -p /tmp
+    for m in virtio_pci virtio_blk virtio_net af_packet button evdev; do modprobe $m 2>/dev/null; done
+    exec >/dev/ttyS0 2>&1 </dev/ttyS0
+    echo E2E-GUEST-UP
+    ip link set lo up
+    if [ -e /sys/class/net/eth0 ]; then
+      ip link set eth0 up
+      # Up to 5 discovers 2 s apart, then on in the background (-b).
+      udhcpc -i eth0 -s /e2e-dhcp -t 5 -T 2 -A 3 -b
+    else
+      echo E2E-NET-NONE
+    fi
+    for e in /sys/class/input/input*; do
+      if grep -q 'Power Button' "$e/name" 2>/dev/null; then
+        ev=$(ls "$e" | grep '^event' | head -1)
+        echo "E2E-PWRBTN $ev"
+        (dd if=/dev/input/$ev of=/dev/null bs=24 count=1 2>/dev/null && { echo E2E-POWEROFF; sleep 1; poweroff -f; }) &
+      fi
+    done
+    while :; do sh; done
+  '';
+  initrd = makeInitrd {
+    contents = [
+      { object = init; symlink = "/init"; }
+      { object = "${busybox}/bin"; symlink = "/bin"; }
+      { object = "${modules}/lib"; symlink = "/lib"; }
+      { object = dhcp; symlink = "/e2e-dhcp"; }
+    ];
+  };
+in
+runCommand "ectobase-e2e-guest" { nativeBuildInputs = [ systemdUkify util-linux mtools dosfstools ]; } ''
+  ukify build --linux=${kernel}/bzImage --initrd=${initrd}/initrd \
+    --cmdline="console=ttyS0 quiet" --os-release="NAME=ectobase-e2e-guest" --output=uki.efi
+  truncate -s 128M disk.raw
+  echo 'label: gpt
+  start=1MiB, size=62MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=ESP' | sfdisk disk.raw
+  mkfs.vfat -C esp.img $(( 62 * 1024 ))
+  mmd -i esp.img ::/EFI ::/EFI/BOOT
+  mcopy -i esp.img uki.efi ::/EFI/BOOT/BOOTX64.EFI
+  dd if=esp.img of=disk.raw bs=1M seek=1 conv=notrunc
+  mkdir -p $out
+  cp disk.raw $out/disk.raw
+''

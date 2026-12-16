@@ -26,6 +26,11 @@
         ceph = provider-ceph.packages.${system};
         ch = provider-ch.packages.${system};
         evpn = provider-evpn.packages.${system};
+        # The suite's own images, tagged with this repository's revision.
+        e2eImages = import ./nix/images.nix {
+          inherit pkgs;
+          rev = self.shortRev or self.dirtyShortRev or "unknown";
+        };
       in
       {
         packages = {
@@ -39,6 +44,9 @@
           # provider-ceph's single-node Ceph (a stream script: run it, pipe
           # it into docker load).
           inherit (ceph) ceph-test-image;
+          inherit (e2eImages) image-e2e-hostkit image-e2e-registry;
+          # The guest disk (nix/guest.nix): $out/disk.raw.
+          guest = pkgs.callPackage ./nix/guest.nix { };
           # The four charts, from the same revisions as the images.
           charts = pkgs.linkFarm "ectobase-e2e-charts" [
             { name = "ectobase"; path = "${ectobase}/deploy/helm/ectobase"; }

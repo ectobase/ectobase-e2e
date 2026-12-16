@@ -45,6 +45,10 @@ test: ## The unit tests (no Docker, no clusters)
 tidy: ## Tidy go.mod
 	GOWORK=off $(GO) mod tidy
 
+.PHONY: guest-smoke
+guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check its init
+	hack/guest-smoke.sh "$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#guest)"
+
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads
 	nix flake update ectobase provider-ceph provider-ch provider-evpn
