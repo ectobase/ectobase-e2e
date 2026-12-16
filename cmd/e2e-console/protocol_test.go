@@ -18,6 +18,12 @@ func TestTypedLinesHoldNoMarker(t *testing.T) {
 	}
 }
 
+func TestCommandLineReadsNoConsoleInput(t *testing.T) {
+	if got := commandLine("cat", "abc"); !strings.Contains(got, "( cat ) </dev/null;") {
+		t.Errorf("commandLine = %q; want the command in a subshell reading /dev/null", got)
+	}
+}
+
 func TestIsReady(t *testing.T) {
 	typed := readyLine("abc") + "\r\n"
 	if isReady(typed, "abc") {
@@ -45,6 +51,7 @@ func TestResult(t *testing.T) {
 		{"no output", "E2EBabc\r\nE2EEabc rc=1\r\n", "", 1, true},
 		{"status line incomplete", "E2EBabc\r\nE2EEabc rc=1", "", 0, false},
 		{"another nonce", "E2EBzzz\r\nE2EEzzz rc=0\r\n", "", 0, false},
+		{"the guest's own lines", "E2EBabc\r\na\r\nE2E-DHCP renew 172.18.0.9/16\r\nb\r\nE2EEabc rc=0\r\n", "a\nb\n", 0, true},
 	} {
 		body, rc, done := result(tc.out, "abc")
 		if body != tc.body || rc != tc.rc || done != tc.done {
@@ -54,11 +61,16 @@ func TestResult(t *testing.T) {
 }
 
 func TestCheckCommand(t *testing.T) {
-	if err := checkCommand("echo hi"); err != nil {
+	if err := checkCommand("echo 'hi there' | grep -q hi && true"); err != nil {
 		t.Errorf("checkCommand of a short command = %v", err)
 	}
 	if err := checkCommand(strings.Repeat("x", maxLine)); err == nil {
 		t.Errorf("checkCommand of a %d-byte command succeeded; the typed line would not fit", maxLine)
+	}
+	for _, bad := range []string{"echo a\necho b", "echo a\r", "echo\ta", "echo \x03", "echo \x7f"} {
+		if err := checkCommand(bad); err == nil {
+			t.Errorf("checkCommand(%q) succeeded; a control byte would end or edit the typed line", bad)
+		}
 	}
 }
 

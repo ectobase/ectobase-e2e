@@ -3,9 +3,19 @@
 
 // Command e2e-console runs one shell command on a machine's serial
 // console, through the host's MachineRuntime Exec (ERI), and prints its
-// output; it exits with the command's status, or 255 when the console
-// itself fails. The suite copies it onto every host and runs it with
-// docker exec:
+// output; it exits with the command's status, or with
+//
+//	254  the console failed before the command line was typed: running
+//	     e2e-console again cannot run the command twice
+//	255  the console failed after the command line may have reached the
+//	     guest, or e2e-console was called wrongly: do not run it again
+//	     blindly
+//
+// (a command's own 254 or 255 reads the same). A start that the runtime
+// refuses because another session holds the console is retried within
+// the timeout. After a timeout it interrupts the command (^C) and takes
+// up to 2 s more to close the session. The suite copies it onto every
+// host and runs it with docker exec:
 //
 //	e2e-console --id <instance UID> --machine-id <Machine UID> --epoch N [--timeout 1m] -- COMMAND
 //
@@ -28,9 +38,11 @@ import (
 	"github.com/ectobase/ectobase/eri/socket"
 )
 
-// consoleError is the status of a failure of the console itself, never of
-// the command.
-const consoleError = 255
+// The statuses of a failure of the console itself, never of the command.
+const (
+	exitNotTyped = 254
+	exitConsole  = 255
+)
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -49,30 +61,33 @@ func run(args []string) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		return consoleError
+		return exitConsole
 	}
 	command := strings.Join(fs.Args(), " ")
 	if *id == "" || *machineID == "" || *epoch <= 0 || command == "" {
 		fs.Usage()
-		return consoleError
+		return exitConsole
 	}
 	if err := checkCommand(command); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e-console: %v\n", err)
-		return consoleError
+		return exitConsole
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	conn, err := socket.Dial(*endpoint)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e-console: %v\n", err)
-		return consoleError
+		return exitNotTyped
 	}
 	defer func() { _ = conn.Close() }()
 	ref := &machinev1alpha1.MachineRef{Id: *id, MachineId: *machineID, Epoch: *epoch}
 	body, rc, err := session(ctx, machinev1alpha1.NewMachineRuntimeClient(conn), ref, command, newNonce(), 2*time.Second)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e-console: %v\n", err)
-		return consoleError
+		if typed(err) {
+			return exitConsole
+		}
+		return exitNotTyped
 	}
 	fmt.Print(body)
 	return rc
