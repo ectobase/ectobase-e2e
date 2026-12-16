@@ -4,9 +4,10 @@
 GO ?= go
 
 # LOCAL=1 builds the sibling checkouts (../ectobase, ../ectobase-provider-*)
-# instead of the revisions flake.lock pins: their working trees, committed
-# or not (a dirty tree's images are tagged <rev>-dirty). Every nix call of
-# the harness takes E2E_NIX_FLAGS.
+# instead of the revisions flake.lock pins: the tracked files of their
+# working trees, committed or not (a dirty tree's images are tagged
+# <rev>-dirty; untracked files are left out). Every nix call of the
+# harness takes E2E_NIX_FLAGS.
 WORKSPACE := $(abspath $(CURDIR)/..)
 ifeq ($(LOCAL),1)
 E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
@@ -15,6 +16,11 @@ E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
 	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn
 endif
 export E2E_NIX_FLAGS
+
+# e2e-env is built into bin/ and exec'd, not go run: go run does not pass
+# a signal on, so a SIGTERM to make would leave e2e-env running, holding
+# the lock, without its Down.
+E2E_ENV_BUILD = $(GO) build -o bin/e2e-env ./cmd/e2e-env
 
 .PHONY: all
 all: build
@@ -51,15 +57,15 @@ guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check
 
 .PHONY: e2e-preflight
 e2e-preflight: ## Check the host: tools, /dev/kvm, Docker, free disk, stale state
-	$(GO) run ./cmd/e2e-env preflight
+	$(E2E_ENV_BUILD) && exec bin/e2e-env preflight
 
 .PHONY: e2e-up
 e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keeps a failed one)
-	$(GO) run ./cmd/e2e-env up
+	$(E2E_ENV_BUILD) && exec bin/e2e-env up
 
 .PHONY: e2e-down
 e2e-down: ## Remove the environment and check that the host is clean
-	$(GO) run ./cmd/e2e-env down
+	$(E2E_ENV_BUILD) && exec bin/e2e-env down
 
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads

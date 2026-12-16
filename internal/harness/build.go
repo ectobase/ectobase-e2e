@@ -45,7 +45,7 @@ func BuildAll(ctx context.Context, e *Env, n *Nix) error {
 	if err := os.MkdirAll(filepath.Dir(e.ConsoleBin()), 0o755); err != nil {
 		return err
 	}
-	if _, err := (Cmd{Name: "go", Args: []string{"build", "-trimpath", "-o", e.ConsoleBin(), "./cmd/e2e-console"}, Dir: e.Repo, Env: []string{"CGO_ENABLED=0"}}).Run(ctx); err != nil {
+	if _, err := (Cmd{Name: "go", Args: []string{"build", "-trimpath", "-ldflags=-s -w", "-o", e.ConsoleBin(), "./cmd/e2e-console"}, Dir: e.Repo, Env: []string{"CGO_ENABLED=0"}}).Run(ctx); err != nil {
 		return err
 	}
 	log.Printf("build: tags %v", e.Tags)
