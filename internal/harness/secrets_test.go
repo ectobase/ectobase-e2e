@@ -4,8 +4,10 @@
 package harness
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInternalServer(t *testing.T) {
@@ -36,5 +38,28 @@ func TestRandomPassword(t *testing.T) {
 	a, b := RandomPassword(), RandomPassword()
 	if len(a) != 32 || a == b || strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
 		t.Errorf("RandomPassword = %q, %q; want two different 32-character alphanumeric strings", a, b)
+	}
+}
+
+func TestBGPSecretsOf(t *testing.T) {
+	central := bgpSecretsOf(CentralCluster, "c", "o")
+	if len(central) != 2 || central["e2e-bgp-clients"] != "c" || central["e2e-bgp-originators"] != "o" {
+		t.Errorf("central's BGP Secrets = %v; want both", central)
+	}
+	for _, c := range PoolClusters {
+		// The agents never get the originators' password (evpn's trust model).
+		if got := bgpSecretsOf(c, "c", "o"); len(got) != 1 || got["e2e-bgp-clients"] != "c" {
+			t.Errorf("%s's BGP Secrets = %v; want only e2e-bgp-clients", c, got)
+		}
+	}
+}
+
+func TestBrokerTokenArgsMatchTheCertificates(t *testing.T) {
+	if credentialLifetime != 7*24*time.Hour {
+		t.Fatalf("credentialLifetime = %v; want 7 days", credentialLifetime)
+	}
+	args := brokerTokenArgs(ClusterPrefix + "pool-a")
+	if !slices.Contains(args, "--duration=168h0m0s") || !slices.Contains(args, "ectobase-broker-pool-a") {
+		t.Errorf("brokerTokenArgs = %v; want ectobase-broker-pool-a for 168h", args)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -31,7 +32,8 @@ const machineGrace = 5 * time.Minute
 //  6. the krbd mappings of the suite, forced, again (they are the host
 //     kernel's and outlive the nodes);
 //  7. the labelled containers (Ceph, the registry);
-//  8. the Docker images this run loaded.
+//  8. the Docker images this run loaded;
+//  9. the temporary directories of a killed LoadImages (best effort).
 //
 // Each step has a time limit of its own. Down succeeds when the host is
 // clean afterwards (VerifyClean), and only then removes the state
@@ -72,7 +74,7 @@ func Down(ctx context.Context, repo string) error {
 }
 
 // DownTimeout is the time a caller gives Down: more than the sum of its
-// steps' limits and the final check's (44 min), so that no step runs out
+// steps' limits and the final check's (45 min), so that no step runs out
 // of the caller's time before its own limit.
 const DownTimeout = 60 * time.Minute
 
@@ -100,7 +102,36 @@ func downSteps(e *Env, n *Nix) []downStep {
 		{"krbd mappings", true, 10 * time.Minute, unmap},
 		{"containers", true, 2 * time.Minute, removeContainers},
 		{"images", true, 2 * time.Minute, func(ctx context.Context) error { return removeImages(ctx, e) }},
+		{"temporary files", false, time.Minute, func(context.Context) error {
+			return removeImageTemps(imagesTempParent, os.TempDir())
+		}},
 	}
+}
+
+// removeImageTemps removes the directories imagesTempPrefix* under each
+// of parents: what a LoadImages killed before its deferred removal left
+// (decompressed image archives, up to a few GB of tmpfs). The run lock
+// keeps another run's LoadImages from using one meanwhile.
+func removeImageTemps(parents ...string) error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, p := range parents {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		dirs, err := filepath.Glob(filepath.Join(p, imagesTempPrefix+"*"))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, d := range dirs {
+			if err := os.RemoveAll(d); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // SuiteRuleTag starts the comment of every iptables rule the suite adds

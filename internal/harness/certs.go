@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+// credentialLifetime is how long the credentials Up makes stay valid: the
+// migration certificates and the brokers' tokens. A kept environment
+// (E2E_KEEP=1, make e2e-up) works that long.
+const credentialLifetime = 7 * 24 * time.Hour
+
 // MigrationTLS is the hosts' live-migration PKI as provider-cloud-
 // hypervisor's chart takes it (machineruntime.migrationTLSSecret): one CA
 // (ca.pem) and per host <node>.pem and <node>-key.pem, a certificate for
@@ -32,7 +37,7 @@ func MigrationTLS(hosts map[string]string, now time.Time) (map[string][]byte, er
 		SerialNumber:          serial(),
 		Subject:               pkix.Name{CommonName: "ectobase-e2e migration CA"},
 		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(7 * 24 * time.Hour),
+		NotAfter:              now.Add(credentialLifetime),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -61,7 +66,7 @@ func MigrationTLS(hosts map[string]string, now time.Time) (map[string][]byte, er
 			DNSNames:     []string{node},
 			IPAddresses:  []net.IP{addr},
 			NotBefore:    now.Add(-time.Hour),
-			NotAfter:     now.Add(7 * 24 * time.Hour),
+			NotAfter:     now.Add(credentialLifetime),
 			KeyUsage:     x509.KeyUsageDigitalSignature,
 			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		}

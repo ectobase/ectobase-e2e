@@ -68,7 +68,7 @@ func installCentral(ctx context.Context, e *Env, central, clients, originators s
 	if err := e.EnsureNamespace(ctx, c, EvpnNamespace); err != nil {
 		return err
 	}
-	if err := bgpSecrets(ctx, e, c, clients, originators); err != nil {
+	if err := bgpSecrets(ctx, e, c, bgpSecretsOf(c, clients, originators)); err != nil {
 		return err
 	}
 	if _, err := e.Helm(ctx, c, "install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
@@ -123,7 +123,7 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 	if err := e.EnsureNamespace(ctx, c, EvpnNamespace); err != nil {
 		return err
 	}
-	if err := bgpSecrets(ctx, e, c, clients, originators); err != nil {
+	if err := bgpSecrets(ctx, e, c, bgpSecretsOf(c, clients, originators)); err != nil {
 		return err
 	}
 	for _, args := range [][]string{
@@ -144,10 +144,10 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 }
 
 // brokerSecret gives the pool cluster c's broker its way to central: a
-// requested token (24 h) of its brokerAccess ServiceAccount, central's CA
-// and a kubeconfig that reads both (as core's kind smoke does).
+// requested token of its brokerAccess ServiceAccount, central's CA and a
+// kubeconfig that reads both (as core's kind smoke does).
 func brokerSecret(ctx context.Context, e *Env, c string) error {
-	token, err := e.Kubectl(ctx, CentralCluster, "-n", SystemNamespace, "create", "token", "ectobase-broker-"+Pool(c), "--duration=24h")
+	token, err := e.Kubectl(ctx, CentralCluster, brokerTokenArgs(c)...)
 	if err != nil {
 		return err
 	}
@@ -174,11 +174,33 @@ func brokerSecret(ctx context.Context, e *Env, c string) error {
 	})
 }
 
-// bgpSecrets makes the evpn chart's existingSecrets: the same passwords
-// in every cluster (the agents' and the reflector's clients password, the
-// controller's and the reflector's originators password).
-func bgpSecrets(ctx context.Context, e *Env, c, clients, originators string) error {
-	for name, pw := range map[string]string{"e2e-bgp-clients": clients, "e2e-bgp-originators": originators} {
+// brokerTokenArgs are kubectl's arguments (in central) that request the
+// token of pool cluster c's broker: valid for credentialLifetime, as the
+// migration certificates, so that a kept environment (E2E_KEEP=1, make
+// e2e-up) works for 7 days and then needs a new Up.
+func brokerTokenArgs(c string) []string {
+	return []string{"-n", SystemNamespace, "create", "token", "ectobase-broker-" + Pool(c),
+		"--duration=" + credentialLifetime.String()}
+}
+
+// bgpSecretsOf are the evpn chart's existingSecrets that cluster c gets,
+// by name, with their passwords (the same in every cluster): central's
+// controller and reflector get the clients' and the originators'
+// passwords, a pool cluster's agents only the clients' (evpn's trust
+// model: the agents never get the originators' password). The pool
+// values still name both Secrets (the chart wants both names or
+// neither), but a pool release mounts only the clients' one.
+func bgpSecretsOf(c, clients, originators string) map[string]string {
+	if c == CentralCluster {
+		return map[string]string{"e2e-bgp-clients": clients, "e2e-bgp-originators": originators}
+	}
+	return map[string]string{"e2e-bgp-clients": clients}
+}
+
+// bgpSecrets makes secrets (name to password, key "password") in c's
+// evpn namespace.
+func bgpSecrets(ctx context.Context, e *Env, c string, secrets map[string]string) error {
+	for name, pw := range secrets {
 		if err := e.ApplySecret(ctx, c, EvpnNamespace, name, "Opaque", map[string][]byte{"password": []byte(pw)}); err != nil {
 			return err
 		}

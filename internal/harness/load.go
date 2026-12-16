@@ -14,12 +14,23 @@ import (
 	"strings"
 )
 
+// LoadImages decompresses the archives into a directory imagesTempPrefix*
+// under imagesTempParent: the literal /tmp (a tmpfs here), not $TMPDIR,
+// because nix develop sets TMPDIR per shell (/tmp/nix-shell.XXXXXX) and
+// never removes it, so a Down in another shell could not find what a
+// hard-killed LoadImages left. Down removes such directories
+// (removeImageTemps).
+const (
+	imagesTempParent = "/tmp"
+	imagesTempPrefix = "ectobase-e2e-images-"
+)
+
 // LoadImages loads every component image into the nodes that run it with
 // kind load image-archive, from its Nix-built archive (decompressed into
 // a temporary file when gzipped). The images never enter Docker: nothing
 // to remove afterwards, no second copy in /var/lib/docker.
 func LoadImages(ctx context.Context, e *Env, n *Nix) error {
-	tmp, err := os.MkdirTemp("", "ectobase-e2e-images-")
+	tmp, err := os.MkdirTemp(imagesTempParent, imagesTempPrefix)
 	if err != nil {
 		return err
 	}
