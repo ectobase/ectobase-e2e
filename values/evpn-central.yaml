@@ -1,0 +1,21 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-evpn in central: the controller and one reflector, both on
+# central's node (hostNetwork). The harness sets controller.flags.rr and
+# rr.flags.originator to the node's IP and rr.flags.clients to the kind
+# subnet. The reflector needs a router id of its own (BGP refuses a peer
+# with its own: the controller's is the node IP), and the recommended
+# 9 s / 3 s timers (docs/operations.md). The passwords are the harness's
+# Secrets, the same in every cluster.
+bgpPasswords:
+  existingSecrets:
+    clients: e2e-bgp-clients
+    originators: e2e-bgp-originators
+rr:
+  flags:
+    router-id: 10.255.255.1
+    hold-time: 9
+    keepalive: 3
+node:
+  enabled: false

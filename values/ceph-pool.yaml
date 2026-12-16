@@ -1,0 +1,12 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-ceph in a pool cluster: the krbd volumenode on the hosts. Its
+# init container finds rbd loaded (the harness loads it, D2) and skips.
+volumenode:
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule

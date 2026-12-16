@@ -38,6 +38,7 @@ var UpSteps = []Step{
 	{"registry", StartRegistry},
 	{"images", LoadImages},
 	{"console", InstallConsole},
+	{"charts", InstallCharts},
 }
 
 // Up checks the host (Preflight), then makes the environment step by

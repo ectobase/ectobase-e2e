@@ -1,0 +1,22 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-ceph in central: the VolumePool ceph-a on the Ceph container
+# (Secrets ceph-conf and ceph-keyring, made by the harness), importing
+# from the suite's plain-HTTP registry, and allowed to read the tenant's
+# pull Secret (namespace e2e). No volumenode here: central has no hosts.
+volumePools:
+  - name: ceph-a
+    cephConfSecret: ceph-conf
+    keyringSecret: ceph-keyring
+    flags:
+      pool: ceph-a
+      provisioner: ceph.ectobase.dev
+      capacity: 20Gi
+      ceph-pool: ectobase
+      ceph-user: ectobase
+      plain-http-registry: [registry.e2e:5000]
+volumepoollet:
+  secretNamespaces: [e2e]
+volumenode:
+  enabled: false

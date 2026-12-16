@@ -1,0 +1,21 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-evpn in a pool cluster: only the agent, on the hosts. The
+# harness sets node.flags.rr to central's node IP. Its init container
+# finds the modules loaded (D2) and skips.
+bgpPasswords:
+  existingSecrets:
+    clients: e2e-bgp-clients
+    originators: e2e-bgp-originators
+controller:
+  enabled: false
+rr:
+  enabled: false
+node:
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule

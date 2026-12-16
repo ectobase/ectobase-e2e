@@ -1,0 +1,9 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+poollet:
+  flags:
+    pool: pool-a
+brokers:
+  - name: pool-a
+    pools: [pool-a]
+    centralKubeconfigSecret: central-kubeconfig
