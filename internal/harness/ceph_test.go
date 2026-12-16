@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -47,5 +48,19 @@ func TestKeyringErrorHidesTheKey(t *testing.T) {
 	}
 	if err := checkKeyring("[client.ectobase]\n\tkey = AQB==\n"); err != nil {
 		t.Errorf("checkKeyring of the provider's keyring = %v", err)
+	}
+}
+
+func TestContainerStopped(t *testing.T) {
+	if err := containerStopped("true 0\n"); err != nil {
+		t.Errorf("a running container: %v", err)
+	}
+	err := containerStopped("false 2\n")
+	var stop stopError
+	if err == nil || !errors.As(err, &stop) || !strings.Contains(err.Error(), "false 2") {
+		t.Errorf("a stopped container: %v; want a StopWaiting error with its state", err)
+	}
+	if err := containerStopped("garbage"); err == nil || errors.As(err, &stop) {
+		t.Errorf("an unreadable state: %v; want an error that does not stop the wait", err)
 	}
 }

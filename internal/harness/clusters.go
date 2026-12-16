@@ -15,9 +15,18 @@ import (
 // pool-b>.yaml, each with its kubeconfig in the state directory (the
 // user's ~/.kube/config is never touched), makes sure the control planes
 // are untainted (kubeadm's taints: [] should already have), and records
-// the kind network's IPv4 subnet and every node's address.
+// the kind network's IPv4 subnet and every node's address. A subnet too
+// small for the Ceph container's fixed address (CephIP) fails it before
+// any cluster is made when the kind network already exists, else right
+// after the first cluster made it.
 func CreateClusters(ctx context.Context, e *Env, _ *Nix) error {
-	for _, c := range Clusters {
+	// No kind network yet is fine: kind creates it with the first cluster.
+	if out, err := inspectKindNetwork(ctx); err == nil {
+		if _, err := kindSubnet(out); err != nil {
+			return err
+		}
+	}
+	for i, c := range Clusters {
 		cfg := filepath.Join(e.Repo, "kind", Pool(c)+".yaml")
 		if _, err := Run(ctx, "kind", "create", "cluster", "--name", c, "--config", cfg, "--kubeconfig", e.Kubeconfig(c), "--wait", "3m"); err != nil {
 			return err
@@ -25,13 +34,16 @@ func CreateClusters(ctx context.Context, e *Env, _ *Nix) error {
 		if _, err := e.Kubectl(ctx, c, "taint", "nodes", ControlPlane(c), "node-role.kubernetes.io/control-plane:NoSchedule-"); err != nil && !taintAlreadyGone(Stderr(err)) {
 			return err
 		}
-	}
-	out, err := Run(ctx, "docker", "network", "inspect", KindNetwork, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}")
-	if err != nil {
-		return err
-	}
-	if e.Subnet, err = IPv4Subnet(out); err != nil {
-		return err
+		if i > 0 {
+			continue
+		}
+		out, err := inspectKindNetwork(ctx)
+		if err != nil {
+			return err
+		}
+		if e.Subnet, err = kindSubnet(out); err != nil {
+			return err
+		}
 	}
 	for _, c := range Clusters {
 		for _, node := range Nodes(c) {
@@ -47,6 +59,24 @@ func CreateClusters(ctx context.Context, e *Env, _ *Nix) error {
 		}
 	}
 	return e.Save()
+}
+
+// inspectKindNetwork lists the kind network's subnets, space-separated.
+func inspectKindNetwork(ctx context.Context) (string, error) {
+	return Run(ctx, "docker", "network", "inspect", KindNetwork, "--format", "{{range .IPAM.Config}}{{.Subnet}} {{end}}")
+}
+
+// kindSubnet is the IPv4 subnet among the kind network's subnets, which
+// must have room for the Ceph container's fixed address (CephIP).
+func kindSubnet(subnets string) (string, error) {
+	s, err := IPv4Subnet(subnets)
+	if err != nil {
+		return "", err
+	}
+	if _, err := CephIP(s); err != nil {
+		return "", fmt.Errorf("the kind network: %w", err)
+	}
+	return s, nil
 }
 
 // IPv4Subnet is the IPv4 CIDR among space-separated subnets.

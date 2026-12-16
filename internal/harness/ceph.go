@@ -77,21 +77,13 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 	// The bootstrap ends the container when it fails: then there is
 	// nothing to wait for.
 	if err := Wait(ctx, 3*time.Minute, 2*time.Second, "the Ceph container's cluster", func(ctx context.Context) (bool, error) {
-		state, err := Run(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", CephContainer)
-		if err != nil {
+		if err := checkRunning(ctx, CephContainer); err != nil {
 			return false, err
 		}
-		if exited, err := containerExited(state); err != nil || exited {
-			if err == nil {
-				err = StopWaiting(fmt.Errorf("the container is not running (running, exit code: %s)", strings.TrimSpace(state)))
-			}
-			return false, err
-		}
-		_, err = Run(ctx, "docker", "exec", CephContainer, "test", "-e", "/out/ready")
+		_, err := Run(ctx, "docker", "exec", CephContainer, "test", "-e", "/out/ready")
 		return err == nil, nil
 	}); err != nil {
-		logs, _ := Run(ctx, "docker", "logs", "--tail", "50", CephContainer)
-		return fmt.Errorf("%w\nits log:\n%s", err, logs)
+		return withContainerLog(ctx, CephContainer, err)
 	}
 	conf, err := Run(ctx, "docker", "exec", CephContainer, "cat", "/out/ceph.conf")
 	if err != nil {
@@ -122,6 +114,36 @@ func Ceph(ctx context.Context, args ...string) (string, error) {
 // RBD runs the rbd CLI as client.admin in the Ceph container.
 func RBD(ctx context.Context, args ...string) (string, error) {
 	return Run(ctx, "docker", append([]string{"exec", CephContainer, "rbd", "-c", "/out/ceph.conf", "-k", "/out/ceph.client.admin.keyring"}, args...)...)
+}
+
+// checkRunning fails with a StopWaiting error when the container name is
+// no longer running: a readiness wait on it can end at once.
+func checkRunning(ctx context.Context, name string) error {
+	state, err := Run(ctx, "docker", "inspect", "--format", "{{.State.Running}} {{.State.ExitCode}}", name)
+	if err != nil {
+		return err
+	}
+	return containerStopped(state)
+}
+
+// containerStopped is checkRunning's verdict on docker inspect's state:
+// nil while the container runs, a StopWaiting error once it stopped.
+func containerStopped(state string) error {
+	exited, err := containerExited(state)
+	if err != nil {
+		return err
+	}
+	if exited {
+		return StopWaiting(fmt.Errorf("the container is not running (running, exit code: %s)", strings.TrimSpace(state)))
+	}
+	return nil
+}
+
+// withContainerLog adds the last 50 lines of the container name's log to
+// err (a readiness wait that failed).
+func withContainerLog(ctx context.Context, name string, err error) error {
+	logs, _ := Run(ctx, "docker", "logs", "--tail", "50", name)
+	return fmt.Errorf("%w\nits log:\n%s", err, logs)
 }
 
 // containerExited reads docker inspect's "{{.State.Running}}

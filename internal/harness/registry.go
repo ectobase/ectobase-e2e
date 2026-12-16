@@ -134,11 +134,15 @@ func StartRegistry(ctx context.Context, e *Env, n *Nix) error {
 	if err := e.Save(); err != nil {
 		return err
 	}
+	// A registry that stopped (a bad config) will not answer: stop waiting.
 	if err := Wait(ctx, 30*time.Second, 500*time.Millisecond, "the registry", func(ctx context.Context) (bool, error) {
+		if err := checkRunning(ctx, RegistryContainer); err != nil {
+			return false, err
+		}
 		status, err := httpStatus(ctx, "http://"+e.RegistryHostPort+"/v2/")
 		return status == http.StatusUnauthorized, err
 	}); err != nil {
-		return err
+		return withContainerLog(ctx, RegistryContainer, err)
 	}
 	st, err := os.Stat(filepath.Join(e.Guest, "disk.raw"))
 	if err != nil {

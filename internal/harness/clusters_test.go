@@ -28,3 +28,16 @@ func TestTaintAlreadyGone(t *testing.T) {
 		}
 	}
 }
+
+// The kind network's subnet must leave room for the Ceph container's
+// fixed address, checked before anything is made in it.
+func TestKindSubnet(t *testing.T) {
+	if got, err := kindSubnet("172.18.0.0/16 fc00:f853:ccd:e793::/64"); err != nil || got != "172.18.0.0/16" {
+		t.Errorf("kindSubnet = %q, %v; want 172.18.0.0/16", got, err)
+	}
+	for _, bad := range []string{"172.18.0.0/24 fc00::/64", "fc00::/64"} {
+		if got, err := kindSubnet(bad); err == nil {
+			t.Errorf("kindSubnet(%q) = %q; want an error", bad, got)
+		}
+	}
+}

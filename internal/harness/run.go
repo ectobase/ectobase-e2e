@@ -59,8 +59,9 @@ func (c Cmd) Run(ctx context.Context) (string, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	// The end of the context interrupts the whole group (SIGINT, as a ^C
 	// would); waitDelay later, the command is killed and its pipes closed.
-	// Once the command is done, Run kills what is left of its group
-	// (members that ignore SIGINT), so nothing it started outlives Run.
+	// After a cancel, once the command is done, Run kills what is left of
+	// its group (members that ignore SIGINT). Without a cancel it does not:
+	// a background member of a command that succeeded may outlive Run.
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
 		if errors.Is(err, syscall.ESRCH) {
@@ -94,9 +95,11 @@ func (c Cmd) Run(ctx context.Context) (string, error) {
 }
 
 // killGroup kills the process group pgid with SIGKILL; a group that is
-// already gone (ESRCH) is fine. The group's id cannot have been reused:
-// Linux hands out no pid that is still a group's id, and a new process
-// with that pid would lead a group only after a setpgid of its own.
+// already gone (ESRCH) is fine. While a member lives, the group's id
+// cannot be reused: Linux hands out no pid that is still a group's id.
+// A negligible risk remains once every member has exited: the pids wrap
+// around to pgid and that new process makes a group of its own (setsid
+// or setpgid) before the kill, which then hits an unrelated group.
 func killGroup(pgid int) {
 	if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 		log.Printf("killing the process group %d: %v", pgid, err)
