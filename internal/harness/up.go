@@ -34,6 +34,7 @@ var UpSteps = []Step{
 	{"build", BuildAll},
 	{"modules", LoadModules},
 	{"clusters", CreateClusters},
+	{"ceph", StartCeph},
 }
 
 // Up checks the host (Preflight), then makes the environment step by
