@@ -1,0 +1,228 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package harness
+
+import (
+	"context"
+	"encoding/json"
+)
+
+// The resources the suite reads, fully qualified (Kubernetes has its own
+// volumeattachments).
+const (
+	ResMachine           = "machines.compute.ectobase.dev"
+	ResMachinePool       = "machinepools.compute.ectobase.dev"
+	ResMachineInstance   = "machineinstances.runtime.ectobase.dev"
+	ResNetworkAttachment = "networkattachments.runtime.ectobase.dev"
+	ResVolumeAttachment  = "volumeattachments.runtime.ectobase.dev"
+	ResFence             = "fences.runtime.ectobase.dev"
+	ResHost              = "hosts.runtime.ectobase.dev"
+	ResVolume            = "volumes.storage.ectobase.dev"
+	ResVolumePool        = "volumepools.storage.ectobase.dev"
+	ResNetwork           = "networks.evpn.ectobase.dev"
+	ResNetworkLease      = "networkleases.evpn.ectobase.dev"
+	ResFabricSubject     = "fabricsubjects.evpn.ectobase.dev"
+)
+
+// Get reads an object or a list (kubectl get … -o json) into into.
+func (e *Env) Get(ctx context.Context, cluster string, into any, args ...string) error {
+	out, err := e.Kubectl(ctx, cluster, append(append([]string{"get"}, args...), "-o", "json")...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(out), into)
+}
+
+// Meta is the part of the metadata the suite reads.
+type Meta struct {
+	Name              string            `json:"name"`
+	Namespace         string            `json:"namespace,omitempty"`
+	UID               string            `json:"uid"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Annotations       map[string]string `json:"annotations,omitempty"`
+	DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
+}
+
+// Condition is a metav1.Condition.
+type Condition struct {
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// ConditionOf is the condition of type typ, or nil.
+func ConditionOf(conds []Condition, typ string) *Condition {
+	for i := range conds {
+		if conds[i].Type == typ {
+			return &conds[i]
+		}
+	}
+	return nil
+}
+
+// IsTrue reports whether conds has typ with status True.
+func IsTrue(conds []Condition, typ string) bool {
+	c := ConditionOf(conds, typ)
+	return c != nil && c.Status == "True"
+}
+
+// List is a kubectl get list.
+type List[T any] struct {
+	Items []T `json:"items"`
+}
+
+// Object is any object, by its metadata.
+type Object struct {
+	Metadata Meta `json:"metadata"`
+}
+
+// Machine is compute.ectobase.dev/v1alpha1 Machine, as far as the suite reads it.
+type Machine struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		Power string `json:"power"`
+	} `json:"spec"`
+	Status MachineStatus `json:"status"`
+}
+
+// MachineStatus is a Machine's status.
+type MachineStatus struct {
+	State      string           `json:"state"`
+	Host       string           `json:"host"`
+	Epoch      int64            `json:"epoch"`
+	Migration  *MigrationStatus `json:"migration,omitempty"`
+	Conditions []Condition      `json:"conditions"`
+}
+
+// MigrationStatus is a Machine's status.migration; an attempt is in
+// progress while Phase is set.
+type MigrationStatus struct {
+	Phase       string `json:"phase"`
+	Mode        string `json:"mode"`
+	TargetEpoch int64  `json:"targetEpoch"`
+	Message     string `json:"message"`
+}
+
+// Host is runtime.ectobase.dev/v1alpha1 Host (pool clusters).
+type Host struct {
+	Metadata Meta `json:"metadata"`
+	Status   struct {
+		Addresses  []string    `json:"addresses"`
+		LostAt     string      `json:"lostAt"`
+		Conditions []Condition `json:"conditions"`
+	} `json:"status"`
+}
+
+// MachinePool is compute.ectobase.dev/v1alpha1 MachinePool.
+type MachinePool struct {
+	Metadata Meta `json:"metadata"`
+	Status   struct {
+		Classes []struct {
+			Name        string `json:"name"`
+			Allocatable int64  `json:"allocatable"`
+			Allocated   int64  `json:"allocated"`
+		} `json:"classes"`
+		Conditions []Condition `json:"conditions"`
+	} `json:"status"`
+}
+
+// Allocatable is how many more Machines of class the pool reports it can
+// place.
+func (p MachinePool) Allocatable(class string) int64 {
+	for _, c := range p.Status.Classes {
+		if c.Name == class {
+			return c.Allocatable
+		}
+	}
+	return 0
+}
+
+// Fence is runtime.ectobase.dev/v1alpha1 Fence (central).
+type Fence struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		Epoch         int64    `json:"epoch"`
+		Reason        string   `json:"reason"`
+		Enforcers     []string `json:"enforcers"`
+		HostAddresses []string `json:"hostAddresses"`
+	} `json:"spec"`
+	Status struct {
+		Enforcers  []EnforcerStatus `json:"enforcers"`
+		Conditions []Condition      `json:"conditions"`
+	} `json:"status"`
+}
+
+// EnforcerStatus is one enforcer's report on a Fence.
+type EnforcerStatus struct {
+	Name    string `json:"name"`
+	Phase   string `json:"phase"`
+	Message string `json:"message"`
+}
+
+// Enforced reports whether every enforcer the Fence names reported
+// Enforced.
+func (f Fence) Enforced() bool {
+	for _, name := range f.Spec.Enforcers {
+		ok := false
+		for _, s := range f.Status.Enforcers {
+			if s.Name == name && s.Phase == "Enforced" {
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return len(f.Spec.Enforcers) > 0
+}
+
+// Volume is storage.ectobase.dev/v1alpha1 Volume.
+type Volume struct {
+	Metadata Meta `json:"metadata"`
+	Status   struct {
+		Phase      string      `json:"phase"`
+		Conditions []Condition `json:"conditions"`
+	} `json:"status"`
+}
+
+// Network is evpn.ectobase.dev/v1alpha1 Network.
+type Network struct {
+	Metadata Meta `json:"metadata"`
+	Status   struct {
+		VNI        int32       `json:"vni"`
+		Conditions []Condition `json:"conditions"`
+	} `json:"status"`
+}
+
+// NetworkLease is evpn.ectobase.dev/v1alpha1 NetworkLease: an interface's
+// MAC and IP, kept across its Machine's epochs.
+type NetworkLease struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		Network   string `json:"network"`
+		MachineID string `json:"machineID"`
+		Interface string `json:"interface"`
+		MAC       string `json:"mac"`
+		IP        string `json:"ip"`
+	} `json:"spec"`
+}
+
+// Pod is a core/v1 Pod, as far as the readiness check reads it.
+type Pod struct {
+	Metadata Meta `json:"metadata"`
+	Status   struct {
+		Phase                 string            `json:"phase"`
+		Conditions            []Condition       `json:"conditions"`
+		ContainerStatuses     []ContainerStatus `json:"containerStatuses"`
+		InitContainerStatuses []ContainerStatus `json:"initContainerStatuses"`
+	} `json:"status"`
+}
+
+// ContainerStatus is a container's status in a Pod.
+type ContainerStatus struct {
+	Name         string `json:"name"`
+	Ready        bool   `json:"ready"`
+	RestartCount int32  `json:"restartCount"`
+}
