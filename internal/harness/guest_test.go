@@ -3,7 +3,19 @@
 
 package harness
 
-import "testing"
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestPingCount(t *testing.T) {
 	out := "PING 10.20.0.3 (10.20.0.3): 56 data bytes\n64 bytes from 10.20.0.3: seq=0 ttl=64 time=0.5 ms\n\n--- 10.20.0.3 ping statistics ---\n300 packets transmitted, 296 packets received, 1% packet loss\nround-trip min/avg/max = 0.3/0.6/9.1 ms\n"
@@ -33,5 +45,121 @@ func TestSHA256Of(t *testing.T) {
 	}
 	if _, ok := SHA256Of("dd: /dev/vda: Input/output error\n"); ok {
 		t.Error("SHA256Of an error is ok")
+	}
+}
+
+func TestReadDataScriptFailsWhenDdFails(t *testing.T) {
+	script := strings.ReplaceAll(ReadDataScript, "/dev/vda", filepath.Join(t.TempDir(), "missing"))
+	out, err := exec.Command("sh", "-c", script).CombinedOutput()
+	if err == nil {
+		t.Fatalf("the read script succeeded without its disk: %q", out)
+	}
+	if h, ok := SHA256Of(string(out)); ok {
+		t.Errorf("the read script printed a hash without its disk: %s", h)
+	}
+}
+
+func TestReadDataScriptHashesTheDataArea(t *testing.T) {
+	disk := filepath.Join(t.TempDir(), "disk")
+	data := make([]byte, 68<<20)
+	copy(data[64<<20:], "E2E-DATA")
+	if err := os.WriteFile(disk, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// O_DIRECT is not supported on every filesystem the test runs on
+	// (tmpfs): drop it for the test.
+	script := strings.ReplaceAll(ReadDataScript, "/tmp/", t.TempDir()+"/")
+	script = strings.ReplaceAll(strings.ReplaceAll(script, "/dev/vda", disk), " iflag=direct", "")
+	out, err := exec.Command("sh", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	sum := sha256.Sum256(data[64<<20:])
+	if h, ok := SHA256Of(string(out)); !ok || h != hex.EncodeToString(sum[:]) {
+		t.Errorf("hash = %q (%v), want %x", h, ok, sum)
+	}
+	if len(ReadDataScript)+75 > 900 {
+		t.Errorf("ReadDataScript is %d bytes; the console takes at most 825", len(ReadDataScript))
+	}
+}
+
+// fakeDocker puts a docker on PATH that runs body (sh) and returns its
+// call log.
+func fakeDocker(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := "#!/bin/sh\necho x >> " + calls + "\n" + body + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	return calls
+}
+
+func callCount(t *testing.T, calls string) int {
+	t.Helper()
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		return 0
+	}
+	return strings.Count(string(b), "x")
+}
+
+var testGuest = Guest{Node: "w", ID: "i", MachineID: "m", Epoch: 1}
+
+func TestConsoleScriptStatus(t *testing.T) {
+	fakeDocker(t, `echo out; exit 3`)
+	out, rc, err := (&Env{}).Console(context.Background(), testGuest, "false", 5*time.Second)
+	if err != nil || rc != 3 || !strings.Contains(out, "out") {
+		t.Errorf("Console = %q, %d, %v; want the script's status 3 and no error", out, rc, err)
+	}
+}
+
+func TestConsoleDockerExecFailureIsAnError(t *testing.T) {
+	for _, c := range []struct {
+		rc     int
+		stderr string
+	}{
+		{126, "OCI runtime exec failed: exec failed: unable to start container process"},
+		{127, "OCI runtime exec failed: exec: \"/opt/e2e/bin/e2e-console\": no such file"},
+		{1, "Error response from daemon: container w is not running"},
+	} {
+		fakeDocker(t, fmt.Sprintf(`echo %q >&2; exit %d`, c.stderr, c.rc))
+		_, rc, err := (&Env{}).Console(context.Background(), testGuest, "true", 5*time.Second)
+		if err == nil {
+			t.Errorf("exit %d with %q: no error (rc %d)", c.rc, c.stderr, rc)
+		}
+	}
+}
+
+func TestConsoleRetriesOnlyNotTyped(t *testing.T) {
+	calls := fakeDocker(t, `echo "e2e-console: rpc error: code = Unavailable" >&2; exit 254`)
+	_, rc, err := (&Env{}).Console(context.Background(), testGuest, "true", 2500*time.Millisecond)
+	if err == nil || rc != ConsoleNotTyped {
+		t.Errorf("Console = %d, %v; want 254 and an error", rc, err)
+	}
+	if n := callCount(t, calls); n < 2 {
+		t.Errorf("ran e2e-console %d times after 254s; want a retry", n)
+	}
+	calls = fakeDocker(t, `echo "e2e-console: waiting for the shell: deadline" >&2; exit 255`)
+	if _, rc, err := (&Env{}).Console(context.Background(), testGuest, "true", 2500*time.Millisecond); err == nil || rc != ConsoleFailed {
+		t.Errorf("Console = %d, %v; want 255 and an error", rc, err)
+	}
+	if n := callCount(t, calls); n != 1 {
+		t.Errorf("ran e2e-console %d times after a 255; want 1", n)
+	}
+}
+
+func TestConsoleInterruptedIsAnError(t *testing.T) {
+	fakeDocker(t, `trap 'exit 130' INT; while :; do sleep 0.1; done`)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, rc, err := (&Env{}).Console(ctx, testGuest, "sleep 100", 5*time.Second)
+	if err == nil {
+		t.Fatalf("an interrupted console returned rc %d and no error", rc)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error %v does not carry the context's end", err)
 	}
 }

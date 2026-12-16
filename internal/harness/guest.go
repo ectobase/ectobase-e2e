@@ -69,9 +69,12 @@ const consoleRetry = time.Second
 // unreachable, refused the start, or another session held the console
 // the whole time): never after a 255, because the script may have run,
 // and a script such as WriteDataScript must not run twice. A script's
-// own status 254 or 255 reads as a console failure. Lines starting with
-// "E2E-" (the guest init's) are not in the output: e2e-console leaves
-// them out.
+// own status 254 or 255 reads as a console failure. A non-zero status
+// with standard error that is not e2e-console's own (docker exec's
+// "OCI runtime exec failed" 126/127, "Error response from daemon"), or
+// any failure after ctx ended (an interrupted docker exec exits 130), is
+// an error too, never the script's status. Lines starting with "E2E-"
+// (the guest init's) are not in the output: e2e-console leaves them out.
 func (e *Env) Console(ctx context.Context, g Guest, script string, timeout time.Duration) (string, int, error) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -85,22 +88,38 @@ func (e *Env) Console(ctx context.Context, g Guest, script string, timeout time.
 			return out, 0, nil
 		}
 		rc := ExitCode(err)
-		if rc == ConsoleNotTyped && ctx.Err() == nil && time.Until(deadline) > consoleRetry {
+		if ctx.Err() != nil {
+			return out, rc, fmt.Errorf("%w (%w)", err, ctx.Err())
+		}
+		if rc == ConsoleNotTyped && time.Until(deadline) > consoleRetry {
 			time.Sleep(consoleRetry)
 			continue
 		}
-		if rc <= 0 || rc >= ConsoleNotTyped || strings.Contains(Stderr(err), "Error response from daemon") {
+		if rc <= 0 || rc >= ConsoleNotTyped || !consoleStderr(Stderr(err)) {
 			return out, rc, err
 		}
 		return out, rc, nil
 	}
 }
 
+// consoleStderr reports whether stderr is empty or only e2e-console's own
+// lines: a status that comes with anything else is docker exec's.
+func consoleStderr(stderr string) bool {
+	for l := range strings.Lines(stderr) {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "e2e-console:") {
+			return false
+		}
+	}
+	return true
+}
+
 // The guest's data area: 4 MiB at 64 MiB of the boot disk, past the ESP
-// and inside the 128 MiB image, written and read with O_DIRECT.
+// and inside the 128 MiB image, written and read with O_DIRECT. Each
+// script hashes a file only after its dd succeeded, so a failed read or
+// write is a non-zero status, never the hash of nothing.
 const (
 	WriteDataScript = `dd if=/dev/urandom of=/tmp/e2e.blk bs=1M count=4 2>/dev/null && dd if=/tmp/e2e.blk of=/dev/vda bs=1M seek=64 count=4 oflag=direct conv=notrunc 2>/dev/null && sha256sum /tmp/e2e.blk`
-	ReadDataScript  = `dd if=/dev/vda bs=1M skip=64 count=4 iflag=direct 2>/dev/null | sha256sum`
+	ReadDataScript  = `dd if=/dev/vda of=/tmp/e2e.rd bs=1M skip=64 count=4 iflag=direct 2>/dev/null && sha256sum /tmp/e2e.rd`
 )
 
 var (
