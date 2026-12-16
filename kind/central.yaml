@@ -1,0 +1,13 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Central: one node, untainted; it runs ectobase's central components, the
+# ceph volumepoollet and the evpn controller and reflector (hostNetwork).
+# No taints: [] patch: kind removes a single-node cluster's control-plane
+# taint itself, and fails when it is already gone (kind 0.33
+# kubeadminit/init.go, "failed to remove control plane taint").
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4

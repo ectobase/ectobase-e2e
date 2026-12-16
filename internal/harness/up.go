@@ -33,6 +33,7 @@ type Step struct {
 var UpSteps = []Step{
 	{"build", BuildAll},
 	{"modules", LoadModules},
+	{"clusters", CreateClusters},
 }
 
 // Up checks the host (Preflight), then makes the environment step by
