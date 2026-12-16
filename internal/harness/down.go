@@ -20,17 +20,22 @@ const machineGrace = 5 * time.Minute
 // Down removes what the suite makes: after a run, after a failed or
 // interrupted Up, and without a state directory (it then removes the
 // suite's clusters and containers by name and label). In order:
-//  1. the Machines, gracefully, while central answers (best effort);
-//  2. on every running host: the VM and relay units (systemd stops
+//  1. on every running host: the suite's iptables rules (a partition),
+//     so that the host reaches its control plane again (best effort);
+//  2. the Machines, gracefully, while central answers (best effort);
+//  3. on every running host: the VM and relay units (systemd stops
 //     cloud-hypervisor's slice) and the evpn devices (best effort);
-//  3. the kind clusters;
-//  4. the krbd mappings of the suite's pool, forced (they are the host
+//  4. the krbd mappings of the suite, forced, while the hosts' network
+//     namespaces still reach Ceph (best effort);
+//  5. the kind clusters;
+//  6. the krbd mappings of the suite, forced, again (they are the host
 //     kernel's and outlive the nodes);
-//  5. the labelled containers (Ceph, the registry);
-//  6. the Docker images this run loaded.
+//  7. the labelled containers (Ceph, the registry);
+//  8. the Docker images this run loaded.
 //
-// It succeeds when the host is clean afterwards (VerifyClean), and only
-// then removes the state directory.
+// Each step has a time limit of its own. Down succeeds when the host is
+// clean afterwards (VerifyClean), and only then removes the state
+// directory.
 func Down(ctx context.Context, repo string) error {
 	e, _, err := LoadEnv(repo)
 	if err != nil {
@@ -41,23 +46,30 @@ func Down(ctx context.Context, repo string) error {
 	n := NewNix(repo)
 	images := slices.Clone(e.LoadedImages)
 	var errs []error
-	step := func(name string, mustWork bool, f func() error) {
+	step := func(name string, mustWork bool, limit time.Duration, f func(context.Context) error) {
 		log.Printf("down: %s", name)
-		if err := f(); err != nil {
+		sctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		if err := f(sctx); err != nil {
 			log.Printf("down: %s: %v", name, err)
 			if mustWork {
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			}
 		}
 	}
-	step("machines", false, func() error { return deleteMachines(ctx, e) })
-	step("hosts", false, func() error { return cleanHosts(ctx) })
-	step("clusters", true, func() error { return deleteClusters(ctx, e) })
-	step("krbd mappings", true, func() error { return UnmapSuiteRBD(ctx, e, n) })
-	step("containers", true, func() error { return removeContainers(ctx) })
-	step("images", true, func() error { return removeImages(ctx, e) })
+	unmap := func(ctx context.Context) error { return UnmapSuiteRBD(ctx, e, n) }
+	step("partitions", false, 2*time.Minute, removeSuiteRules)
+	step("machines", false, machineGrace+time.Minute, func(ctx context.Context) error { return deleteMachines(ctx, e) })
+	step("hosts", false, 5*time.Minute, cleanHosts)
+	step("krbd mappings (hosts up)", false, 10*time.Minute, unmap)
+	step("clusters", true, 5*time.Minute, func(ctx context.Context) error { return deleteClusters(ctx, e) })
+	step("krbd mappings", true, 10*time.Minute, unmap)
+	step("containers", true, 2*time.Minute, removeContainers)
+	step("images", true, 2*time.Minute, func(ctx context.Context) error { return removeImages(ctx, e) })
 	images = append(images, e.LoadedImages...)
-	if err := VerifyClean(ctx, images); err != nil {
+	vctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := VerifyClean(vctx, images); err != nil {
 		return errors.Join(append(errs, err)...)
 	}
 	if err := os.RemoveAll(e.Dir); err != nil {
@@ -69,14 +81,58 @@ func Down(ctx context.Context, repo string) error {
 	return errors.Join(errs...)
 }
 
+// SuiteRuleTag starts the comment of every iptables rule the suite adds
+// (-m comment --comment ectobase-e2e-…); Down deletes them all. A tag has
+// no spaces, so iptables -S prints it unquoted.
+const SuiteRuleTag = "ectobase-e2e"
+
+// suiteRuleDeletes returns, for `iptables -S` output, the arguments that
+// delete each of the suite's rules (SuiteRuleTag).
+func suiteRuleDeletes(out string) [][]string {
+	var dels [][]string
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "-A" {
+			continue
+		}
+		for i := 1; i+1 < len(f); i++ {
+			if f[i] == "--comment" && strings.HasPrefix(f[i+1], SuiteRuleTag) {
+				dels = append(dels, append([]string{"-D"}, f[1:]...))
+				break
+			}
+		}
+	}
+	return dels
+}
+
+// removeSuiteRules deletes the suite's iptables rules on each running
+// host.
+func removeSuiteRules(ctx context.Context) error {
+	var errs []error
+	for _, node := range AllWorkers() {
+		if !containerRunning(ctx, node) {
+			continue
+		}
+		out, err := Run(ctx, "docker", "exec", node, "iptables", "-S")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, d := range suiteRuleDeletes(out) {
+			if _, err := Run(ctx, "docker", append([]string{"exec", node, "iptables"}, d...)...); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // deleteMachines deletes the tenant's Machines and waits until they are
 // gone: their hosts unstage their volumes and detach their interfaces.
 func deleteMachines(ctx context.Context, e *Env) error {
 	if !exists(e.Kubeconfig(CentralCluster)) || !containerRunning(ctx, ControlPlane(CentralCluster)) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, machineGrace)
-	defer cancel()
 	if _, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "delete", "machines.compute.ectobase.dev", "--all", "--wait=false"); err != nil {
 		if IsNotFound(err) {
 			return nil
@@ -85,6 +141,9 @@ func deleteMachines(ctx context.Context, e *Env) error {
 	}
 	return Wait(ctx, machineGrace, 5*time.Second, "the Machines' deletion", func(ctx context.Context) (bool, error) {
 		out, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "get", "machines.compute.ectobase.dev", "-o", "name")
+		if IsNotFound(err) {
+			return true, nil // the resource type went with its CRD
+		}
 		return err == nil && strings.TrimSpace(out) == "", err
 	})
 }

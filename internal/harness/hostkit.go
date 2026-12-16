@@ -5,11 +5,16 @@ package harness
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Modules are the kernel modules the providers need: krbd (rbd, with
@@ -68,14 +73,46 @@ func EnsureHostkit(ctx context.Context, e *Env, n *Nix) (string, error) {
 	})
 }
 
-// hostkit runs script with the hostkit's sh in a privileged container:
-// the host's root, its kernel, its /sys.
+// hostkitTimeout bounds a hostkit container's run. A run that outlives it
+// (a write to the rbd bus that hangs) is removed with docker rm -f.
+const hostkitTimeout = 2 * time.Minute
+
+// hostkitArgs is docker run's command line for a hostkit container: named,
+// so that a run that timed out can be removed; without a network; with
+// the host's root, its kernel, its /sys (privileged).
+func hostkitArgs(name, ref string, opts []string, args ...string) []string {
+	a := []string{"run", "--rm", "--name", name, "--network", "none", "--privileged", "--label", ContainerLabel + "=1"}
+	a = append(append(a, opts...), ref)
+	return append(a, args...)
+}
+
+// runHostkit runs the hostkit image ref (see hostkitArgs), for at most
+// hostkitTimeout.
+func runHostkit(ctx context.Context, ref string, opts []string, args ...string) (string, error) {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	name := "ectobase-e2e-hostkit-" + hex.EncodeToString(b)
+	hctx, cancel := context.WithTimeout(ctx, hostkitTimeout)
+	defer cancel()
+	out, err := Run(hctx, "docker", hostkitArgs(name, ref, opts, args...)...)
+	if err != nil && hctx.Err() != nil {
+		// The docker CLI is gone; the container may not be.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer rcancel()
+		if _, rerr := Run(rctx, "docker", "rm", "-f", name); rerr != nil && !strings.Contains(Stderr(rerr), "No such container") {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return out, err
+}
+
+// hostkit runs script with the hostkit's sh.
 func hostkit(ctx context.Context, e *Env, n *Nix, script string) (string, error) {
 	ref, err := EnsureHostkit(ctx, e, n)
 	if err != nil {
 		return "", err
 	}
-	return Run(ctx, "docker", "run", "--rm", "--privileged", "--label", ContainerLabel+"=1", ref, "-c", script)
+	return runHostkit(ctx, ref, nil, "-c", script)
 }
 
 // MissingModules returns those of mods without /sys/module/<name> under
@@ -110,27 +147,52 @@ func LoadModules(ctx context.Context, e *Env, n *Nix) error {
 	if exists(NixOSModules) {
 		mounts = []string{"-v", NixOSModules + ":/lib/modules:ro", "-v", "/nix/store:/nix/store:ro"}
 	}
-	args := []string{"run", "--rm", "--privileged", "--label", ContainerLabel + "=1", "--entrypoint", "/opt/e2e/bin/modprobe"}
-	args = append(append(args, mounts...), ref, "-a")
-	if _, err := Run(ctx, "docker", append(args, missing...)...); err != nil {
+	opts := append([]string{"--entrypoint", "/opt/e2e/bin/modprobe"}, mounts...)
+	if _, err := runHostkit(ctx, ref, opts, append([]string{"-a"}, missing...)...); err != nil {
 		return err
 	}
 	log.Printf("modules: loaded %s", strings.Join(missing, " "))
 	return nil
 }
 
-// unmapScript force-unmaps ms (the device may still be open: its VM was
-// killed with its node).
-func unmapScript(ms []RBDMapping) string {
+// unmapScript force-unmaps the krbd mappings ids (the device may still be
+// open: its VM was killed with its node) under sysfs, normally /sys. It
+// checks each again right before its unmap, as root (config_info is
+// root's only): the pool is the suite's, the client is a provider's
+// (name=ecto-…), and mon, the suite's Ceph monitor, is among the
+// monitors. Any other mapping is left alone, with a line on standard
+// output. It ends with status 1 when an unmap failed.
+func unmapScript(sysfs string, ids []string, mon string) string {
+	monRE := `(^|,)` + strings.ReplaceAll(mon, ".", `\.`) + `:[0-9]+[, ]`
 	var b strings.Builder
-	for _, m := range ms {
-		fmt.Fprintf(&b, "echo '%s force' > /sys/bus/rbd/remove_single_major || echo 'unmapping rbd%s failed' >&2\n", m.ID, m.ID)
-	}
+	b.WriteString("fail=0\n")
+	fmt.Fprintf(&b, "for id in %s; do\n", strings.Join(ids, " "))
+	fmt.Fprintf(&b, "  d=%s/bus/rbd/devices/$id\n", sysfs)
+	b.WriteString("  test -e $d || continue\n")
+	fmt.Fprintf(&b, "  if test \"$(cat $d/pool)\" = %s && grep -qE '%s' $d/config_info && grep -qE ' ([^ ]*,)?name=ecto-' $d/config_info; then\n", CephPool, monRE)
+	fmt.Fprintf(&b, "    echo \"$id force\" > %s/bus/rbd/remove_single_major || { echo \"unmapping rbd$id failed\" >&2; fail=1; }\n", sysfs)
+	b.WriteString("  else\n")
+	fmt.Fprintf(&b, "    echo \"rbd$id: not the suite's (pool %s, client ecto-*, monitor %s); left alone\"\n", CephPool, mon)
+	b.WriteString("  fi\ndone\nexit $fail\n")
 	return b.String()
 }
 
-// UnmapSuiteRBD force-unmaps every krbd mapping of the suite's pool. The
-// mappings are the host kernel's and outlive the kind nodes.
+// CephMonitor is the suite's Ceph monitor address: the state's, or the
+// Ceph container's on the kind network; "" when neither is known.
+func CephMonitor(ctx context.Context, e *Env) string {
+	if e.CephIP != "" {
+		return e.CephIP
+	}
+	out, err := Run(ctx, "docker", "inspect", "--format", `{{with index .NetworkSettings.Networks "`+KindNetwork+`"}}{{.IPAddress}}{{end}}`, CephContainer)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// UnmapSuiteRBD force-unmaps every krbd mapping of the suite's pool,
+// client and monitor (unmapScript). The mappings are the host kernel's and
+// outlive the kind nodes.
 func UnmapSuiteRBD(ctx context.Context, e *Env, n *Nix) error {
 	ms, err := ListRBDMappings("/sys")
 	if err != nil {
@@ -140,14 +202,23 @@ func UnmapSuiteRBD(ctx context.Context, e *Env, n *Nix) error {
 	if len(suite) == 0 {
 		return nil
 	}
-	if _, err := hostkit(ctx, e, n, unmapScript(suite)); err != nil {
+	mon := CephMonitor(ctx, e)
+	if net.ParseIP(mon).To4() == nil {
+		return fmt.Errorf("%d krbd mappings of pool %s, but the suite's Ceph monitor address is unknown (no state, no Ceph container): they are left alone", len(suite), CephPool)
+	}
+	ids := make([]string, len(suite))
+	for i, m := range suite {
+		ids[i] = m.ID
+	}
+	out, err := hostkit(ctx, e, n, unmapScript("/sys", ids, mon))
+	if err != nil {
 		return err
 	}
 	if ms, err = ListRBDMappings("/sys"); err != nil {
 		return err
 	}
 	if left := SuiteMappings(ms); len(left) > 0 {
-		return fmt.Errorf("%d krbd mappings of pool %s are still there after a forced unmap", len(left), CephPool)
+		return fmt.Errorf("%d krbd mappings of pool %s are still there after a forced unmap: %s", len(left), CephPool, strings.TrimSpace(out))
 	}
 	return nil
 }
