@@ -39,6 +39,7 @@ import (
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
+	s.lostHost = lost
 	if lost == peer {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
