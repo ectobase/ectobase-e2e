@@ -48,7 +48,8 @@ func (e *Env) CephKeyring() string { return e.Path("ceph", "keyring") }
 
 // StartCeph runs provider-ceph's single-node Ceph (one monitor, one OSD on
 // a sparse file, the pool ectobase) on the kind network at CephIP, waits
-// until it is ready, and creates the provider's user client.ectobase with
+// until it is ready, lets the monitors take aes keys (cephAESArgs), and
+// creates the provider's user client.ectobase with
 // the caps provider-ceph's docs/operations.md names. It reads the files
 // with docker exec: no bind mount, so no root-owned files on the host.
 func StartCeph(ctx context.Context, e *Env, n *Nix) error {
@@ -85,6 +86,11 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 	}); err != nil {
 		return withContainerLog(ctx, CephContainer, err)
 	}
+	for _, args := range cephAESArgs() {
+		if _, err := Ceph(ctx, args...); err != nil {
+			return err
+		}
+	}
 	conf, err := Run(ctx, "docker", "exec", CephContainer, "cat", "/out/ceph.conf")
 	if err != nil {
 		return err
@@ -104,6 +110,20 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 		return err
 	}
 	return os.WriteFile(e.CephKeyring(), []byte(keyring), 0o600)
+}
+
+// cephAESArgs are the ceph commands that let the monitors take aes keys
+// besides aes256k, for the volumepoollet's --attachment-key-type=aes:
+// Ceph 20 makes aes256k keys, which this host's kernel (6.12) cannot map
+// (provider-ceph docs/operations.md, "Key types and the hosts' kernel").
+// The preferred and service ciphers stay aes256k. Allowing an insecure
+// type also allows creating its keys, but only from the monitors' next
+// health check; setting mon_auth_allow_insecure_key skips that wait.
+func cephAESArgs() [][]string {
+	return [][]string{
+		{"mon", "set", "auth_allowed_ciphers", "aes256k,aes"},
+		{"config", "set", "mon", "mon_auth_allow_insecure_key", "true"},
+	}
 }
 
 // Ceph runs the ceph CLI as client.admin in the Ceph container.

@@ -58,7 +58,24 @@ func CreateClusters(ctx context.Context, e *Env, _ *Nix) error {
 			e.NodeIPs[node] = ip
 		}
 	}
-	return e.Save()
+	if err := e.Save(); err != nil {
+		return err
+	}
+	// kind's entrypoint remounts /sys read-only ("systemd-in-a-container
+	// should have read only /sys"); the ceph volumenode maps through
+	// /sys/bus/rbd/add_single_major (its hostPath /sys is a bind of the
+	// node's). The remount is idempotent.
+	for _, w := range AllWorkers() {
+		if _, err := Run(ctx, "docker", sysRemountArgs(w)...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sysRemountArgs are docker's arguments that make node's /sys read-write.
+func sysRemountArgs(node string) []string {
+	return []string{"exec", node, "mount", "-o", "remount,rw", "/sys"}
 }
 
 // inspectKindNetwork lists the kind network's subnets, space-separated.

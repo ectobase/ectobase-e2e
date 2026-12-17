@@ -3,7 +3,10 @@
 
 package harness
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestIPv4Subnet(t *testing.T) {
 	got, err := IPv4Subnet("fc00:f853:ccd:e793::/64 172.18.0.0/16 ")
@@ -39,5 +42,12 @@ func TestKindSubnet(t *testing.T) {
 		if got, err := kindSubnet(bad); err == nil {
 			t.Errorf("kindSubnet(%q) = %q; want an error", bad, got)
 		}
+	}
+}
+
+func TestSysRemountArgs(t *testing.T) {
+	want := []string{"exec", "ectobase-pool-a-worker", "mount", "-o", "remount,rw", "/sys"}
+	if got := sysRemountArgs("ectobase-pool-a-worker"); !reflect.DeepEqual(got, want) {
+		t.Errorf("sysRemountArgs = %v, want %v", got, want)
 	}
 }

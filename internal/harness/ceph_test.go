@@ -5,6 +5,7 @@ package harness
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,19 @@ func TestContainerStopped(t *testing.T) {
 	}
 	if err := containerStopped("garbage"); err == nil || errors.As(err, &stop) {
 		t.Errorf("an unreadable state: %v; want an error that does not stop the wait", err)
+	}
+}
+
+// The test cluster (Ceph 20) allows aes besides aes256k, so that the
+// attachments' users get keys this host's 6.12 kernel maps
+// (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
+// the preferred and service ciphers stay aes256k.
+func TestCephAESArgs(t *testing.T) {
+	want := [][]string{
+		{"mon", "set", "auth_allowed_ciphers", "aes256k,aes"},
+		{"config", "set", "mon", "mon_auth_allow_insecure_key", "true"},
+	}
+	if got := cephAESArgs(); !reflect.DeepEqual(got, want) {
+		t.Errorf("cephAESArgs = %v, want %v", got, want)
 	}
 }
