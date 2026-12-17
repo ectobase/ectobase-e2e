@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -438,6 +440,241 @@ func leaseOf(t *testing.T, uid string) harness.NetworkLease {
 	}
 	t.Fatalf("no NetworkLease for machine %s's %s among %d", uid, iface, len(leases.Items))
 	return harness.NetworkLease{}
+}
+
+// dataDevice is the guest's device of its first data volume when the
+// machine was created with it: the boot volume is /dev/vda, and the
+// runtime's read-only config drive comes after all volumes (so it is
+// /dev/vdb on a machine without a data volume).
+const dataDevice = "/dev/vdb"
+
+// dataVolumeYAML is an empty Volume (no source) of the suite's class.
+func dataVolumeYAML(name string) string {
+	return fmt.Sprintf(`apiVersion: storage.ectobase.dev/v1alpha1
+kind: Volume
+metadata:
+  namespace: %s
+  name: %s
+spec:
+  volumeClassRef: {name: %s}
+  size: 1Gi
+`, ns, name, harness.VolumeClass)
+}
+
+// waitVolume waits until Volume name is Available and returns it; a
+// Failed one fails the test at once.
+func waitVolume(t *testing.T, name string) harness.Volume {
+	t.Helper()
+	var vol harness.Volume
+	eventually(t, 10*time.Minute, "the Volume "+name+" to be Available", func() (bool, string, error) {
+		if err := env.Get(ctx, central, &vol, "-n", ns, harness.ResVolume, name); err != nil {
+			return false, "", err
+		}
+		if vol.Status.Phase == "Failed" {
+			t.Fatalf("the Volume %s failed: %+v", name, vol.Status.Conditions)
+		}
+		return vol.Status.Phase == "Available", fmt.Sprintf("%+v", vol.Status), nil
+	})
+	return vol
+}
+
+// deleteVolume deletes Volume name and waits until it is gone.
+func deleteVolume(t *testing.T, name string) {
+	t.Helper()
+	kubectl(t, central, "-n", ns, "delete", harness.ResVolume, name, "--wait=false")
+	eventually(t, 5*time.Minute, "the Volume "+name+" to be gone", func() (bool, string, error) {
+		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResVolume, name, "-o", "name")
+		if harness.IsNotFound(err) {
+			return true, "", nil
+		}
+		return false, "still there", err
+	})
+}
+
+// setVolumes sets Machine name's volumes: its boot volume, then the Volume
+// data when data is not empty. A merge patch replaces the whole list.
+func setVolumes(t *testing.T, name, data string) {
+	t.Helper()
+	vols := []map[string]any{{"name": "root", "volumeRef": map[string]any{"name": name + "-root"}}}
+	if data != "" {
+		vols = append(vols, map[string]any{"name": "data", "volumeRef": map[string]any{"name": data}})
+	}
+	patch(t, name, map[string]any{"spec": map[string]any{"volumes": vols}})
+}
+
+// grant is a runtime.ectobase.dev grant, as far as the suite reads it.
+type grant struct {
+	Metadata harness.Meta `json:"metadata"`
+	Status   struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+// grantsOf lists the VolumeAttachments in cluster that match selector,
+// leaving out those being deleted.
+func grantsOf(cluster, selector string) ([]grant, error) {
+	var l harness.List[grant]
+	if err := env.Get(ctx, cluster, &l, "-n", ns, harness.ResVolumeAttachment, "-l", selector); err != nil {
+		return nil, err
+	}
+	var live []grant
+	for _, g := range l.Items {
+		if g.Metadata.DeletionTimestamp == "" {
+			live = append(live, g)
+		}
+	}
+	return live, nil
+}
+
+// readyGrant waits until Volume vol has exactly one live VolumeAttachment
+// in central and it is Ready, and returns its UID: the attachment id, which
+// names its cephx user.
+func readyGrant(t *testing.T, vol string) string {
+	t.Helper()
+	var v harness.Volume
+	if err := env.Get(ctx, central, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+		t.Fatal(err)
+	}
+	var uid string
+	eventually(t, 5*time.Minute, "the VolumeAttachment of "+vol+" to be Ready", func() (bool, string, error) {
+		gs, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+		if err != nil {
+			return false, "", err
+		}
+		if len(gs) != 1 || gs[0].Status.Phase != "Ready" {
+			return false, fmt.Sprintf("%+v", gs), nil
+		}
+		uid = gs[0].Metadata.UID
+		return true, "", nil
+	})
+	return uid
+}
+
+// grantGone waits until central has no live VolumeAttachment of Volume vol
+// and pool has no copy of the grant uid.
+func grantGone(t *testing.T, vol, uid, pool string) {
+	t.Helper()
+	var v harness.Volume
+	if err := env.Get(ctx, central, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Minute, fmt.Sprintf("the grant %s of %s to be gone in central and %s", uid, vol, pool), func() (bool, string, error) {
+		c, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+		if err != nil {
+			return false, "", err
+		}
+		p, err := grantsOf(pool, "runtime.ectobase.dev/central-uid="+uid)
+		if err != nil {
+			return false, "", err
+		}
+		return len(c) == 0 && len(p) == 0, fmt.Sprintf("central %+v, %s %+v", c, pool, p), nil
+	})
+}
+
+// ectoUsers are Ceph's client.ecto* users: one per published attachment
+// (client.ecto-<attachment id>), and the import users of volumes being
+// imported.
+func ectoUsers() ([]string, error) {
+	out, err := harness.Ceph(ctx, "auth", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var auth struct {
+		AuthDump []struct {
+			Entity string `json:"entity"`
+		} `json:"auth_dump"`
+	}
+	if err := json.Unmarshal([]byte(out), &auth); err != nil {
+		return nil, err
+	}
+	var users []string
+	for _, a := range auth.AuthDump {
+		if strings.HasPrefix(a.Entity, "client.ecto") {
+			users = append(users, a.Entity)
+		}
+	}
+	return users, nil
+}
+
+// waitUser waits until Ceph has (want) or has not (!want) the user.
+func waitUser(t *testing.T, user string, want bool) {
+	t.Helper()
+	eventually(t, 5*time.Minute, fmt.Sprintf("Ceph's user %s to exist: %v", user, want), func() (bool, string, error) {
+		users, err := ectoUsers()
+		if err != nil {
+			return false, "", err
+		}
+		return slices.Contains(users, user) == want, fmt.Sprint(users), nil
+	})
+}
+
+// mappingsOn counts node's krbd mappings of the suite's pool (a mapping's
+// client address is its host's node IP).
+func mappingsOn(node string) (int, string, error) {
+	ms, err := harness.ListRBDMappings("/sys")
+	if err != nil {
+		return 0, "", err
+	}
+	n := 0
+	for _, m := range harness.SuiteMappings(ms) {
+		if m.ClientIP() == env.NodeIPs[node] {
+			n++
+		}
+	}
+	return n, fmt.Sprintf("%+v", harness.SuiteMappings(ms)), nil
+}
+
+// waitMappingsOn waits until node has n krbd mappings of the suite's pool.
+func waitMappingsOn(t *testing.T, node string, n int) {
+	t.Helper()
+	eventually(t, 5*time.Minute, fmt.Sprintf("%d krbd mappings on %s", n, node), func() (bool, string, error) {
+		got, state, err := mappingsOn(node)
+		return err == nil && got == n, state, err
+	})
+}
+
+// disks lists g's virtio disks (vda, vdb, …).
+func disks(t *testing.T, g harness.Guest) []string {
+	t.Helper()
+	return strings.Fields(run(t, g, "cd /sys/block && echo vd*", time.Minute))
+}
+
+// hasDevice reports whether g has the block device dev.
+func hasDevice(t *testing.T, g harness.Guest, dev string) bool {
+	t.Helper()
+	_, rc := runRC(t, g, "test -b "+dev, time.Minute)
+	return rc == 0
+}
+
+// writeReadDevice writes 4 MiB of random data to the start of g's device
+// dev and fails unless the same data reads back (both with O_DIRECT).
+func writeReadDevice(t *testing.T, g harness.Guest, dev string) {
+	t.Helper()
+	out := run(t, g, fmt.Sprintf(`dd if=/dev/urandom of=/tmp/dev.blk bs=1M count=4 2>/dev/null && dd if=/tmp/dev.blk of=%[1]s bs=1M count=4 oflag=direct conv=notrunc 2>/dev/null && dd if=%[1]s of=/tmp/dev.rd bs=1M count=4 iflag=direct 2>/dev/null && sha256sum /tmp/dev.blk /tmp/dev.rd`, dev), 2*time.Minute)
+	f := strings.Fields(out)
+	if len(f) != 4 || f[0] != f[2] {
+		t.Fatalf("what was written to %s on %s does not read back: %q", dev, g.ID, out)
+	}
+}
+
+// record writes v as JSON to artifacts/record/<name>: the Stage 0 record's
+// observations (spec §8), which Task 23 copies into the spec. A failure to
+// write is an error, not fatal: it must not end a scenario.
+func record(t *testing.T, name string, v any) {
+	t.Helper()
+	dir := filepath.Join(env.Repo, "artifacts", "record")
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err == nil {
+		err = os.MkdirAll(dir, 0o755)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o644)
+	}
+	if err != nil {
+		t.Errorf("recording %s: %v", name, err)
+		return
+	}
+	t.Logf("recorded %s: %s", filepath.Join(dir, name), b)
 }
 
 // This keeps the unused linter quiet about the helpers that only the

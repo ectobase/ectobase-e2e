@@ -22,6 +22,7 @@ func TestE2E(t *testing.T) {
 		{"Environment", testEnvironment},
 		{"GoldenPath", testGoldenPath},
 		{"LiveMigration", testLiveMigration},
+		{"OfflineMigration", testOfflineMigration},
 	} {
 		if !t.Run(sc.name, failOnPanic(sc.run)) {
 			t.Fatalf("%s failed; the later scenarios build on it", sc.name)
