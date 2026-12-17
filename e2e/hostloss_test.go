@@ -55,17 +55,8 @@ func testHostLoss(t *testing.T) {
 
 	// The leftover: alive, cut off the fabric, unable to write the disk.
 	run(t, old, "echo alive", time.Minute)
-	if out, rc := runRC(t, old, "ping -c 5 -w 10 "+s.ipB, time.Minute); rc == 0 {
-		t.Errorf("the fenced leftover on %s still reaches vm-b:\n%s", lost, out)
-	}
-	nonce := strconv.FormatInt(time.Now().UnixNano(), 36)
-	run(t, old, fmt.Sprintf(`(printf '%%-511s\n' LEFTOVER-%s | timeout -s KILL 60 dd of=/dev/vda bs=512 seek=196608 count=1 oflag=direct conv=notrunc; echo "dd rc=$?") >/tmp/leftover.out 2>&1 &`, nonce), time.Minute)
-	time.Sleep(30 * time.Second)
-	if got := run(t, g, "dd if=/dev/vda bs=512 skip=196608 count=1 iflag=direct 2>/dev/null | head -c 64; echo", time.Minute); strings.Contains(got, "LEFTOVER-"+nonce) {
-		t.Fatalf("the fenced leftover on %s wrote vm-a's disk: %q", lost, got)
-	}
-	leftover, _ := runRC(t, old, "cat /tmp/leftover.out", time.Minute)
-	t.Logf("the fenced leftover's write: %q", leftover)
+	leftoverReachesVMB(t, old, g, gB, lost)
+	leftoverWrite(t, old, g, lost)
 
 	heal()
 	instanceGone(t, lost, old.ID, 10*time.Minute)
@@ -87,24 +78,22 @@ func partition(t *testing.T, node string) (heal func()) {
 			"-m", "comment", "--comment", harness.SuiteRuleTag+"-partition", "-j", "DROP")
 		return err
 	}
-	for _, r := range rules {
-		if err := iptables("-I", r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	healed := false
+	var inserted [][]string
 	heal = func() {
-		if healed {
-			return
-		}
-		healed = true
-		for _, r := range rules {
+		for _, r := range inserted {
 			if err := iptables("-D", r); err != nil {
 				t.Errorf("healing the partition of %s: %v", node, err)
 			}
 		}
+		inserted = nil
 	}
 	t.Cleanup(heal)
+	for _, r := range rules {
+		if err := iptables("-I", r); err != nil {
+			t.Fatal(err)
+		}
+		inserted = append(inserted, r)
+	}
 	return heal
 }
 
@@ -123,4 +112,109 @@ func waitFence(t *testing.T, name, reason, ip string) {
 			f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
 		return ok, fmt.Sprintf("spec %+v status %+v", f.Spec, f.Status), nil
 	})
+}
+
+// leftoverReachesVMB checks the address fence: the leftover old, given a
+// static ARP entry for vm-b (the MAC the recovered vm-a g resolves it to,
+// so that a missing ARP answer cannot pass for the fence), pings vm-b, and
+// vm-b (gB) must receive none of its echo requests.
+func leftoverReachesVMB(t *testing.T, old, g, gB harness.Guest, lost string) {
+	t.Helper()
+	var mac string
+	eventually(t, 2*time.Minute, "the recovered vm-a's neighbour entry for "+s.ipB, func() (bool, string, error) {
+		out, _, err := env.Console(ctx, g, "ping -c 2 -w 5 "+s.ipB+" >/dev/null; ip neigh show dev eth0", time.Minute)
+		if err != nil {
+			return false, "", err
+		}
+		mac = neighbourMAC(out, s.ipB)
+		return mac != "", out, nil
+	})
+	run(t, old, fmt.Sprintf("arp -i eth0 -s %s %s && ip neigh show dev eth0", s.ipB, mac), time.Minute)
+	before := icmpInEchos(t, gB)
+	out, rc := runRC(t, old, "ping -c 5 -w 10 "+s.ipB, time.Minute)
+	after := icmpInEchos(t, gB)
+	t.Logf("the fenced leftover's pings to vm-b (%s at %s): exit %d, vm-b's Icmp InEchos %d -> %d (delta %d)", s.ipB, mac, rc, before, after, after-before)
+	if after != before {
+		t.Errorf("vm-b received %d echo requests while the fenced leftover on %s pinged it:\n%s", after-before, lost, out)
+	}
+	if rc == 0 {
+		t.Errorf("the fenced leftover on %s still reaches vm-b:\n%s", lost, out)
+	}
+}
+
+// neighbourMAC is ip's MAC in `ip neigh show dev …` output, or "".
+func neighbourMAC(out, ip string) string {
+	for line := range strings.Lines(out) {
+		f := strings.Fields(line)
+		if len(f) == 0 || f[0] != ip {
+			continue
+		}
+		if i := slices.Index(f, "lladdr"); i >= 0 && i+1 < len(f) {
+			return f[i+1]
+		}
+	}
+	return ""
+}
+
+// icmpInEchos is g's count of received ICMP echo requests (/proc/net/snmp).
+func icmpInEchos(t *testing.T, g harness.Guest) int64 {
+	t.Helper()
+	out := run(t, g, "grep '^Icmp:' /proc/net/snmp", time.Minute)
+	n, ok := snmpField(out, "Icmp:", "InEchos")
+	if !ok {
+		t.Fatalf("no Icmp InEchos in %s's /proc/net/snmp: %q", g.ID, out)
+	}
+	return n
+}
+
+// snmpField reads field of the /proc/net/snmp section prefix: a header
+// line of names followed by a line of values.
+func snmpField(out, prefix, field string) (int64, bool) {
+	var rows [][]string
+	for line := range strings.Lines(out) {
+		if f := strings.Fields(line); len(f) > 0 && f[0] == prefix {
+			rows = append(rows, f)
+		}
+	}
+	if len(rows) != 2 || len(rows[0]) != len(rows[1]) {
+		return 0, false
+	}
+	i := slices.Index(rows[0], field)
+	if i < 1 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rows[1][i], 10, 64)
+	return n, err == nil
+}
+
+// leftoverWrite checks the disk fence: the leftover old writes a nonce to
+// its boot disk with O_DIRECT and fsync, so that the write must reach the
+// krbd device rather than a host cache. Its dd may fail or hang (D20),
+// but must not succeed, and the recovered vm-a g must not read the nonce.
+func leftoverWrite(t *testing.T, old, g harness.Guest, lost string) {
+	t.Helper()
+	nonce := strconv.FormatInt(time.Now().UnixNano(), 36)
+	run(t, old, fmt.Sprintf(`(printf '%%-511s\n' LEFTOVER-%s | timeout -s KILL 60 dd of=/dev/vda bs=512 seek=196608 count=1 oflag=direct conv=notrunc,fsync; echo "dd rc=$?") >/tmp/leftover.out 2>&1 &`, nonce), time.Minute)
+	var leftover string
+	rc := ""
+	for deadline := time.Now().Add(90 * time.Second); rc == "" && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Second)
+		leftover, _ = runRC(t, old, "cat /tmp/leftover.out", time.Minute)
+		for line := range strings.Lines(leftover) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "dd rc="); ok {
+				rc = v
+			}
+		}
+	}
+	if rc == "" {
+		t.Logf("the fenced leftover's write: it hangs after 90 s: %q", leftover)
+	} else {
+		t.Logf("the fenced leftover's write: dd rc=%s: %q", rc, leftover)
+	}
+	if rc == "0" {
+		t.Errorf("the fenced leftover on %s wrote and synced vm-a's disk (dd rc=0): %q", lost, leftover)
+	}
+	if got := run(t, g, "dd if=/dev/vda bs=512 skip=196608 count=1 iflag=direct 2>/dev/null | head -c 64; echo", time.Minute); strings.Contains(got, "LEFTOVER-"+nonce) {
+		t.Fatalf("the fenced leftover on %s wrote vm-a's disk: %q", lost, got)
+	}
 }
