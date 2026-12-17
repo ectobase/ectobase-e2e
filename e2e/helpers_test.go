@@ -390,6 +390,21 @@ func waitMappings(t *testing.T, n int) {
 	})
 }
 
+// noMappingsOf fails unless node holds no krbd mapping of the suite's pool
+// (a mapping's client address is its host's node IP).
+func noMappingsOf(t *testing.T, node string) {
+	t.Helper()
+	ms, err := harness.ListRBDMappings("/sys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range harness.SuiteMappings(ms) {
+		if m.ClientIP() == env.NodeIPs[node] {
+			t.Errorf("%s still maps %+v", node, m)
+		}
+	}
+}
+
 // leaseOf is the NetworkLease of Machine uid's interface.
 func leaseOf(t *testing.T, uid string) harness.NetworkLease {
 	t.Helper()
@@ -406,13 +421,7 @@ func leaseOf(t *testing.T, uid string) harness.NetworkLease {
 	return harness.NetworkLease{}
 }
 
-// This keeps the unused linter quiet about the helpers the scenarios
-// (Tasks 15–20) use and the skeleton does not yet. Task 20, the last
-// scenario, removes it.
-var _ = []any{
-	vmA, vmB, network, iface, maxLostPings, &s,
-	networkYAML, volumeYAML, machineYAML, kubectl, apply, patch,
-	machine, waitMigrated, waitRecovered, requestMigration, setPower,
-	guest, runRC, run, address, ping, writeData, readData,
-	otherPoolAHost, vmUnits, taps, waitMappings, leaseOf,
-}
+// This keeps the unused linter quiet about the helpers that only the
+// later scenarios (Tasks 17–20) use. Task 20, the last scenario, removes
+// it.
+var _ = []any{waitRecovered, instanceGone}

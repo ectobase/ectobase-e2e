@@ -16,7 +16,8 @@ import (
 // testLiveMigration (spec §4.2): vm-a live-migrates by annotation to vm-b's
 // host. The epoch advances by one; vm-a keeps its IP, MAC and disk; vm-b's
 // pings (one per 0.2 s throughout) lose at most maxLostPings; the source
-// host keeps no VM unit, tap or krbd mapping.
+// host keeps no VM unit, tap or krbd mapping (the two left, vm-a's and
+// vm-b's, are the target's).
 func testLiveMigration(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	from, to := a.Status.Host, b.Status.Host
@@ -51,6 +52,7 @@ func testLiveMigration(t *testing.T) {
 	}
 	hostIsEmpty(t, from)
 	waitMappings(t, 2)
+	noMappingsOf(t, from)
 }
 
 // hostIsEmpty waits until node runs no VM or relay unit and has no tap.
