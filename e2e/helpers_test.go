@@ -327,13 +327,32 @@ func readData(t *testing.T, g harness.Guest) string {
 	return h
 }
 
-// poolHosts are the hosts of pool ("pool-a").
-func poolHosts(pool string) []string { return harness.Workers(harness.ClusterPrefix + pool) }
+// bootID is the guest kernel's boot id: a new one each boot.
+func bootID(t *testing.T, g harness.Guest) string {
+	t.Helper()
+	out := strings.TrimSpace(run(t, g, "cat /proc/sys/kernel/random/boot_id", time.Minute))
+	if len(out) != 36 {
+		t.Fatalf("the boot id of %s: %q", g.ID, out)
+	}
+	return out
+}
+
+// poolHosts are the hosts of pool ("pool-a"); none fails the test, so that
+// a misspelt pool cannot make a placement check vacuous (running with no
+// hosts accepts any).
+func poolHosts(t *testing.T, pool string) []string {
+	t.Helper()
+	hs := harness.Workers(harness.ClusterPrefix + pool)
+	if len(hs) == 0 {
+		t.Fatalf("pool %q has no hosts", pool)
+	}
+	return hs
+}
 
 // otherPoolAHost is pool-a's host that is not h.
 func otherPoolAHost(t *testing.T, h string) string {
 	t.Helper()
-	for _, w := range poolHosts("pool-a") {
+	for _, w := range poolHosts(t, "pool-a") {
 		if w != h {
 			return w
 		}

@@ -18,7 +18,8 @@ import (
 // Volumes imported from the guest artifact (with its pull Secret), then
 // vm-a, which runs on a pool-a host with the DHCP address its NetworkLease
 // holds; vm-b runs on the other pool-a host and pings vm-a; data written
-// to vm-a's disk survives a power-off and power-on.
+// to vm-a's disk survives a power-off and power-on (a new boot id proves
+// that the guest rebooted).
 func testGoldenPath(t *testing.T) {
 	apply(t, networkYAML())
 	eventually(t, 3*time.Minute, "the Network to be Ready", func() (bool, string, error) {
@@ -44,7 +45,7 @@ func testGoldenPath(t *testing.T) {
 	}
 
 	apply(t, machineYAML(vmA))
-	a := waitMachine(t, vmA, 10*time.Minute, "vm-a to run on pool-a", running(poolHosts("pool-a")...))
+	a := waitMachine(t, vmA, 10*time.Minute, "vm-a to run on pool-a", running(poolHosts(t, "pool-a")...))
 	gA := guest(t, vmA)
 	s.ipA, s.macA = address(t, gA)
 	lease := leaseOf(t, a.Metadata.UID)
@@ -54,7 +55,7 @@ func testGoldenPath(t *testing.T) {
 	t.Logf("vm-a runs on %s at epoch %d with %s (%s)", a.Status.Host, a.Status.Epoch, s.ipA, s.macA)
 
 	apply(t, machineYAML(vmB))
-	b := waitMachine(t, vmB, 10*time.Minute, "vm-b to run on pool-a", running(poolHosts("pool-a")...))
+	b := waitMachine(t, vmB, 10*time.Minute, "vm-b to run on pool-a", running(poolHosts(t, "pool-a")...))
 	if b.Status.Host == a.Status.Host {
 		to := otherPoolAHost(t, a.Status.Host)
 		t.Logf("vm-b landed on vm-a's host %s; moving it to %s", b.Status.Host, to)
@@ -69,6 +70,7 @@ func testGoldenPath(t *testing.T) {
 	t.Logf("vm-b runs on %s with %s", b.Status.Host, s.ipB)
 	ping(t, gB, s.ipA)
 
+	boot := bootID(t, gA)
 	s.dataHash = writeData(t, gA)
 	setPower(t, vmA, "Off")
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to stop", func(m harness.Machine) (bool, error) {
@@ -77,6 +79,9 @@ func testGoldenPath(t *testing.T) {
 	setPower(t, vmA, "On")
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to run again", running(a.Status.Host))
 	gA = guest(t, vmA)
+	if id := bootID(t, gA); id == boot {
+		t.Fatalf("vm-a kept its boot id %s across the power cycle: it never rebooted", boot)
+	}
 	if ip, mac := address(t, gA); ip != s.ipA || mac != s.macA {
 		t.Fatalf("after the power cycle vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
 	}
