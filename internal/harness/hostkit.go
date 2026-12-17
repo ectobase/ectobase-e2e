@@ -18,9 +18,11 @@ import (
 )
 
 // Modules are the kernel modules the providers need: krbd (rbd, with
-// libceph), and the evpn fabric's devices, taps and tap guards
+// libceph), and the evpn fabric's devices, taps, tap guards and the node
+// agent's nftables table (nf_tables, nft_ct, nft_meta_bridge), which keeps
+// its bridges' frames out of the host's conntrack and NAT
 // (provider-evpn docs/operations.md, Host requirements).
-var Modules = []string{"rbd", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact"}
+var Modules = []string{"rbd", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact", "nf_tables", "nft_ct", "nft_meta_bridge"}
 
 // NixOSModules is the booted NixOS system's module tree; it links into
 // /nix/store. Elsewhere the tree is /lib/modules.

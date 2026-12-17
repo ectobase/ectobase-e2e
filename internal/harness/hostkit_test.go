@@ -107,3 +107,14 @@ func TestUnmapScriptFailsWhenAnUnmapFails(t *testing.T) {
 		t.Fatalf("the script with a failing unmap = %v; want status 1 and the failure on stderr", err)
 	}
 }
+
+// provider-evpn's chart (0ef5c43) loads nf_tables, nft_ct and
+// nft_meta_bridge for the agent's nftables table; its init container
+// cannot load them in a kind node, so the harness must.
+func TestModulesCoverEvpnNftables(t *testing.T) {
+	for _, m := range []string{"rbd", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact", "nf_tables", "nft_ct", "nft_meta_bridge"} {
+		if !slices.Contains(Modules, m) {
+			t.Errorf("Modules lacks %s", m)
+		}
+	}
+}
