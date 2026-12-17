@@ -20,7 +20,7 @@ const dataVolume = vmA + "-data"
 // host after the live migration.
 //  1. An empty data Volume is added to the running vm-a. Its grant is
 //     Ready and it is staged on vm-a's host (a third mapping there), but
-//     the guest has no new device: core has no hot-plug (recorded gap).
+//     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
 //  2. vm-a migrates in Offline mode to the other pool-a host. It boots
 //     again at the next epoch with the same IP, MAC and boot disk, now
 //     with the data disk, which takes a write; vm-b reaches it; the source
@@ -46,8 +46,15 @@ func testOfflineMigration(t *testing.T) {
 	setVolumes(t, vmA, dataVolume)
 	readyGrant(t, dataVolume)
 	waitMappingsOn(t, from, 3)
-	if after := disks(t, old); !slices.Equal(after, before) {
-		t.Fatalf("vm-a's disks went from %v to %v without it being created again: core hot-plugs volumes now; update spec §8.1 and this scenario", before, after)
+	// The volume is staged; give a late attach time to show, and require
+	// the guest's disks to stay the same throughout.
+	for i := range 7 {
+		if i > 0 {
+			time.Sleep(5 * time.Second)
+		}
+		if after := disks(t, old); !slices.Equal(after, before) {
+			t.Fatalf("vm-a's disks went from %+v to %+v without it being created again: core hot-plugs volumes now; update spec §8.1 and this scenario", before, after)
+		}
 	}
 	record(t, "data-volume.json", map[string]any{
 		"hotPlug":            false,
@@ -68,10 +75,12 @@ func testOfflineMigration(t *testing.T) {
 	if got := readData(t, g); got != s.dataHash {
 		t.Errorf("after the offline migration vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
-	if !hasDevice(t, g, dataDevice) {
-		t.Fatalf("after the offline migration vm-a has no %s", dataDevice)
+	moved := disks(t, g)
+	if len(moved) != len(before)+1 {
+		t.Fatalf("after the offline migration vm-a has the disks %+v, want one more than %+v", moved, before)
 	}
-	writeReadDevice(t, g, dataDevice)
+	dev := dataDisk(t, g, moved)
+	writeReadDevice(t, g, dev)
 	ping(t, guest(t, vmB), s.ipA)
 	instanceGone(t, from, old.ID, 5*time.Minute)
 	waitMappingsOn(t, to, 2)
@@ -83,9 +92,13 @@ func testOfflineMigration(t *testing.T) {
 	waitUser(t, user, true)
 	boot := bootID(t, g)
 	setVolumes(t, vmA, "")
-	eventually(t, 5*time.Minute, dataDevice+" to leave vm-a", func() (bool, string, error) {
-		out, rc, err := env.Console(ctx, g, "test -b "+dataDevice, time.Minute)
-		return err == nil && rc == 1, out, err
+	eventually(t, 5*time.Minute, dev+" to leave vm-a", func() (bool, string, error) {
+		ds, state, err := disksOf(g)
+		if err != nil {
+			return false, state, err
+		}
+		gone := !slices.ContainsFunc(ds, func(d vdisk) bool { return "/dev/"+d.Name == dev })
+		return gone && len(ds) == len(before), state, nil
 	})
 	grantGone(t, dataVolume, att, harness.ClusterOf(to))
 	waitMappingsOn(t, to, 1)

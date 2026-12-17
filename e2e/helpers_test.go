@@ -442,12 +442,6 @@ func leaseOf(t *testing.T, uid string) harness.NetworkLease {
 	return harness.NetworkLease{}
 }
 
-// dataDevice is the guest's device of its first data volume when the
-// machine was created with it: the boot volume is /dev/vda, and the
-// runtime's read-only config drive comes after all volumes (so it is
-// /dev/vdb on a machine without a data volume).
-const dataDevice = "/dev/vdb"
-
 // dataVolumeYAML is an empty Volume (no source) of the suite's class.
 func dataVolumeYAML(name string) string {
 	return fmt.Sprintf(`apiVersion: storage.ectobase.dev/v1alpha1
@@ -615,13 +609,14 @@ func mappingsOn(node string) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
+	suite := harness.SuiteMappings(ms)
 	n := 0
-	for _, m := range harness.SuiteMappings(ms) {
+	for _, m := range suite {
 		if m.ClientIP() == env.NodeIPs[node] {
 			n++
 		}
 	}
-	return n, fmt.Sprintf("%+v", harness.SuiteMappings(ms)), nil
+	return n, fmt.Sprintf("%+v", suite), nil
 }
 
 // waitMappingsOn waits until node has n krbd mappings of the suite's pool.
@@ -633,17 +628,60 @@ func waitMappingsOn(t *testing.T, node string, n int) {
 	})
 }
 
-// disks lists g's virtio disks (vda, vdb, …).
-func disks(t *testing.T, g harness.Guest) []string {
-	t.Helper()
-	return strings.Fields(run(t, g, "cd /sys/block && echo vd*", time.Minute))
+// vdisk is one of a guest's virtio disks: its name (vda, vdb, …) and
+// whether it is read-only. The boot volume is vda; the runtime's read-only
+// config drive comes after all the volumes the machine was created with.
+type vdisk struct {
+	Name     string
+	ReadOnly bool
 }
 
-// hasDevice reports whether g has the block device dev.
-func hasDevice(t *testing.T, g harness.Guest, dev string) bool {
+// disksOf lists g's virtio disks.
+func disksOf(g harness.Guest) ([]vdisk, string, error) {
+	out, rc, err := env.Console(ctx, g, `for d in /sys/block/vd*; do echo "${d##*/} $(cat "$d/ro")"; done`, time.Minute)
+	if err != nil {
+		return nil, out, err
+	}
+	if rc != 0 {
+		return nil, out, fmt.Errorf("listing the disks of %s exited %d", g.ID, rc)
+	}
+	var ds []vdisk
+	for line := range strings.Lines(out) {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.HasPrefix(f[0], "vd") && (f[1] == "0" || f[1] == "1") {
+			ds = append(ds, vdisk{Name: f[0], ReadOnly: f[1] == "1"})
+		}
+	}
+	if len(ds) == 0 {
+		return nil, out, fmt.Errorf("%s lists no virtio disks", g.ID)
+	}
+	return ds, fmt.Sprintf("%+v", ds), nil
+}
+
+// disks lists g's virtio disks and fails the test if it cannot.
+func disks(t *testing.T, g harness.Guest) []vdisk {
 	t.Helper()
-	_, rc := runRC(t, g, "test -b "+dev, time.Minute)
-	return rc == 0
+	ds, out, err := disksOf(g)
+	if err != nil {
+		t.Fatalf("the disks of %s: %v\n%s", g.ID, err, out)
+	}
+	return ds
+}
+
+// dataDisk is the device of g's one data volume: its only writable disk
+// besides the boot volume vda. It fails the test unless g has exactly one.
+func dataDisk(t *testing.T, g harness.Guest, ds []vdisk) string {
+	t.Helper()
+	var data []string
+	for _, d := range ds {
+		if d.Name != "vda" && !d.ReadOnly {
+			data = append(data, d.Name)
+		}
+	}
+	if len(data) != 1 {
+		t.Fatalf("%s has %d writable disks besides vda, want 1: %+v", g.ID, len(data), ds)
+	}
+	return "/dev/" + data[0]
 }
 
 // writeReadDevice writes 4 MiB of random data to the start of g's device
@@ -680,4 +718,4 @@ func record(t *testing.T, name string, v any) {
 // This keeps the unused linter quiet about the helpers that only the
 // later scenarios (Tasks 17–20) use. Task 20, the last scenario, removes
 // it.
-var _ = []any{waitRecovered, instanceGone}
+var _ = []any{waitRecovered}
