@@ -7,11 +7,19 @@
 # subnet. The reflector needs a router id of its own (BGP refuses a peer
 # with its own: the controller's is the node IP), and the recommended
 # 9 s / 3 s timers (docs/operations.md). The passwords are the harness's
-# Secrets, the same in every cluster.
+# Secrets, the same in every cluster. The controller serves the network
+# plugin evpn.ectobase.dev on the fabric the agents advertise
+# (values/evpn-pool.yaml), the pools' label and the class's selector
+# (manifests/central.yaml), and renews its provider Lease in core's
+# --pool-lease-namespace, which core's release creates first.
 bgpPasswords:
   existingSecrets:
     clients: e2e-bgp-clients
     originators: e2e-bgp-originators
+controller:
+  flags:
+    fabric: default
+    provider-lease-namespace: ectobase-system
 rr:
   flags:
     router-id: 10.255.255.1

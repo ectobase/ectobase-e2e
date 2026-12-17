@@ -114,8 +114,8 @@ func partition(t *testing.T, node string) (heal func()) {
 }
 
 // waitFence waits until the Fence name has reason and ip among its host
-// addresses, names both providers as enforcers (evpn and the VolumePool's
-// volumepoollet), and is Complete with both Enforced.
+// addresses, names both providers as enforcers (the network plugin
+// evpn.ectobase.dev and the VolumePool's volumepoollet), and is Complete with both Enforced.
 func waitFence(t *testing.T, name, reason, ip string) {
 	t.Helper()
 	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (%s, %s) to be enforced", name, reason, ip), func() (bool, string, error) {
@@ -124,7 +124,7 @@ func waitFence(t *testing.T, name, reason, ip string) {
 			return false, "", err
 		}
 		ok := f.Spec.Reason == reason && slices.Contains(f.Spec.HostAddresses, ip) &&
-			slices.Contains(f.Spec.Enforcers, "evpn") && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
+			slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
 			f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
 		return ok, fmt.Sprintf("spec %+v status %+v", f.Spec, f.Status), nil
 	})

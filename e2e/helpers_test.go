@@ -88,12 +88,12 @@ spec:
   interfaces:
     - name: %[4]s
       attachment:
-        className: evpn
+        className: %[6]s
         ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: %[5]s}
   volumes:
     - name: root
       volumeRef: {name: %[1]s-root}
-`, name, ns, harness.MachineClass, iface, network)
+`, name, ns, harness.MachineClass, iface, network, harness.NetworkClass)
 }
 
 func kubectl(t *testing.T, cluster string, args ...string) string {

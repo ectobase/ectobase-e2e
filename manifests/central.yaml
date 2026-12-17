@@ -3,7 +3,8 @@
 #
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
-# tenant namespace, the MachineClass, the two MachinePools (labelled for
+# tenant namespace, the MachineClass, the evpn NetworkAttachmentClass (which
+# must exist before any Machine names it), the two MachinePools (labelled for
 # the evpn fabric, provider-evpn docs/operations.md, Steps 6) and the Ceph
 # VolumeClass (live migration: krbd attachments can be held from two
 # hosts).
@@ -20,6 +21,21 @@ spec:
   resources:
     cpu: "1"
     memory: 512Mi
+---
+# The network class of the suite's interfaces: plugin evpn.ectobase.dev,
+# on the default fabric (the agents' and the controller's --fabric, the
+# pools' label), tap devices, live migration allowed.
+apiVersion: networking.ectobase.dev/v1alpha1
+kind: NetworkAttachmentClass
+metadata:
+  name: evpn
+spec:
+  plugin: evpn.ectobase.dev
+  selectors:
+    - cel:
+        expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
+  liveMigration: true
+  deviceKinds: [TAP]
 ---
 apiVersion: compute.ectobase.dev/v1alpha1
 kind: MachinePool

@@ -25,8 +25,8 @@ func TestFenceEnforced(t *testing.T) {
 	var f Fence
 	if err := json.Unmarshal([]byte(`{
 	  "metadata": {"name": "vm-a.e3", "namespace": "e2e", "uid": "u"},
-	  "spec": {"epoch": 3, "reason": "HostLost", "enforcers": ["evpn", "volumepool/ceph-a"], "hostAddresses": ["172.18.0.3"]},
-	  "status": {"enforcers": [{"name": "evpn", "phase": "Enforced"}], "conditions": [{"type": "Complete", "status": "False"}]}
+	  "spec": {"epoch": 3, "reason": "HostLost", "enforcers": ["evpn.ectobase.dev", "volumepool/ceph-a"], "hostAddresses": ["172.18.0.3"]},
+	  "status": {"enforcers": [{"name": "evpn.ectobase.dev", "phase": "Enforced"}], "conditions": [{"type": "Complete", "status": "False"}]}
 	}`), &f); err != nil {
 		t.Fatal(err)
 	}

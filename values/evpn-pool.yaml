@@ -3,7 +3,9 @@
 #
 # provider-evpn in a pool cluster: only the agent, on the hosts. The
 # harness sets node.flags.rr to central's node IP. Its init container
-# finds the modules loaded (D2) and skips.
+# finds the modules loaded (D2) and skips. Its fabric is the controller's
+# (values/evpn-central.yaml): the evpn.ectobase.dev/fabric attribute the
+# class selects by.
 bgpPasswords:
   existingSecrets:
     clients: e2e-bgp-clients
@@ -19,3 +21,5 @@ node:
     - key: ectobase.dev/host
       operator: Exists
       effect: NoSchedule
+  flags:
+    fabric: default

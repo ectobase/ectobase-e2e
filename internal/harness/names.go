@@ -50,6 +50,11 @@ const (
 	// MachineClass is the suite's MachineClass; VolumeClass its Ceph class.
 	MachineClass = "e2e-small"
 	VolumeClass  = "ceph"
+	// NetworkClass is the suite's NetworkAttachmentClass
+	// (manifests/central.yaml); NetworkPlugin the plugin it selects,
+	// provider-evpn's, which is also its Fence enforcer's name.
+	NetworkClass  = "evpn"
+	NetworkPlugin = "evpn.ectobase.dev"
 )
 
 // Clusters are the suite's clusters, in creation order.
