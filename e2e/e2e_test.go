@@ -22,8 +22,21 @@ func TestE2E(t *testing.T) {
 		{"Environment", testEnvironment},
 		{"GoldenPath", testGoldenPath},
 	} {
-		if !t.Run(sc.name, sc.run) {
+		if !t.Run(sc.name, failOnPanic(sc.run)) {
 			t.Fatalf("%s failed; the later scenarios build on it", sc.name)
+		}
+	}
+}
+
+// failOnPanic turns a panic in a scenario into a failure with its stack.
+// A panic that reaches the testing package ends the process at once,
+// without TestMain's Down; a failure lets m.Run return to it. (A panic on
+// another goroutine still ends the process; make e2e's own Down is for
+// that.)
+func failOnPanic(run func(*testing.T)) func(*testing.T) {
+	return func(t *testing.T) {
+		if err := harness.CatchPanic(func() { run(t) }); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

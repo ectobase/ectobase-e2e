@@ -6,6 +6,7 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -135,7 +136,10 @@ func eventually(t *testing.T, timeout time.Duration, what string, cond func() (b
 		if err != nil {
 			last = err
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("stopped waiting for %s: %v (an interrupt, or E2E_TIMEOUT passed); last state: %s; last error: %v", what, context.Cause(ctx), state, last)
+		}
+		if time.Now().After(deadline) {
 			t.Fatalf("waited %v for %s; last state: %s; last error: %v", timeout, what, state, last)
 		}
 		time.Sleep(3 * time.Second)

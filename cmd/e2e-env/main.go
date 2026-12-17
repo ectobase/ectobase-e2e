@@ -6,6 +6,7 @@
 //	e2e-env preflight   check the host: tools, devices, Docker, disk, stale state
 //	e2e-env up          make the environment and leave it running
 //	e2e-env down        remove it and check that the host is clean
+//	e2e-env go-timeout  print go test's -timeout for E2E_TIMEOUT (make e2e)
 //
 // make e2e does the same around the scenarios. E2E_KEEP_ON_FAILURE=1
 // keeps what a failed up made, for a look; make e2e-down removes it.
@@ -27,8 +28,18 @@ func main() { os.Exit(run()) }
 
 func run() int {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|go-timeout")
 		return 2
+	}
+	if os.Args[1] == "go-timeout" {
+		// No lock: make e2e asks before go test, whose TestMain takes it.
+		d, err := harness.RunTimeout()
+		if err != nil {
+			log.Print(err)
+			return 1
+		}
+		fmt.Println(harness.GoTestTimeout(d))
+		return 0
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -62,7 +73,7 @@ func run() int {
 	case "down":
 		err = down(repo)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|go-timeout")
 		return 2
 	}
 	if err != nil {

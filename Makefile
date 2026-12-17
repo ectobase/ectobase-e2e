@@ -67,23 +67,33 @@ e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keep
 e2e-down: ## Remove the environment and check that the host is clean
 	$(E2E_ENV_BUILD) && exec bin/e2e-env down
 
-# go test's -timeout. Its own alarm starts only at m.Run, after TestMain's
-# Up, but the go command kills the test binary (SIGQUIT, with a goroutine
-# dump) E2E_TIMEOUT + 1 min after it started: Up and the scenarios get
-# that together. Down does not run then; make e2e's own Down does.
+# E2E_TIMEOUT bounds Up and the scenarios together: TestMain's deadline,
+# after which the scenarios fail fast and TestMain still runs Down. go
+# test's -timeout (bin/e2e-env go-timeout) adds the watchdog's grace,
+# a budget for a failure's logs, Down's and a margin to it,
+# so that the go command's kill (SIGQUIT, then SIGKILL, -timeout + 1 min
+# after the binary started) never comes before TestMain's Down. make e2e
+# runs Down once more for what TestMain cannot catch (a SIGKILL, a panic
+# on a goroutine of a scenario's own). It first runs the preflight, so
+# that the final Down never removes an environment the preflight refused
+# (a kept one, say); with E2E_REUSE=1 it skips both.
 E2E_TIMEOUT ?= 120m
-export E2E_KEEP
+export E2E_TIMEOUT E2E_KEEP E2E_REUSE
 
 .PHONY: e2e
-e2e: ## Up, the scenarios, Down (also after a go test timeout); E2E_KEEP=1 keeps the environment
+e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 keeps the environment
 	@$(E2E_ENV_BUILD) || exit 1; \
-	rc=0; $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $(E2E_TIMEOUT) $(testargs) || rc=$$?; \
-	if [ "$(E2E_KEEP)" != 1 ]; then bin/e2e-env down || rc=1; fi; \
+	to=$$(bin/e2e-env go-timeout) || exit 1; \
+	if [ "$(E2E_REUSE)" != 1 ]; then bin/e2e-env preflight || exit 1; fi; \
+	rc=0; $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $$to $(testargs) || rc=$$?; \
+	if [ "$(E2E_KEEP)" != 1 ] && [ "$(E2E_REUSE)" != 1 ]; then bin/e2e-env down || rc=1; fi; \
 	exit $$rc
 
 .PHONY: e2e-test
 e2e-test: ## The scenarios against the environment make e2e-up made (it stays; the scenarios expect a fresh one)
-	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $(E2E_TIMEOUT) $(testargs)
+	@$(E2E_ENV_BUILD) || exit 1; \
+	to=$$(bin/e2e-env go-timeout) || exit 1; \
+	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $$to $(testargs)
 
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads
