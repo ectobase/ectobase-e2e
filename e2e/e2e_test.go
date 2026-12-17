@@ -20,6 +20,7 @@ func TestE2E(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{"Environment", testEnvironment},
+		{"GoldenPath", testGoldenPath},
 	} {
 		if !t.Run(sc.name, sc.run) {
 			t.Fatalf("%s failed; the later scenarios build on it", sc.name)
