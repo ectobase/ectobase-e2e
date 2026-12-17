@@ -95,6 +95,10 @@ e2e-test: ## The scenarios against the environment make e2e-up made (it stays; t
 	to=$$(bin/e2e-env go-timeout) || exit 1; \
 	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $$to $(testargs)
 
+.PHONY: e2e-logs
+e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts/<time>/
+	$(E2E_ENV_BUILD) && exec bin/e2e-env logs
+
 .PHONY: bump-inputs
 bump-inputs: ## Move the four repositories' pins to their main branches' heads
 	nix flake update ectobase provider-ceph provider-ch provider-evpn

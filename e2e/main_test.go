@@ -24,6 +24,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/pprof"
 	"syscall"
 	"testing"
@@ -85,6 +86,9 @@ func testMain(m *testing.M) int {
 				return 1
 			}
 			ended(sigCtx, timeout)
+			if env != nil {
+				collectLogs()
+			}
 			if derr := down(repo); derr != nil {
 				log.Print(derr)
 			}
@@ -103,6 +107,9 @@ func testMain(m *testing.M) int {
 	})
 	code := m.Run()
 	w.Finish() // when the watchdog fired, it exits and this never returns
+	if code != 0 {
+		collectLogs()
+	}
 	if !reuse {
 		ended(sigCtx, timeout)
 		if err := down(repo); err != nil {
@@ -136,4 +143,17 @@ func down(repo string) error {
 	dctx, cancel := context.WithTimeout(context.Background(), harness.DownTimeout)
 	defer cancel()
 	return harness.Down(dctx, repo)
+}
+
+// collectLogs writes the failure's logs into artifacts/<UTC time>/, on a
+// context of its own: the deadline may have passed.
+func collectLogs() {
+	dir := filepath.Join(env.Repo, "artifacts", time.Now().UTC().Format("20060102T150405Z"))
+	cctx, cancel := context.WithTimeout(context.Background(), harness.LogsTimeout)
+	defer cancel()
+	if err := harness.CollectLogs(cctx, env, dir); err != nil {
+		log.Printf("collecting the logs: %v", err)
+		return
+	}
+	log.Printf("the failure's logs are in %s", dir)
 }

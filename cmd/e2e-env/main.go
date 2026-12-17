@@ -6,6 +6,7 @@
 //	e2e-env preflight   check the host: tools, devices, Docker, disk, stale state
 //	e2e-env up          make the environment and leave it running
 //	e2e-env down        remove it and check that the host is clean
+//	e2e-env logs        collect the environment's logs into artifacts/<time>/
 //	e2e-env go-timeout  print go test's -timeout for E2E_TIMEOUT (make e2e)
 //
 // make e2e does the same around the scenarios. E2E_KEEP_ON_FAILURE=1
@@ -19,7 +20,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
@@ -28,7 +31,7 @@ func main() { os.Exit(run()) }
 
 func run() int {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|go-timeout")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|logs|go-timeout")
 		return 2
 	}
 	if os.Args[1] == "go-timeout" {
@@ -72,8 +75,18 @@ func run() int {
 		}
 	case "down":
 		err = down(repo)
+	case "logs":
+		e, ok, lerr := harness.LoadEnv(repo)
+		if lerr != nil || !ok {
+			err = fmt.Errorf("no environment to collect logs from (%v)", lerr)
+			break
+		}
+		dir := filepath.Join(repo, "artifacts", time.Now().UTC().Format("20060102T150405Z"))
+		if err = harness.CollectLogs(ctx, e, dir); err == nil {
+			log.Printf("logs in %s", dir)
+		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|go-timeout")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|logs|go-timeout")
 		return 2
 	}
 	if err != nil {
