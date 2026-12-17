@@ -126,6 +126,7 @@ var (
 	pingSummary = regexp.MustCompile(`(\d+) packets transmitted, (\d+) packets received`)
 	inetRE      = regexp.MustCompile(`inet (\d+\.\d+\.\d+\.\d+)/\d+`)
 	macRE       = regexp.MustCompile(`(?m)^((?:[0-9a-f]{2}:){5}[0-9a-f]{2})$`)
+	pingSeq     = regexp.MustCompile(`seq=(\d+)\b`)
 )
 
 // PingCount reads busybox ping's summary: packets sent and answered.
@@ -161,3 +162,25 @@ func SHA256Of(out string) (string, bool) {
 }
 
 func normalizeNewlines(s string) string { return strings.ReplaceAll(s, "\r", "") }
+
+// LongestGap is the longest run of unanswered pings in busybox ping's
+// per-packet output (ping without -q) of tx pings, sequence numbers 0 to
+// tx-1. With one ping a second it is the longest interruption in seconds.
+func LongestGap(out string, tx int) int {
+	answered := make([]bool, tx)
+	for _, m := range pingSeq.FindAllStringSubmatch(out, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n < tx {
+			answered[n] = true
+		}
+	}
+	longest, run := 0, 0
+	for _, ok := range answered {
+		if ok {
+			run = 0
+			continue
+		}
+		run++
+		longest = max(longest, run)
+	}
+	return longest
+}

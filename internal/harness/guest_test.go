@@ -163,3 +163,26 @@ func TestConsoleInterruptedIsAnError(t *testing.T) {
 		t.Errorf("error %v does not carry the context's end", err)
 	}
 }
+
+func TestLongestGap(t *testing.T) {
+	line := func(seq int) string {
+		return fmt.Sprintf("64 bytes from 10.20.0.3: seq=%d ttl=64 time=0.5 ms\n", seq)
+	}
+	out := "PING 10.20.0.3 (10.20.0.3): 56 data bytes\n" + line(0) + line(1) + line(5) + line(6) + line(6) + " DUP!\n" + line(9)
+	for _, tc := range []struct {
+		name string
+		out  string
+		tx   int
+		want int
+	}{
+		{"seq 2-4 missing", out, 10, 3},
+		{"the tail missing", out, 14, 4},
+		{"none answered", "", 4, 4},
+		{"none sent", out, 0, 0},
+		{"a seq past tx is ignored", line(7), 3, 3},
+	} {
+		if got := LongestGap(tc.out, tc.tx); got != tc.want {
+			t.Errorf("%s: LongestGap = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
