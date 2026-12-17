@@ -77,7 +77,7 @@ func TestListRBDMappings(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for attr, v := range map[string]string{"pool": pool, "pool_ns": ns, "name": image, "client_id": "client4" + id} {
+		for attr, v := range map[string]string{"pool": pool, "pool_ns": ns, "name": image, "client_id": "client4" + id, "client_addr": "172.18.0.4:0/31788866" + id} {
 			if err := os.WriteFile(filepath.Join(dir, attr), []byte(v+"\n"), 0o444); err != nil {
 				t.Fatal(err)
 			}
@@ -89,11 +89,24 @@ func TestListRBDMappings(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].ID != "2" || got[1].ID != "10" {
 		t.Fatalf("ListRBDMappings = %+v, %v; want ids 2 and 10, in order", got, err)
 	}
-	if got[1] != (RBDMapping{ID: "10", Pool: "ectobase", Namespace: "v-abc", Image: "img", ClientID: "client410"}) {
+	if got[1] != (RBDMapping{ID: "10", Pool: "ectobase", Namespace: "v-abc", Image: "img", ClientID: "client410", ClientAddr: "172.18.0.4:0/3178886610"}) {
 		t.Errorf("mapping 10 = %+v", got[1])
 	}
 	suite := SuiteMappings(got)
 	if len(suite) != 1 || suite[0].ID != "10" {
 		t.Errorf("SuiteMappings = %+v, want only id 10 (pool %s)", suite, CephPool)
+	}
+}
+
+func TestRBDMappingClientIP(t *testing.T) {
+	for addr, want := range map[string]string{
+		"172.18.0.4:0/3178886688":         "172.18.0.4",
+		"[fc00::4]:0/3178886688":          "fc00::4",
+		"(unrecognized address family 0)": "",
+		"":                                "",
+	} {
+		if got := (RBDMapping{ClientAddr: addr}).ClientIP(); got != want {
+			t.Errorf("ClientIP of %q = %q, want %q", addr, got, want)
+		}
 	}
 }

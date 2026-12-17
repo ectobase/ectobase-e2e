@@ -6,6 +6,7 @@ package harness
 import (
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -79,6 +80,20 @@ func HostLinks(sysfs string) ([]string, error) {
 // root's only).
 type RBDMapping struct {
 	ID, Pool, Namespace, Image, ClientID string
+	// ClientAddr is the client's address, "<ip>:<port>/<nonce>": the node
+	// IP of the host whose network namespace mapped it (libceph uses the
+	// mapping process's).
+	ClientAddr string
+}
+
+// ClientIP is the IP of m's ClientAddr ("" when it has none).
+func (m RBDMapping) ClientIP() string {
+	ap, _, _ := strings.Cut(m.ClientAddr, "/")
+	a, err := netip.ParseAddrPort(ap)
+	if err != nil {
+		return ""
+	}
+	return a.Addr().String()
 }
 
 // ListRBDMappings lists the host's krbd mappings under sysfs (normally
@@ -103,7 +118,7 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 	var out []RBDMapping
 	for _, e := range entries {
 		id := e.Name()
-		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id")})
+		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr")})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, _ := strconv.Atoi(out[i].ID)
