@@ -24,7 +24,7 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // InstallCharts installs the four charts. In central: core (and the
 // operator's objects), evpn's controller and reflector, ceph's
 // volumepoollet. In each pool cluster: core (apiserver, poollet, broker),
-// evpn's agent, ceph's volumenode, cloud-hypervisor. The pool releases are
+// evpn's agent, ceph's volumeplugin, cloud-hypervisor. The pool releases are
 // not awaited: their pods become ready once the hosts' providers answer
 // one another (WaitReady).
 func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {

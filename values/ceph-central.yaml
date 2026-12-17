@@ -4,7 +4,7 @@
 # provider-ceph in central: the VolumePool ceph-a on the Ceph container
 # (Secrets ceph-conf and ceph-keyring, made by the harness), importing
 # from the suite's plain-HTTP registry, and allowed to read the tenant's
-# pull Secret (namespace e2e). No volumenode here: central has no hosts.
+# pull Secret (namespace e2e). No volumeplugin here: central has no hosts.
 # The attachments' users get aes keys: Ceph 20 makes aes256k ones, which
 # the hosts' kernel (6.12) cannot map; the harness lets the monitors take
 # aes (provider-ceph docs/operations.md, "Key types and the hosts' kernel").
@@ -22,5 +22,5 @@ volumePools:
       attachment-key-type: aes
 volumepoollet:
   secretNamespaces: [e2e]
-volumenode:
+volumeplugin:
   enabled: false

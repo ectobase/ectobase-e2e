@@ -38,7 +38,7 @@
           # (nix eval --raw .#<image>.imageTag).
           inherit (core) image-ectobase-etcd image-ectobase-apiserver
             image-ectobase-controller-manager image-ectobase-broker image-ectobase-poollet;
-          inherit (ceph) image-ectobase-ceph-volumepoollet image-ectobase-ceph-volumenode;
+          inherit (ceph) image-ectobase-ceph-volumepoollet image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe

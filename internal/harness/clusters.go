@@ -62,7 +62,7 @@ func CreateClusters(ctx context.Context, e *Env, _ *Nix) error {
 		return err
 	}
 	// kind's entrypoint remounts /sys read-only ("systemd-in-a-container
-	// should have read only /sys"); the ceph volumenode maps through
+	// should have read only /sys"); the ceph volumeplugin maps through
 	// /sys/bus/rbd/add_single_major (its hostPath /sys is a bind of the
 	// node's). The remount is idempotent.
 	for _, w := range AllWorkers() {

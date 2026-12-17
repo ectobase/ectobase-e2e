@@ -34,7 +34,7 @@ func TestImageTargets(t *testing.T) {
 		"image-ectobase-broker":             poolCPs,
 		"image-ectobase-poollet":            hosts,
 		"image-ectobase-ceph-volumepoollet": central,
-		"image-ectobase-ceph-volumenode":    hosts,
+		"image-ectobase-ceph-volumeplugin":  hosts,
 		"image-ectobase-ch-machineruntime":  hosts,
 		"image-ectobase-evpn-controller":    central,
 		"image-ectobase-evpn-rr":            central,

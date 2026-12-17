@@ -8,7 +8,7 @@ real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric:
 | Cluster | Nodes | Runs |
 |---|---|---|
 | `ectobase-central` | 1 | core's apiserver (all groups) and controller manager, the ceph volumepoollet, the evpn controller and reflector |
-| `ectobase-pool-a` | control plane + 2 hosts | the pool's apiserver and broker; on each host the poollet, the krbd volumenode, the cloud-hypervisor runtime and the evpn agent |
+| `ectobase-pool-a` | control plane + 2 hosts | the pool's apiserver and broker; on each host the poollet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
 | `ectobase-pool-b` | control plane + 1 host | the same |
 
 Next to them on the kind network: the Ceph container (`ectobase-e2e-ceph`)
