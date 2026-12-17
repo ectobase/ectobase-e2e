@@ -1,0 +1,91 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ectobase/ectobase-e2e/internal/harness"
+)
+
+// testCleanup (spec §4.6, §8.3): no leaked holders. Deleting every Machine,
+// the boot Volumes and the Network releases everything on every backend:
+//   - no Machine, MachineInstance, grant or Fence is left in any cluster
+//     (a Fence is its Machine's: it goes with it);
+//   - no Volume, Network or NetworkLease is left;
+//   - no krbd mapping of the suite's pool is left;
+//   - no VM unit or tap is left on any host;
+//   - Ceph holds no volume namespace and no client.ecto* user (attachment
+//     or import), including the data volumes' of Tasks 17 and 17a.
+//
+// It only observes: it deletes the tenant's objects and waits for their
+// release, and never cleans up anything itself. Down runs after it, so
+// Down's forced cleanup cannot hide a leak this check would see.
+//
+// FabricSubjects of fenced Machines stay while their address fences last
+// (3 h; provider-evpn docs/operations.md), so they are not checked.
+func testCleanup(t *testing.T) {
+	kubectl(t, central, "-n", ns, "delete", harness.ResMachine, vmA, vmB, "--wait=false")
+	gone(t, central, harness.ResMachine, 10*time.Minute)
+	for _, c := range harness.Clusters {
+		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
+			gone(t, c, res, 5*time.Minute)
+		}
+	}
+	gone(t, central, harness.ResFence, 5*time.Minute)
+	kubectl(t, central, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", "--wait=false")
+	kubectl(t, central, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
+	gone(t, central, harness.ResVolume, 5*time.Minute)
+	gone(t, central, harness.ResNetwork, 5*time.Minute)
+	gone(t, central, harness.ResNetworkLease, 5*time.Minute)
+
+	waitMappings(t, 0)
+	for _, w := range harness.AllWorkers() {
+		hostIsEmpty(t, w)
+	}
+	eventually(t, 5*time.Minute, "Ceph to hold no volume namespace and no client.ecto* user", func() (bool, string, error) {
+		nsOut, err := harness.RBD(ctx, "namespace", "ls", harness.CephPool, "--format", "json")
+		if err != nil {
+			return false, "", err
+		}
+		var namespaces []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal([]byte(nsOut), &namespaces); err != nil {
+			return false, "", err
+		}
+		users, err := ectoUsers()
+		if err != nil {
+			return false, "", err
+		}
+		var left []string
+		for _, n := range namespaces {
+			if n.Name != "_ectobase-system" {
+				left = append(left, "namespace "+n.Name)
+			}
+		}
+		for _, u := range users {
+			left = append(left, "user "+u)
+		}
+		return len(left) == 0, fmt.Sprint(left), nil
+	})
+}
+
+// gone waits until the tenant namespace holds no res in cluster.
+func gone(t *testing.T, cluster, res string, timeout time.Duration) {
+	t.Helper()
+	eventually(t, timeout, res+" in "+cluster+" to be gone", func() (bool, string, error) {
+		out, err := env.Kubectl(ctx, cluster, "-n", ns, "get", res, "-o", "name")
+		if err != nil {
+			return false, "", err
+		}
+		return strings.TrimSpace(out) == "", out, nil
+	})
+}

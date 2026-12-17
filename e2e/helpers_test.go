@@ -570,7 +570,8 @@ func grantGone(t *testing.T, vol, uid, pool string) {
 
 // ectoUsers are Ceph's client.ecto* users: one per published attachment
 // (client.ecto-<attachment id>), and the import users of volumes being
-// imported.
+// imported (client.ectoimport.<volume id>.<attempt>). The provider's own
+// user, client.ectobase (harness.CephUser), is not among them.
 func ectoUsers() ([]string, error) {
 	out, err := harness.Ceph(ctx, "auth", "ls", "--format", "json")
 	if err != nil {
@@ -586,7 +587,7 @@ func ectoUsers() ([]string, error) {
 	}
 	var users []string
 	for _, a := range auth.AuthDump {
-		if strings.HasPrefix(a.Entity, "client.ecto") {
+		if strings.HasPrefix(a.Entity, "client.ecto") && a.Entity != "client."+harness.CephUser {
 			users = append(users, a.Entity)
 		}
 	}
@@ -717,8 +718,3 @@ func record(t *testing.T, name string, v any) {
 	}
 	t.Logf("recorded %s: %s", filepath.Join(dir, name), b)
 }
-
-// This keeps the unused linter quiet about the helpers that only the
-// later scenarios (Tasks 17–20) use. Task 20, the last scenario, removes
-// it.
-var _ = []any{waitRecovered}
