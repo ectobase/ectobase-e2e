@@ -19,7 +19,7 @@
 //
 //	e2e-console --id <instance UID> --machine-id <Machine UID> --epoch N [--timeout 1m] -- COMMAND
 //
-// The id, machine id and epoch are the MachineRef core's poollet uses: the
+// The id, machine id and epoch are the MachineRef core's computelet uses: the
 // central MachineInstance's UID, the Machine's UID and the epoch.
 package main
 

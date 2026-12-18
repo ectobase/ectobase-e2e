@@ -23,9 +23,9 @@ func decodePods(t *testing.T, s string) []Pod {
 
 func TestPodStates(t *testing.T) {
 	pods := decodePods(t, `{"items": [
-	  {"metadata": {"name": "poollet-x", "uid": "u1"},
+	  {"metadata": {"name": "computelet-x", "uid": "u1"},
 	   "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}],
-	              "containerStatuses": [{"name": "poollet", "ready": true, "restartCount": 2}],
+	              "containerStatuses": [{"name": "computelet", "ready": true, "restartCount": 2}],
 	              "initContainerStatuses": [{"name": "init", "ready": true, "restartCount": 1}]}},
 	  {"metadata": {"name": "broker-y", "uid": "u2"},
 	   "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "False"}],
@@ -35,7 +35,7 @@ func TestPodStates(t *testing.T) {
 	   "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True"}]}}
 	]}`)
 	snap, notReady := podStates("c/ns", pods)
-	want := map[string]string{"c/ns/poollet-x": "u1/3", "c/ns/broker-y": "u2/0", "c/ns/old": "u4/0"}
+	want := map[string]string{"c/ns/computelet-x": "u1/3", "c/ns/broker-y": "u2/0", "c/ns/old": "u4/0"}
 	if !reflect.DeepEqual(snap, want) {
 		t.Errorf("snapshot = %v, want %v", snap, want)
 	}

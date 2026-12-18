@@ -21,7 +21,7 @@ import (
 // enforced, and vm-a recovers into pool-a, onto the host the host loss
 // left in service (the lost one stays quarantined), with its IP and disk.
 // With the broker back (restorePoolB waits for its rollout), pool-b's
-// poollet removes the leftover.
+// computelet removes the leftover.
 func testPoolLoss(t *testing.T) {
 	if s.lostHost == "" {
 		t.Fatal("the host loss recorded no lost host; the pool loss recovers onto the pool-a host it left in service")

@@ -7,8 +7,8 @@ real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric:
 
 | Cluster | Nodes | Runs |
 |---|---|---|
-| `ectobase-central` | 1 | core's apiserver (all groups) and controller manager, the ceph volumepoollet, the evpn controller and reflector |
-| `ectobase-pool-a` | control plane + 2 hosts | the pool's apiserver and broker; on each host the poollet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
+| `ectobase-central` | 1 | core's apiserver (all groups) and controller manager, the ceph volumeprovider, the evpn controller and reflector |
+| `ectobase-pool-a` | control plane + 2 hosts | the pool's apiserver and broker; on each host the computelet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
 | `ectobase-pool-b` | control plane + 1 host | the same |
 
 Next to them on the kind network: the Ceph container (`ectobase-e2e-ceph`)
@@ -24,7 +24,7 @@ environment:
    hot-unplugged;
 4. regional IaaS loss: central's ectobase apiserver and controller manager
    are down for three minutes while the VMs run on and pool-a's broker and
-   a poollet restart; reconciliation resumes afterwards and nothing moved;
+   a computelet restart; reconciliation resumes afterwards and nothing moved;
 5. host loss by partition: the Fence and recovery, and a leftover VM that is cut off;
 6. cross-pool live migration, then pool loss;
 7. the no-leaked-holders check.

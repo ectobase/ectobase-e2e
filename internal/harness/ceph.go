@@ -113,7 +113,7 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 }
 
 // cephAESArgs are the ceph commands that let the monitors take aes keys
-// besides aes256k, for the volumepoollet's --attachment-key-type=aes:
+// besides aes256k, for the volumeprovider's --attachment-key-type=aes:
 // Ceph 20 makes aes256k keys, which this host's kernel (6.12) cannot map
 // (provider-ceph docs/operations.md, "Key types and the hosts' kernel").
 // The preferred and service ciphers stay aes256k. Allowing an insecure

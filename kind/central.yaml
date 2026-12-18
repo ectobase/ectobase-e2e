@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Central: one node, untainted; it runs ectobase's central components, the
-# ceph volumepoollet and the evpn controller and reflector (hostNetwork).
+# ceph volumeprovider and the evpn controller and reflector (hostNetwork).
 # No taints: [] patch: kind removes a single-node cluster's control-plane
 # taint itself, and fails when it is already gone (kind 0.33
 # kubeadminit/init.go, "failed to remove control plane taint").

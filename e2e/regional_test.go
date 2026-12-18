@@ -33,9 +33,9 @@ const (
 	// controllers.
 	centralAPI         = "deployment/ectobase-apiserver"
 	centralControllers = "deployment/ectobase-controller-manager"
-	// brokerPods and poolletPods select pool-a's broker and poollet pods.
-	brokerPods  = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
-	poolletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=poollet"
+	// brokerPods and computeletPods select pool-a's broker and computelet pods.
+	brokerPods     = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
+	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
 	// poolALease is pool-a's Lease in central's SystemNamespace, which
 	// pool-a's broker renews.
 	poolALease = "pool-pool-a"
@@ -60,7 +60,7 @@ type regionalRecord struct {
 	// broker renewed it while the region's IaaS API was down.
 	BrokerDeletedAt            string  `json:"brokerDeletedAt"`
 	PoolLeaseRenewedInOutage   bool    `json:"poolLeaseRenewedInOutage"`
-	PoolletReadySeconds        float64 `json:"poolletReadySeconds"`
+	ComputeletReadySeconds     float64 `json:"computeletReadySeconds"`
 	BrokerReadyInOutageSeconds float64 `json:"brokerReadyInOutageSeconds"`
 	APIBackSeconds             float64 `json:"apiBackSeconds"`
 	BrokerReadyAfterSeconds    float64 `json:"brokerReadyAfterSeconds"`
@@ -71,7 +71,7 @@ type regionalRecord struct {
 // testRegionalLoss (spec §8.2): the region's ectobase apiserver and
 // controller manager are scaled to 0 for at least regionalOutage.
 // Meanwhile vm-a and vm-b keep pinging each other, vm-a writes its disk,
-// and pool-a's broker and vm-a's poollet are restarted: the guests keep
+// and pool-a's broker and vm-a's computelet are restarted: the guests keep
 // their boot ids and their units (one execution each), no Host goes Lost.
 // After the restoration, reconciliation is proven fresh by a round trip
 // through the restarted broker (a probe Volume added to vm-b, staged on
@@ -85,7 +85,7 @@ type regionalRecord struct {
 func testRegionalLoss(t *testing.T) {
 	rec := &regionalRecord{
 		OutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
-		PoolletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
+		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
 	}
 	t.Cleanup(func() { record(t, "regional-loss.json", rec) })
@@ -146,15 +146,15 @@ func testRegionalLoss(t *testing.T) {
 	rec.PowerEditError = strings.TrimSpace(harness.Stderr(err))
 	s.dataHash = writeData(t, gA)
 
-	// The poollet's readiness is mandatory: whether it adopted vm-a's
+	// The computelet's readiness is mandatory: whether it adopted vm-a's
 	// running VM (no second unit, the same boot id) can only be judged
 	// once it runs again.
 	start := time.Now()
-	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", poolletPods, "--field-selector", "spec.nodeName="+hostA, "--wait=true")
-	if err := waitPodReady(poolletPods, hostA, 5*time.Minute); err != nil {
-		t.Fatalf("vm-a's poollet after its restart: %v", err)
+	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", computeletPods, "--field-selector", "spec.nodeName="+hostA, "--wait=true")
+	if err := waitPodReady(computeletPods, hostA, 5*time.Minute); err != nil {
+		t.Fatalf("vm-a's computelet after its restart: %v", err)
 	}
-	rec.PoolletReadySeconds = time.Since(start).Seconds()
+	rec.ComputeletReadySeconds = time.Since(start).Seconds()
 	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", brokerPods, "--wait=true")
 	brokerDeleted := time.Now()
 	rec.BrokerDeletedAt = brokerDeleted.UTC().Format(time.RFC3339Nano)
@@ -314,8 +314,8 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 
 // regionalProbe adds an empty Volume to vm-b and removes it again: the
 // region's controllers make its grant, ceph publishes it, pool-a's broker
-// brings it down, vm-b's poollet stages it on host (one more mapping
-// there); on removal the poollet unstages it, the broker reflects the
+// brings it down, vm-b's computelet stages it on host (one more mapping
+// there); on removal the computelet unstages it, the broker reflects the
 // dropped hold, and the grant and its cephx user go. It returns that
 // user's name. If it stops early, a cleanup takes the Volume off vm-b and
 // deletes it.

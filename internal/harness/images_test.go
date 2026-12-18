@@ -28,17 +28,17 @@ func TestImageTargets(t *testing.T) {
 		PoolBCluster:   {"ectobase-pool-b-control-plane"},
 	}
 	want := map[string]map[string][]string{
-		"image-ectobase-etcd":               allCPs,
-		"image-ectobase-apiserver":          allCPs,
-		"image-ectobase-controller-manager": central,
-		"image-ectobase-broker":             poolCPs,
-		"image-ectobase-poollet":            hosts,
-		"image-ectobase-ceph-volumepoollet": central,
-		"image-ectobase-ceph-volumeplugin":  hosts,
-		"image-ectobase-ch-machineruntime":  hosts,
-		"image-ectobase-evpn-controller":    central,
-		"image-ectobase-evpn-rr":            central,
-		"image-ectobase-evpn-node":          hosts,
+		"image-ectobase-etcd":                allCPs,
+		"image-ectobase-apiserver":           allCPs,
+		"image-ectobase-controller-manager":  central,
+		"image-ectobase-broker":              poolCPs,
+		"image-ectobase-computelet":          hosts,
+		"image-ectobase-ceph-volumeprovider": central,
+		"image-ectobase-ceph-volumeplugin":   hosts,
+		"image-ectobase-ch-machineruntime":   hosts,
+		"image-ectobase-evpn-controller":     central,
+		"image-ectobase-evpn-rr":             central,
+		"image-ectobase-evpn-node":           hosts,
 	}
 	if len(Images) != len(want) {
 		t.Errorf("%d images, the table has %d", len(Images), len(want))

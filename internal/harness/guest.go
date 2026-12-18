@@ -13,7 +13,7 @@ import (
 )
 
 // Guest is a machine instance's VM as its host's console reaches it: the
-// host and the ERI MachineRef core's poollet uses for it.
+// host and the ERI MachineRef core's computelet uses for it.
 type Guest struct {
 	// Node is the host (kind worker) the instance runs on.
 	Node string

@@ -1,6 +1,6 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
-poollet:
+computelet:
   flags:
     pool: pool-b
 brokers:

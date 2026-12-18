@@ -37,8 +37,8 @@
           # The component images, tagged with their input's revision
           # (nix eval --raw .#<image>.imageTag).
           inherit (core) image-ectobase-etcd image-ectobase-apiserver
-            image-ectobase-controller-manager image-ectobase-broker image-ectobase-poollet;
-          inherit (ceph) image-ectobase-ceph-volumepoollet image-ectobase-ceph-volumeplugin;
+            image-ectobase-controller-manager image-ectobase-broker image-ectobase-computelet;
+          inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe

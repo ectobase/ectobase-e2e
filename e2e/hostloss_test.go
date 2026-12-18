@@ -35,7 +35,7 @@ import (
 // artifacts/record/host-loss.json records it, so that the gap is stated
 // rather than exclusion inferred from a failed round trip (cell spec §5,
 // "no inferred exclusion"). evpn ingress filtering is a provider
-// follow-up. Once the partition heals, the poollet removes the leftover.
+// follow-up. Once the partition heals, the computelet removes the leftover.
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
@@ -81,7 +81,7 @@ func testHostLoss(t *testing.T) {
 
 // partition cuts node off its cluster's control plane: iptables in the
 // node's network namespace drops what goes to and comes from the control
-// plane's address. Its kubelet and poollet lose the API; its VMs, krbd
+// plane's address. Its kubelet and computelet lose the API; its VMs, krbd
 // and VXLAN traffic go on. heal undoes it; it also runs when the test
 // ends. The rules are tagged with harness.SuiteRuleTag, so that Down
 // deletes them when the process dies before heal.
@@ -115,7 +115,7 @@ func partition(t *testing.T, node string) (heal func()) {
 
 // waitFence waits until the Fence name has reason and ip among its host
 // addresses, names both providers as enforcers (the network plugin
-// evpn.ectobase.dev and the VolumePool's volumepoollet), and is Complete with both Enforced.
+// evpn.ectobase.dev and the VolumePool's volumeprovider), and is Complete with both Enforced.
 func waitFence(t *testing.T, name, reason, ip string) {
 	t.Helper()
 	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (%s, %s) to be enforced", name, reason, ip), func() (bool, string, error) {

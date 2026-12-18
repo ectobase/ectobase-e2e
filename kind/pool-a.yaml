@@ -3,7 +3,7 @@
 #
 # Pool A: an untainted control plane (the pool's apiserver, etcd and
 # broker) and two hosts. The hosts are labelled and tainted
-# ectobase.dev/host=true: only the host DaemonSets (poollet, ceph
+# ectobase.dev/host=true: only the host DaemonSets (computelet, ceph
 # volumeplugin, cloud-hypervisor, evpn node) tolerate it, so the broker and
 # the apiserver never share a host's fate (the host-loss scenario).
 kind: Cluster

@@ -20,7 +20,7 @@ volumePools:
       ceph-user: ectobase
       plain-http-registry: [registry.e2e:5000]
       attachment-key-type: aes
-volumepoollet:
+volumeprovider:
   secretNamespaces: [e2e]
 volumeplugin:
   enabled: false

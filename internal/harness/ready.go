@@ -15,16 +15,16 @@ import (
 
 // WaitReady waits until the environment can run Machines. In central:
 // the three APIServices are Available, every Deployment is Available, the
-// ceph volumepoollet's pod is Ready (its readiness probe, ERI Identity
+// ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
-// here, not in the first scenario), and the volumepoollet has made its
+// here, not in the first scenario), and the volumeprovider has made its
 // VolumePool. In each pool cluster: the
 // runtime APIService and the Deployments are Available, every DaemonSet
-// is rolled out, every host's Host is Ready (its poollet reaches all
+// is rolled out, every host's Host is Ready (its computelet reaches all
 // three providers), and central's MachinePool reports room for the class.
 // Last, every pod of the suite's namespaces in all three clusters is Ready
 // and none restarts for stableFor, and every Host stays Ready: the pool
-// releases are not awaited, and their poollets crash-loop until the pool
+// releases are not awaited, and their computelets crash-loop until the pool
 // apiserver serves runtime.ectobase.dev (Task 12), so a first Ready is not
 // enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
@@ -41,9 +41,9 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 	}
 	// provider-ceph pkg/rbdruntime/identity.go: Ready is an OSD operation
 	// (a blocklisted or unreachable cluster is not ready); the chart's
-	// readinessProbe is `ectobase-ceph-volumepoollet probe` (not --live).
+	// readinessProbe is `ectobase-ceph-volumeprovider probe` (not --live).
 	if _, err := e.Kubectl(ctx, c, "-n", SystemNamespace, "wait", "--for=condition=Ready", "--timeout=5m", "pod",
-		"-l", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumepoollet"); err != nil {
+		"-l", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeprovider"); err != nil {
 		return err
 	}
 	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the VolumePool "+VolumePool, func(ctx context.Context) (bool, error) {
