@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -27,4 +28,25 @@ func IsNotFound(err error) bool {
 	}
 	s := Stderr(err)
 	return strings.Contains(s, "(NotFound)") || strings.Contains(s, "doesn't have a resource type")
+}
+
+// CellKubectl runs kubectl against pool cluster cluster's cell-apiserver
+// with the cell-admin certificate: Hosts, instance and grant copies, cell
+// Leases, drain. Pods, Deployments and Helm releases are the
+// infrastructure's (Kubectl).
+func (e *Env) CellKubectl(ctx context.Context, cluster string, args ...string) (string, error) {
+	return Run(ctx, "kubectl", append([]string{"--kubeconfig", e.CellAdminKubeconfig(cluster)}, args...)...)
+}
+
+// IsPool reports whether cluster is a pool cluster, whose runtime objects
+// its cell serves.
+func IsPool(cluster string) bool { return slices.Contains(PoolClusters, cluster) }
+
+// RuntimeKubectl runs kubectl where cluster's runtime.ectobase.dev objects
+// are: a pool's cell (CellKubectl), central's kube-apiserver (Kubectl).
+func (e *Env) RuntimeKubectl(ctx context.Context, cluster string, args ...string) (string, error) {
+	if IsPool(cluster) {
+		return e.CellKubectl(ctx, cluster, args...)
+	}
+	return e.Kubectl(ctx, cluster, args...)
 }

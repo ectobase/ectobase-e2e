@@ -50,7 +50,7 @@ func testHostLoss(t *testing.T) {
 	heal := partition(t, lost)
 	eventually(t, 5*time.Minute, "the Host "+lost+" to be Lost", func() (bool, string, error) {
 		var h harness.Host
-		if err := env.Get(ctx, harness.PoolACluster, &h, harness.ResHost, lost); err != nil {
+		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, lost); err != nil {
 			return false, "", err
 		}
 		return harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil

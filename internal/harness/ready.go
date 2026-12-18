@@ -18,15 +18,15 @@ import (
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
 // here, not in the first scenario), and the volumeprovider has made its
-// VolumePool. In each pool cluster: the
-// runtime APIService and the Deployments are Available, every DaemonSet
-// is rolled out, every host's Host is Ready (its computelet reaches all
-// three providers), and central's MachinePool reports room for the class.
-// Last, every pod of the suite's namespaces in all three clusters is Ready
-// and none restarts for stableFor, and every Host stays Ready: the pool
-// releases are not awaited, and their computelets crash-loop until the pool
-// apiserver serves runtime.ectobase.dev (Task 12), so a first Ready is not
-// enough.
+// VolumePool. In each pool cluster: the cell-apiserver answers its
+// authenticated /readyz (cell-admin client), the Deployments are
+// Available, every DaemonSet is rolled out, every host's Host is Ready
+// (read through the cell; its computelet reaches all three providers), and
+// central's MachinePool reports room for the class. Last, every pod of the
+// suite's namespaces in all three clusters is Ready and none restarts for
+// stableFor, and every Host stays Ready: the pool releases are not
+// awaited, and their computelets and brokers crash-loop until the
+// cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 	c := CentralCluster
 	for _, g := range []string{"compute", "storage", "runtime"} {
@@ -54,9 +54,17 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 		return err
 	}
 	for _, pc := range PoolClusters {
-		if _, err := e.Kubectl(ctx, pc, "wait", "--for=condition=Available", "--timeout=5m", "apiservice/v1alpha1.runtime.ectobase.dev"); err != nil {
+		// The cell-apiserver is ready once its authenticated /readyz
+		// answers (its revocation watch synced and keeping up, spec §3.5);
+		// the computelets and the broker crash until it is.
+		start := time.Now()
+		if err := Wait(ctx, 5*time.Minute, 3*time.Second, pc+" cell-apiserver /readyz", func(c context.Context) (bool, error) {
+			_, err := e.CellKubectl(c, pc, "get", "--raw", "/readyz")
+			return err == nil, err
+		}); err != nil {
 			return err
 		}
+		log.Printf("ready: %s's cell-apiserver answers /readyz (after %s)", pc, time.Since(start).Round(time.Second))
 		if _, err := e.Kubectl(ctx, pc, "-n", SystemNamespace, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
 			return err
 		}
@@ -68,7 +76,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 		for _, w := range Workers(pc) {
 			if err := Wait(ctx, 10*time.Minute, 5*time.Second, "the Host "+w+" Ready", func(ctx context.Context) (bool, error) {
 				var h Host
-				if err := e.Get(ctx, pc, &h, ResHost, w); err != nil {
+				if err := e.CellGet(ctx, pc, &h, ResHost, w); err != nil {
 					return false, err
 				}
 				// Not Ready is an error, so that a timeout says why.
@@ -190,7 +198,7 @@ func (e *Env) readiness(ctx context.Context) (map[string]string, []string, error
 	for _, pc := range PoolClusters {
 		for _, w := range Workers(pc) {
 			var h Host
-			if err := e.Get(ctx, pc, &h, ResHost, w); err != nil {
+			if err := e.CellGet(ctx, pc, &h, ResHost, w); err != nil {
 				return nil, nil, err
 			}
 			if !IsTrue(h.Status.Conditions, "Ready") {

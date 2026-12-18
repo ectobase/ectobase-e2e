@@ -376,7 +376,7 @@ func identities(t *testing.T) map[string]string {
 	for _, c := range []string{central, harness.PoolACluster, harness.PoolBCluster} {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
 			var l harness.List[harness.Object]
-			if err := env.Get(ctx, c, &l, "-n", ns, res); err != nil {
+			if err := env.RuntimeGet(ctx, c, &l, "-n", ns, res); err != nil {
 				t.Fatal(err)
 			}
 			for _, o := range l.Items {
@@ -442,7 +442,7 @@ func waitPodReady(selector, node string, timeout time.Duration) error {
 func noHostLost(t *testing.T) {
 	t.Helper()
 	var hs harness.List[harness.Host]
-	if err := env.Get(ctx, harness.PoolACluster, &hs, harness.ResHost); err != nil {
+	if err := env.CellGet(ctx, harness.PoolACluster, &hs, harness.ResHost); err != nil {
 		t.Fatal(err)
 	}
 	if want := len(harness.Workers(harness.PoolACluster)); len(hs.Items) != want {

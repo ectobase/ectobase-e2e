@@ -148,7 +148,7 @@ func testDrainOffline(t *testing.T) {
 	hostIsEmpty(t, drained)
 	eventually(t, 10*time.Minute, "the Host "+drained+" to be Drained", func() (bool, string, error) {
 		var h harness.Host
-		if err := env.Get(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
+		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
 			return false, "", err
 		}
 		return h.Spec.Drain && harness.IsTrue(h.Status.Conditions, "Drained"), fmt.Sprintf("spec.drain %v, %+v", h.Spec.Drain, h.Status.Conditions), nil
@@ -160,7 +160,7 @@ func testDrainOffline(t *testing.T) {
 	}
 	eventually(t, 5*time.Minute, "the Host "+drained+" to be undrained", func() (bool, string, error) {
 		var h harness.Host
-		if err := env.Get(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
+		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
 			return false, "", err
 		}
 		return !h.Spec.Drain && harness.ConditionOf(h.Status.Conditions, "Drained") == nil, fmt.Sprintf("spec.drain %v, %+v", h.Spec.Drain, h.Status.Conditions), nil
@@ -219,9 +219,9 @@ type drainRecord struct {
 	DrainedSeconds  float64  `json:"drainedSeconds"`
 }
 
-// setDrain sets or clears Host host's spec.drain in its pool cluster.
+// setDrain sets or clears Host host's spec.drain in its pool's cell.
 func setDrain(host string, drain bool) (string, error) {
-	return env.Kubectl(ctx, harness.ClusterOf(host), "patch", harness.ResHost, host, "--type", "merge",
+	return env.CellKubectl(ctx, harness.ClusterOf(host), "patch", harness.ResHost, host, "--type", "merge",
 		"-p", fmt.Sprintf(`{"spec":{"drain":%v}}`, drain))
 }
 
@@ -257,7 +257,7 @@ func pinnedGrant(t *testing.T, m harness.Machine) {
 	pool := harness.ClusterOf(m.Status.Host)
 	var copies harness.List[netGrant]
 	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, pool), func() (bool, string, error) {
-		err := env.Get(ctx, pool, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
+		err := env.CellGet(ctx, pool, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
 		return err == nil && len(copies.Items) == 1, fmt.Sprintf("%+v", copies.Items), err
 	})
 	if p := copies.Items[0]; p.Spec.ClassName != harness.PinnedNetworkClass || p.Spec.LiveMigration {
@@ -296,7 +296,7 @@ func heldBy(uid string) ([]string, error) {
 	}
 	for _, c := range harness.Clusters {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
-			out, err := env.Kubectl(ctx, c, "-n", ns, "get", res, "-l", machineUIDLabel+"="+uid, "-o", "name")
+			out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", res, "-l", machineUIDLabel+"="+uid, "-o", "name")
 			if err != nil {
 				return nil, err
 			}

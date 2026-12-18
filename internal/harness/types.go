@@ -34,6 +34,24 @@ func (e *Env) Get(ctx context.Context, cluster string, into any, args ...string)
 	return json.Unmarshal([]byte(out), into)
 }
 
+// CellGet is Get through pool cluster cluster's cell (CellKubectl).
+func (e *Env) CellGet(ctx context.Context, cluster string, into any, args ...string) error {
+	out, err := e.CellKubectl(ctx, cluster, append(append([]string{"get"}, args...), "-o", "json")...)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(out), into)
+}
+
+// RuntimeGet is Get where cluster's runtime.ectobase.dev objects are
+// (RuntimeKubectl).
+func (e *Env) RuntimeGet(ctx context.Context, cluster string, into any, args ...string) error {
+	if IsPool(cluster) {
+		return e.CellGet(ctx, cluster, into, args...)
+	}
+	return e.Get(ctx, cluster, into, args...)
+}
+
 // Meta is the part of the metadata the suite reads.
 type Meta struct {
 	Name              string            `json:"name"`

@@ -78,11 +78,11 @@ func testCleanup(t *testing.T) {
 	})
 }
 
-// gone waits until the tenant namespace holds no res in cluster.
+// gone waits until the tenant namespace holds no res in cluster (a pool: its cell).
 func gone(t *testing.T, cluster, res string, timeout time.Duration) {
 	t.Helper()
 	eventually(t, timeout, res+" in "+cluster+" to be gone", func() (bool, string, error) {
-		out, err := env.Kubectl(ctx, cluster, "-n", ns, "get", res, "-o", "name")
+		out, err := env.RuntimeKubectl(ctx, cluster, "-n", ns, "get", res, "-o", "name")
 		if err != nil {
 			return false, "", err
 		}

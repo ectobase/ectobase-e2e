@@ -513,11 +513,11 @@ type grant struct {
 	} `json:"status"`
 }
 
-// grantsOf lists the VolumeAttachments in cluster that match selector,
+// grantsOf lists the VolumeAttachments in cluster (a pool: its cell) that match selector,
 // leaving out those being deleted.
 func grantsOf(cluster, selector string) ([]grant, error) {
 	var l harness.List[grant]
-	if err := env.Get(ctx, cluster, &l, "-n", ns, harness.ResVolumeAttachment, "-l", selector); err != nil {
+	if err := env.RuntimeGet(ctx, cluster, &l, "-n", ns, harness.ResVolumeAttachment, "-l", selector); err != nil {
 		return nil, err
 	}
 	var live []grant

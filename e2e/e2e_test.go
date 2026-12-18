@@ -56,7 +56,7 @@ func testEnvironment(t *testing.T) {
 	for _, pc := range harness.PoolClusters {
 		for _, w := range harness.Workers(pc) {
 			var h harness.Host
-			if err := env.Get(ctx, pc, &h, harness.ResHost, w); err != nil {
+			if err := env.CellGet(ctx, pc, &h, harness.ResHost, w); err != nil {
 				t.Fatal(err)
 			}
 			if !harness.IsTrue(h.Status.Conditions, "Ready") {

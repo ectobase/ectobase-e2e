@@ -13,7 +13,8 @@ import (
 
 // CollectLogs writes what explains a failure into dir. Every part is best
 // effort: an error goes into its file, and the rest goes on.
-//   - Per cluster: the pods, the events, ectobase's objects (YAML) and
+//   - Per cluster: the pods, the events, ectobase's objects (YAML; a
+//     pool's runtime objects, Leases, /readyz and /metrics from its cell) and
 //     every pod's log in ectobase-system and ectobase-evpn-system (the
 //     previous container's too).
 //   - Per host: the VM and relay units' journal and list, the network
@@ -40,11 +41,20 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save(c+"-events.txt", out, err)
 		for _, res := range []string{ResMachine, ResMachinePool, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
 			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
-			out, err := e.Kubectl(ctx, c, "get", res, "-A", "-o", "yaml")
+			// A pool's runtime objects are its cell's.
+			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
 			if IsNotFound(err) {
 				continue
 			}
 			save(c+"-"+res+".yaml", out, err)
+		}
+		if IsPool(c) {
+			out, err := e.CellKubectl(ctx, c, "get", "leases.coordination.k8s.io", "-A", "-o", "yaml")
+			save(c+"-cell-leases.yaml", out, err)
+			out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
+			save(c+"-cell-readyz.txt", out, err)
+			out, err = e.CellKubectl(ctx, c, "get", "--raw", "/metrics")
+			save(c+"-cell-metrics.txt", out, err)
 		}
 		for _, ns := range []string{SystemNamespace, EvpnNamespace} {
 			pods, err := e.Kubectl(ctx, c, "-n", ns, "get", "pods", "-o", "name")

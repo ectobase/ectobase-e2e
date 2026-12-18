@@ -23,3 +23,11 @@ func TestIsNotFound(t *testing.T) {
 		t.Error("IsNotFound(nil)")
 	}
 }
+
+func TestIsPool(t *testing.T) {
+	for c, want := range map[string]bool{CentralCluster: false, PoolACluster: true, PoolBCluster: true, "": false} {
+		if got := IsPool(c); got != want {
+			t.Errorf("IsPool(%q) = %v, want %v", c, got, want)
+		}
+	}
+}
