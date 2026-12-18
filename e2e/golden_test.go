@@ -19,7 +19,8 @@ import (
 // vm-a, which runs on a pool-a host with the DHCP address its NetworkLease
 // holds; vm-b runs on the other pool-a host and pings vm-a; data written
 // to vm-a's disk survives a power-off and power-on (a new boot id proves
-// that the guest rebooted).
+// that the guest rebooted). Last, each host's certificate reads its own
+// VM's grant copy in the cell and not the other host's.
 func testGoldenPath(t *testing.T) {
 	apply(t, networkYAML())
 	eventually(t, 3*time.Minute, "the Network to be Ready", func() (bool, string, error) {
@@ -87,5 +88,27 @@ func testGoldenPath(t *testing.T) {
 	}
 	if got := readData(t, gA); got != s.dataHash {
 		t.Fatalf("after the power cycle vm-a's data area hashes to %s, want %s", got, s.dataHash)
+	}
+
+	// Both VMs run on different hosts: each host's certificate reads its
+	// own VM's network grant copy and not the other's, which it is told
+	// does not exist (cell-apiserver spec §4.5, §8.3).
+	hostA, hostB := a.Status.Host, machine(t, vmB).Status.Host
+	grantA, grantB := grantName(vmA, machine(t, vmA).Status.Epoch), grantName(vmB, machine(t, vmB).Status.Epoch)
+	for grant, host := range map[string]string{grantA: hostA, grantB: hostB} {
+		eventually(t, 2*time.Minute, fmt.Sprintf("pool-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
+			var g harness.Object
+			if err := env.CellGet(ctx, harness.PoolACluster, &g, "-n", ns, harness.ResNetworkAttachment, grant); err != nil {
+				return false, "", err
+			}
+			return g.Metadata.Labels["runtime.ectobase.dev/host"] == host, fmt.Sprint(g.Metadata.Labels), nil
+		})
+	}
+	for _, c := range []struct{ host, own, other string }{{hostA, grantA, grantB}, {hostB, grantB, grantA}} {
+		if out, err := asHost(harness.PoolACluster, c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.own); err != nil {
+			t.Fatalf("host %s reading its own grant copy %s: %v\n%s", c.host, c.own, err, out)
+		}
+		_, err := asHost(harness.PoolACluster, c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.other)
+		refused(t, err, "NotFound", fmt.Sprintf("host %s reading the grant copy %s of another host's VM", c.host, c.other))
 	}
 }

@@ -724,3 +724,21 @@ func record(t *testing.T, name string, v any) {
 	}
 	t.Logf("recorded %s: %s", filepath.Join(dir, name), b)
 }
+
+// asHost runs kubectl against cluster's cell with host's own certificate,
+// as its computelet would.
+func asHost(cluster, host string, args ...string) (string, error) {
+	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", env.HypervisorKubeconfig(cluster, host)}, args...)...)
+}
+
+// refused fails unless err is kubectl's answer from the server with reason
+// (Forbidden, NotFound): what a host's certificate must get.
+func refused(t *testing.T, err error, reason, what string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s succeeded; want %s", what, reason)
+	}
+	if s := harness.Stderr(err); !strings.Contains(s, "Error from server ("+reason+")") {
+		t.Fatalf("%s: %v; want %s", what, err, reason)
+	}
+}

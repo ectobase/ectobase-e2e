@@ -49,7 +49,9 @@ func failOnPanic(run func(*testing.T)) func(*testing.T) {
 }
 
 // testEnvironment checks what the scenarios assume of the environment:
-// every host Ready, reporting its node IP (the address a Fence cuts off),
+// every host Ready (read through its cell), reporting its node IP (the
+// address a Fence cuts off), a host's certificate refused an unselected or
+// another host's list of grant copies (cell-apiserver spec §8.3),
 // and pool-a offering more room than pool-b, so that the scheduler puts
 // the Machines on pool-a (D19).
 func testEnvironment(t *testing.T) {
@@ -66,6 +68,16 @@ func testEnvironment(t *testing.T) {
 				t.Errorf("host %s reports %v; its node IP %s must be among them (address fencing)", w, h.Status.Addresses, env.NodeIPs[w])
 			}
 		}
+	}
+	// A host's certificate lists grant copies only selected by its own host
+	// label (cell-apiserver spec §4.5, §8.3).
+	w := harness.Workers(harness.PoolACluster)[0]
+	_, err := asHost(harness.PoolACluster, w, "get", harness.ResNetworkAttachment, "-A")
+	refused(t, err, "Forbidden", "host "+w+" listing every grant copy of its cell")
+	_, err = asHost(harness.PoolACluster, w, "get", harness.ResVolumeAttachment, "-A", "-l", "runtime.ectobase.dev/host="+otherPoolAHost(t, w))
+	refused(t, err, "Forbidden", "host "+w+" listing another host's grant copies")
+	if out, err := asHost(harness.PoolACluster, w, "get", harness.ResNetworkAttachment, "-A", "-l", "runtime.ectobase.dev/host="+w); err != nil {
+		t.Fatalf("host %s listing its own grant copies: %v\n%s", w, err, out)
 	}
 	var a, b harness.MachinePool
 	if err := env.Get(ctx, central, &a, harness.ResMachinePool, "pool-a"); err != nil {
