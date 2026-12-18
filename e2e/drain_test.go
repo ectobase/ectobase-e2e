@@ -88,7 +88,7 @@ func testDrainOffline(t *testing.T) {
 	if out, err := setDrain(drained, true); err != nil {
 		t.Fatalf("draining %s: %v\n%s", drained, err, out)
 	}
-	seen := map[string]bool{}
+	seen, reasons := map[string]bool{}, map[string]bool{}
 	m := waitMachine(t, vmC, 15*time.Minute, fmt.Sprintf("vm-c to move off the drained %s to %s", drained, shared), func(m harness.Machine) (bool, error) {
 		st := m.Status.Migration
 		active := st != nil && st.Phase != ""
@@ -96,6 +96,10 @@ func testDrainOffline(t *testing.T) {
 			seen[st.Trigger+"/"+st.Mode] = true
 			if st.Mode != "Offline" {
 				return false, fmt.Errorf("the drain started a %s attempt (%s); vm-c's network class pins live migration off", st.Mode, st.Trigger)
+			}
+			reasons[st.OfflineReason] = true
+			if !strings.HasPrefix(st.OfflineReason, "live refused:") {
+				return false, fmt.Errorf("vm-c's %s/%s attempt has the offlineReason %q, want one starting %q", st.Trigger, st.Mode, st.OfflineReason, "live refused:")
 			}
 		}
 		cond := harness.ConditionOf(m.Status.Conditions, "Migration")
@@ -108,16 +112,18 @@ func testDrainOffline(t *testing.T) {
 	rec.MigratedSeconds = time.Since(start).Seconds()
 	rec.Epoch = m.Status.Epoch
 	rec.Attempts = slices.Sorted(maps.Keys(seen))
+	rec.OfflineReasons = slices.Sorted(maps.Keys(reasons))
 	cond := harness.ConditionOf(m.Status.Conditions, "Migration")
 	rec.Message = cond.Message
 	if m.Status.Epoch != c.Status.Epoch+1 {
 		t.Errorf("vm-c went from epoch %d to %d; an offline migration takes one", c.Status.Epoch, m.Status.Epoch)
 	}
-	if want := fmt.Sprintf("offline: the Machine runs at epoch %d", m.Status.Epoch); cond.Message != want {
+	refusal := fmt.Sprintf("network attachment %s is of network class %s, which does not allow live migration", grantName(vmC, c.Status.Epoch), harness.PinnedNetworkClass)
+	if want := fmt.Sprintf("offline (live refused: %s): the Machine runs at epoch %d", refusal, m.Status.Epoch); cond.Message != want {
 		t.Errorf("vm-c's Migration condition says %q, want %q", cond.Message, want)
 	}
-	if st := m.Status.Migration; st == nil || st.SourceEpoch != c.Status.Epoch || st.LiveAttempts != 0 {
-		t.Errorf("vm-c's ended migration %+v; want it from epoch %d with no live attempt", st, c.Status.Epoch)
+	if st := m.Status.Migration; st == nil || st.SourceEpoch != c.Status.Epoch || st.LiveAttempts != 0 || st.OfflineReason != "" {
+		t.Errorf("vm-c's ended migration %+v; want it from epoch %d with no live attempt and no offlineReason", st, c.Status.Epoch)
 	} else {
 		rec.LiveAttempts = st.LiveAttempts
 	}
@@ -203,7 +209,10 @@ type drainRecord struct {
 	SourceEpoch int64  `json:"sourceEpoch"`
 	Epoch       int64  `json:"epoch"`
 	// Attempts are the trigger/mode pairs of the attempts seen in progress.
-	Attempts        []string `json:"attempts"`
+	Attempts []string `json:"attempts"`
+	// OfflineReasons are the offlineReasons of the attempts seen in
+	// progress.
+	OfflineReasons  []string `json:"offlineReasons"`
 	LiveAttempts    int32    `json:"liveAttempts"`
 	Message         string   `json:"message"`
 	MigratedSeconds float64  `json:"migratedSeconds"`
@@ -226,12 +235,18 @@ type netGrant struct {
 	} `json:"spec"`
 }
 
+// grantName is the name of Machine machine's network grant (its
+// NetworkAttachment) at epoch.
+func grantName(machine string, epoch int64) string {
+	return fmt.Sprintf("%s.e%d.%s", machine, epoch, iface)
+}
+
 // pinnedGrant checks Machine m's network grant at its epoch, in central and
 // in its pool: of the pinned class, and pinning liveMigration false. It
 // waits for the pool's copy (a new epoch's may still be on its way).
 func pinnedGrant(t *testing.T, m harness.Machine) {
 	t.Helper()
-	name := fmt.Sprintf("%s.e%d.%s", m.Metadata.Name, m.Status.Epoch, iface)
+	name := grantName(m.Metadata.Name, m.Status.Epoch)
 	var g netGrant
 	if err := env.Get(ctx, central, &g, "-n", ns, harness.ResNetworkAttachment, name); err != nil {
 		t.Fatal(err)

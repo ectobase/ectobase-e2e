@@ -106,8 +106,11 @@ type MigrationStatus struct {
 	SourceEpoch int64  `json:"sourceEpoch"`
 	// LiveAttempts counts the failed live attempts from SourceEpoch; an
 	// ended attempt keeps it, and its SourceEpoch.
-	LiveAttempts int32  `json:"liveAttempts"`
-	Message      string `json:"message"`
+	LiveAttempts int32 `json:"liveAttempts"`
+	// OfflineReason is why an Auto attempt runs Offline ("live refused:
+	// <refusal>", say); set while the attempt runs, cleared when it ends.
+	OfflineReason string `json:"offlineReason"`
+	Message       string `json:"message"`
 }
 
 // Host is runtime.ectobase.dev/v1alpha1 Host (pool clusters).
