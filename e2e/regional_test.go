@@ -73,6 +73,9 @@ type regionalRecord struct {
 // Meanwhile vm-a and vm-b keep pinging each other, vm-a writes its disk,
 // and pool-a's broker and vm-a's computelet are restarted: the guests keep
 // their boot ids and their units (one execution each), no Host goes Lost.
+// The computelet's pod is deleted without waiting, so that its replacement
+// starts while it terminates; whether the replacement waited for the host
+// lock is recorded (cell-apiserver spec §5, §8.3).
 // After the restoration, reconciliation is proven fresh by a round trip
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
@@ -149,12 +152,22 @@ func testRegionalLoss(t *testing.T) {
 	// The computelet's readiness is mandatory: whether it adopted vm-a's
 	// running VM (no second unit, the same boot id) can only be judged
 	// once it runs again.
+	// The pod is deleted without waiting: its Deployment replaces it at
+	// once, and the replacement must wait for the host lock while its
+	// predecessor terminates (cell-apiserver spec §5).
+	hostAPods := computeletPods + ",ectobase.dev/computelet-host=" + hostA
+	predecessor := strings.TrimSpace(kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", "-l", hostAPods, "-o", "jsonpath={.items[*].metadata.name}"))
+	if predecessor == "" || strings.Contains(predecessor, " ") {
+		t.Fatalf("vm-a's host %s has the computelet pods %q, want one", hostA, predecessor)
+	}
 	start := time.Now()
-	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", computeletPods, "--field-selector", "spec.nodeName="+hostA, "--wait=true")
-	if err := waitPodReady(computeletPods, hostA, 5*time.Minute); err != nil {
+	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", predecessor, "--wait=false")
+	replacement, err := waitReplacementReady(hostAPods, predecessor, 5*time.Minute)
+	if err != nil {
 		t.Fatalf("vm-a's computelet after its restart: %v", err)
 	}
 	rec.ComputeletReadySeconds = time.Since(start).Seconds()
+	hostLock(t, hostA, predecessor, replacement)
 	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", brokerPods, "--wait=true")
 	brokerDeleted := time.Now()
 	rec.BrokerDeletedAt = brokerDeleted.UTC().Format(time.RFC3339Nano)
@@ -435,6 +448,81 @@ func waitPodReady(selector, node string, timeout time.Duration) error {
 		_, err := env.Kubectl(c, harness.PoolACluster, args...)
 		return err == nil, nil
 	})
+}
+
+// waitReplacementReady waits up to timeout until a pod of pool-a's that
+// matches selector, other than predecessor, is Ready, and returns its name.
+func waitReplacementReady(selector, predecessor string, timeout time.Duration) (string, error) {
+	var name string
+	err := harness.Wait(ctx, timeout, 2*time.Second, "a Ready pod "+selector+" replacing "+predecessor, func(c context.Context) (bool, error) {
+		var pods harness.List[harness.Pod]
+		if err := env.Get(c, harness.PoolACluster, &pods, "-n", harness.SystemNamespace, "pods", "-l", selector); err != nil {
+			return false, err
+		}
+		for _, p := range pods.Items {
+			if p.Metadata.Name != predecessor && p.Metadata.DeletionTimestamp == "" && harness.IsTrue(p.Status.Conditions, "Ready") {
+				name = p.Metadata.Name
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return name, err
+}
+
+// hostLockRecord is artifacts/record/regional-host-lock.json: whether the
+// replacement computelet of host had to wait for the host lock its
+// predecessor held (cell-apiserver spec §5, §8.3). Whether it waited
+// depends on termination timing; pkg/computelet's host lock spec proves
+// the exclusion deterministically.
+type hostLockRecord struct {
+	Host              string `json:"host"`
+	Predecessor       string `json:"predecessor"`
+	Replacement       string `json:"replacement"`
+	ReplacementWaited bool   `json:"replacementWaited"`
+	ReplacementTook   bool   `json:"replacementTookTheLock"`
+	// PredecessorGoneSeconds is how long after the replacement was Ready
+	// the predecessor pod was gone; -1 when it was gone by then.
+	PredecessorGoneSeconds float64 `json:"predecessorGoneSeconds"`
+	WaitLines              string  `json:"waitLines"`
+}
+
+// hostLock records whether host's replacement computelet waited for the
+// host lock, and fails if it waited and never took it.
+func hostLock(t *testing.T, host, predecessor, replacement string) {
+	t.Helper()
+	rec := &hostLockRecord{Host: host, Predecessor: predecessor, Replacement: replacement, PredecessorGoneSeconds: -1}
+	t.Cleanup(func() { record(t, "regional-host-lock.json", rec) })
+	ready := time.Now()
+	if _, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", predecessor, "-o", "name"); !harness.IsNotFound(err) {
+		eventually(t, 2*time.Minute, "the predecessor computelet "+predecessor+" to be gone", func() (bool, string, error) {
+			_, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", predecessor, "-o", "name")
+			if harness.IsNotFound(err) {
+				return true, "", nil
+			}
+			return false, "still there", err
+		})
+		rec.PredecessorGoneSeconds = time.Since(ready).Seconds()
+	}
+	var logs string
+	eventually(t, 2*time.Minute, "the replacement computelet "+replacement+" to hold the host lock", func() (bool, string, error) {
+		out, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "logs", replacement, "--tail=-1")
+		if err != nil {
+			return false, "", err
+		}
+		logs = out
+		rec.ReplacementWaited = strings.Contains(logs, "waiting for the host lock")
+		rec.ReplacementTook = strings.Contains(logs, "took the host lock")
+		// The lock is taken silently when it was free at once.
+		return !rec.ReplacementWaited || rec.ReplacementTook, "waited, not yet taken", nil
+	})
+	var lines []string
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "host lock") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	rec.WaitLines = strings.Join(lines, "\n")
 }
 
 // noHostLost fails unless pool-a has a Host for each of its workers and
