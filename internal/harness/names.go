@@ -40,6 +40,9 @@ const (
 	// CephTestImage is provider-ceph's single-node Ceph (its flake's
 	// ceph-test-image, tagged with nixpkgs' ceph version).
 	CephTestImage = "localhost/ectobase/ceph-test:20.2.4"
+	// CellNodePort is the cell-apiserver's NodePort in a pool cluster (the
+	// chart's cell.service.nodePort default).
+	CellNodePort = "30443"
 	// HostLabel labels the workers, and taints them (NoSchedule): they are
 	// the hosts, and only the hosts' DaemonSets tolerate it.
 	HostLabel = "ectobase.dev/host"

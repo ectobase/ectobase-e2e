@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,7 +24,8 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 
 // InstallCharts installs the four charts. In central: core (and the
 // operator's objects), evpn's controller and reflector, ceph's
-// volumeprovider. In each pool cluster: core (apiserver, computelet, broker),
+// volumeprovider. In each pool cluster: core as a cell (cell-apiserver,
+// a computelet per host, broker; cellSecrets issues its certificates),
 // evpn's agent, ceph's volumeplugin, cloud-hypervisor. The pool releases are
 // not awaited: their pods become ready once the hosts' providers answer
 // one another (WaitReady).
@@ -120,6 +122,10 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 	if err := e.ApplySecret(ctx, c, SystemNamespace, "ectobase-migration-tls", "Opaque", migration); err != nil {
 		return err
 	}
+	hosts, err := cellSecrets(ctx, e, c)
+	if err != nil {
+		return err
+	}
 	if err := e.EnsureNamespace(ctx, c, EvpnNamespace); err != nil {
 		return err
 	}
@@ -128,7 +134,8 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 	}
 	for _, args := range [][]string{
 		{"install", "ectobase", e.chart("ectobase"), "-n", SystemNamespace,
-			"-f", e.values("ectobase-pool"), "-f", e.values("ectobase-" + Pool(c)), "--set", "image.tag=" + e.Tags["ectobase"]},
+			"-f", e.values("ectobase-pool"), "-f", e.values("ectobase-" + Pool(c)), "--set", "image.tag=" + e.Tags["ectobase"],
+			"--set", "cell.server=" + e.CellServer(c), "--set-json", "cell.hosts=" + hosts},
 		{"install", "evpn", e.chart("evpn"), "-n", EvpnNamespace, "--skip-crds",
 			"-f", e.values("evpn-pool"), "--set", "image.tag=" + e.Tags["evpn"], "--set-json", fmt.Sprintf("node.flags.rr=[%q]", central)},
 		{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
@@ -141,6 +148,50 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 		}
 	}
 	return nil
+}
+
+// cellSecrets issues pool cluster c's cell PKI (CellPKI: the serving
+// certificate for the control-plane node's IP, the cell's endpoint; each
+// worker's certificate for its node IP, its storage address) and makes the
+// Secrets the chart's cell mode mounts: ectobase-cell-tls (serving),
+// ectobase-cell-broker and one ectobase-hypervisor-<worker> per worker,
+// each with ca.crt. It writes the cell-admin's and every host's kubeconfig
+// into the state directory, and returns the chart's cell.hosts as JSON:
+// each worker is a host on its own node, with its node IP as its only
+// storage address (the address its Fence cuts off).
+func cellSecrets(ctx context.Context, e *Env, c string) (string, error) {
+	storage := map[string][]string{}
+	var hosts []map[string]any
+	for _, w := range Workers(c) {
+		storage[w] = []string{e.NodeIPs[w]}
+		hosts = append(hosts, map[string]any{"name": w, "node": w, "storageAddresses": storage[w]})
+	}
+	files, err := CellPKI(storage, []string{e.NodeIPs[ControlPlane(c)]}, time.Now())
+	if err != nil {
+		return "", err
+	}
+	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-broker": "broker"}
+	for _, w := range Workers(c) {
+		secrets["ectobase-hypervisor-"+w] = "hypervisor-" + w
+	}
+	for name, who := range secrets {
+		if err := e.ApplySecret(ctx, c, SystemNamespace, name, "Opaque", map[string][]byte{
+			"tls.crt": files[who+".crt"], "tls.key": files[who+".key"], "ca.crt": files["ca.crt"],
+		}); err != nil {
+			return "", err
+		}
+	}
+	kubeconfigs := map[string]string{e.CellAdminKubeconfig(c): "admin"}
+	for _, w := range Workers(c) {
+		kubeconfigs[e.HypervisorKubeconfig(c, w)] = "hypervisor-" + w
+	}
+	for path, who := range kubeconfigs {
+		if err := os.WriteFile(path, CellKubeconfig(e.CellServer(c), files, who), 0o600); err != nil {
+			return "", err
+		}
+	}
+	b, err := json.Marshal(hosts)
+	return string(b), err
 }
 
 // brokerSecret gives the pool cluster c's broker its way to central: a

@@ -1,13 +1,15 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Core in a pool cluster (with ectobase-pool-<a|b>.yaml): the runtime
-# group, the computelet on the hosts (tolerating their taint) with the three
-# providers' sockets, and the broker with a short host grace for the
-# host-loss scenario. Each host offers 4 CPUs and 4 GiB: four e2e-small
-# Machines.
+# Core in a pool cluster (with ectobase-pool-<a|b>.yaml): the pool is a cell
+# (cell-apiserver spec §5, §7): a standalone cell-apiserver on its NodePort
+# with installer-issued certificates, one computelet Deployment per host
+# (tolerating the hosts' taint) with the three providers' sockets, and the
+# broker with a short host grace for the host-loss scenario. Each host
+# offers 4 CPUs and 4 GiB: four e2e-small Machines. The harness issues the
+# certificates and sets cell.server and cell.hosts (charts.go).
 apiserver:
-  mode: pool
+  mode: cell
 etcd:
   persistence:
     enabled: false

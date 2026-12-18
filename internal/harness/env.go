@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 )
@@ -111,6 +112,26 @@ func (e *Env) Path(elem ...string) string {
 
 // Kubeconfig is the cluster's kubeconfig, written by kind.
 func (e *Env) Kubeconfig(cluster string) string { return e.Path(cluster + ".kubeconfig") }
+
+// CellAdminKubeconfig is the kubeconfig of pool cluster cluster's cell with
+// the cell-admin certificate (installPool writes it).
+func (e *Env) CellAdminKubeconfig(cluster string) string {
+	return e.Path(cluster + "-cell-admin.kubeconfig")
+}
+
+// HypervisorKubeconfig is the kubeconfig of pool cluster cluster's cell with
+// host's own certificate, as its computelet has it (installPool writes it).
+func (e *Env) HypervisorKubeconfig(cluster, host string) string {
+	return e.Path(cluster + "-hypervisor-" + host + ".kubeconfig")
+}
+
+// CellServer is the URL of pool cluster cluster's cell-apiserver: its
+// NodePort on the control-plane node's IP (the chart's cell.service). The
+// computelets are hostNetwork, so HostLoss's rules on that IP cut exactly
+// the cell endpoint (cell-apiserver spec §8.3, HostLoss).
+func (e *Env) CellServer(cluster string) string {
+	return "https://" + net.JoinHostPort(e.NodeIPs[ControlPlane(cluster)], CellNodePort)
+}
 
 // ConsoleBin is e2e-console as Build compiles it.
 func (e *Env) ConsoleBin() string { return e.Path("bin", "e2e-console") }
