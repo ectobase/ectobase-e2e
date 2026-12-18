@@ -3,8 +3,8 @@
 #
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
-# tenant namespace, the MachineClass, the evpn NetworkAttachmentClass (which
-# must exist before any Machine names it), the two MachinePools (labelled for
+# tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
+# must exist before any Machine names them), the two MachinePools (labelled for
 # the evpn fabric, provider-evpn docs/operations.md, Steps 6) and the Ceph
 # VolumeClass (live migration: krbd attachments can be held from two
 # hosts).
@@ -35,6 +35,21 @@ spec:
     - cel:
         expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
   liveMigration: true
+  deviceKinds: [TAP]
+---
+# The same class with live migration pinned off: a grant of it pins
+# liveMigration false, so core never moves its Machine live (the
+# DrainOffline scenario).
+apiVersion: networking.ectobase.dev/v1alpha1
+kind: NetworkAttachmentClass
+metadata:
+  name: evpn-pinned
+spec:
+  plugin: evpn.ectobase.dev
+  selectors:
+    - cel:
+        expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
+  liveMigration: false
   deviceKinds: [TAP]
 ---
 apiVersion: compute.ectobase.dev/v1alpha1

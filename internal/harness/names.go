@@ -53,8 +53,10 @@ const (
 	// NetworkClass is the suite's NetworkAttachmentClass
 	// (manifests/central.yaml); NetworkPlugin the plugin it selects,
 	// provider-evpn's, which is also its Fence enforcer's name.
-	NetworkClass  = "evpn"
-	NetworkPlugin = "evpn.ectobase.dev"
+	// PinnedNetworkClass is the same class with live migration pinned off.
+	NetworkClass       = "evpn"
+	PinnedNetworkClass = "evpn-pinned"
+	NetworkPlugin      = "evpn.ectobase.dev"
 )
 
 // Clusters are the suite's clusters, in creation order.

@@ -76,7 +76,13 @@ spec:
 `, ns, name, harness.VolumeClass, harness.GuestReference())
 }
 
-func machineYAML(name string) string {
+// machineYAML is Machine name, of the suite's MachineClass, booting from its
+// boot volume, with one interface on the Network.
+func machineYAML(name string) string { return machineYAMLWith(name, harness.NetworkClass) }
+
+// machineYAMLWith is machineYAML with the interface of NetworkAttachmentClass
+// class.
+func machineYAMLWith(name, class string) string {
 	return fmt.Sprintf(`apiVersion: compute.ectobase.dev/v1alpha1
 kind: Machine
 metadata:
@@ -93,7 +99,7 @@ spec:
   volumes:
     - name: root
       volumeRef: {name: %[1]s-root}
-`, name, ns, harness.MachineClass, iface, network, harness.NetworkClass)
+`, name, ns, harness.MachineClass, iface, network, class)
 }
 
 func kubectl(t *testing.T, cluster string, args ...string) string {

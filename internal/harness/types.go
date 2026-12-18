@@ -101,14 +101,22 @@ type MachineStatus struct {
 type MigrationStatus struct {
 	Phase       string `json:"phase"`
 	Mode        string `json:"mode"`
+	Trigger     string `json:"trigger"`
 	TargetEpoch int64  `json:"targetEpoch"`
-	Message     string `json:"message"`
+	SourceEpoch int64  `json:"sourceEpoch"`
+	// LiveAttempts counts the failed live attempts from SourceEpoch; an
+	// ended attempt keeps it, and its SourceEpoch.
+	LiveAttempts int32  `json:"liveAttempts"`
+	Message      string `json:"message"`
 }
 
 // Host is runtime.ectobase.dev/v1alpha1 Host (pool clusters).
 type Host struct {
 	Metadata Meta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		Drain bool `json:"drain"`
+	} `json:"spec"`
+	Status struct {
 		Addresses  []string    `json:"addresses"`
 		LostAt     string      `json:"lostAt"`
 		Conditions []Condition `json:"conditions"`
