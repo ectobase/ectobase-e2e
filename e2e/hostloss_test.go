@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"fmt"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 )
 
 // testHostLoss (spec §4.4, revised by D13): vm-a's host loses its pool's
+// cell API (the partition is verified to cut it and only it) and
 // control plane while its VM, krbd and VXLAN traffic go on. The hostwatch
 // marks the Host Lost; a HostLost Fence with the host's address is
 // enforced by evpn and ceph; vm-a recovers on vm-b's host at a new epoch
@@ -48,6 +50,7 @@ func testHostLoss(t *testing.T) {
 	s.dataHash = writeData(t, old)
 
 	heal := partition(t, lost)
+	partitionCutsOnlyTheCell(t, lost)
 	eventually(t, 5*time.Minute, "the Host "+lost+" to be Lost", func() (bool, string, error) {
 		var h harness.Host
 		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, lost); err != nil {
@@ -75,16 +78,21 @@ func testHostLoss(t *testing.T) {
 	leftoverWrite(t, old, g, lost, rec)
 
 	heal()
+	eventually(t, time.Minute, lost+" to reach its cell-apiserver again", func() (bool, string, error) {
+		out, err := cellLivez(lost)
+		return err == nil, out, err
+	})
 	instanceGone(t, lost, old.ID, 10*time.Minute)
 	waitMappings(t, 2)
 }
 
 // partition cuts node off its cluster's control plane: iptables in the
 // node's network namespace drops what goes to and comes from the control
-// plane's address. Its kubelet and computelet lose the API; its VMs, krbd
-// and VXLAN traffic go on. heal undoes it; it also runs when the test
-// ends. The rules are tagged with harness.SuiteRuleTag, so that Down
-// deletes them when the process dies before heal.
+// plane's address, which is also its cell-apiserver's endpoint (the
+// NodePort of cell.server). Its kubelet and computelet lose both APIs;
+// its VMs, krbd and VXLAN traffic go on. heal undoes it; it also runs
+// when the test ends. The rules are tagged with harness.SuiteRuleTag, so
+// that Down deletes them when the process dies before heal.
 func partition(t *testing.T, node string) (heal func()) {
 	t.Helper()
 	cp := env.NodeIPs[harness.ControlPlane(harness.ClusterOf(node))]
@@ -112,6 +120,45 @@ func partition(t *testing.T, node string) (heal func()) {
 	}
 	return heal
 }
+
+// curlTimeout is curl's exit status when --max-time passed: nothing
+// answered, not even a refusal.
+const curlTimeout = 28
+
+// cellLivez is the anonymous /livez of node's cell-apiserver, fetched from
+// node's network namespace (the computelet's: it is hostNetwork) at the
+// endpoint the computelet uses (cell.server).
+func cellLivez(node string) (string, error) {
+	return harness.Run(ctx, "docker", "exec", node, "curl", "-fksS", "--max-time", "5", env.CellServer(harness.ClusterOf(node))+"/livez")
+}
+
+// partitionCutsOnlyTheCell verifies both sides of node's partition (cell-
+// apiserver spec §8.3), from node's network namespace: the cell API
+// endpoint does not answer at all (the computelet can neither heartbeat
+// nor read), while central, where the EVPN route reflector runs, and the
+// Ceph monitor stay reachable.
+func partitionCutsOnlyTheCell(t *testing.T, node string) {
+	t.Helper()
+	out, err := cellLivez(node)
+	if err == nil {
+		t.Fatalf("the partitioned host %s still reaches its cell-apiserver at %s: %s", node, env.CellServer(harness.ClusterOf(node)), out)
+	}
+	if code := harness.ExitCode(err); code != curlTimeout {
+		t.Fatalf("the partitioned host %s's request to its cell-apiserver failed with curl exit %d, want a timeout (%d): %v", node, code, curlTimeout, err)
+	}
+	centralAPI := "https://" + net.JoinHostPort(env.NodeIPs[harness.ControlPlane(central)], "6443") + "/livez"
+	if out, err := harness.Run(ctx, "docker", "exec", node, "curl", "-fksS", "--max-time", "5", centralAPI); err != nil {
+		t.Fatalf("the partition of %s cut central (%s), not only the cell API: %v\n%s", node, centralAPI, err, out)
+	}
+	ceph := net.JoinHostPort(env.CephIP, cephMonitorPort)
+	if out, err := harness.Run(ctx, "docker", "exec", node, "timeout", "5", "bash", "-c", "exec 3<>/dev/tcp/"+env.CephIP+"/"+cephMonitorPort); err != nil {
+		t.Fatalf("the partition of %s cut the Ceph monitor %s, not only the cell API: %v\n%s", node, ceph, err, out)
+	}
+	t.Logf("the partition of %s cuts its cell-apiserver %s (curl timed out); central %s and the Ceph monitor %s answer", node, env.CellServer(harness.ClusterOf(node)), centralAPI, ceph)
+}
+
+// cephMonitorPort is the Ceph monitor's msgr2 port.
+const cephMonitorPort = "3300"
 
 // waitFence waits until the Fence name has reason and ip among its host
 // addresses, names both providers as enforcers (the network plugin
