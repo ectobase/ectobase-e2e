@@ -7,7 +7,7 @@
 # host-loss scenario. Each host offers 4 CPUs and 4 GiB: four e2e-small
 # Machines.
 apiserver:
-  groups: runtime
+  mode: pool
 etcd:
   persistence:
     enabled: false
