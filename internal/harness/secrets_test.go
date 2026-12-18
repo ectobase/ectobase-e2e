@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
 	"testing"
@@ -61,5 +62,21 @@ func TestBrokerTokenArgsMatchTheCertificates(t *testing.T) {
 	args := brokerTokenArgs(ClusterPrefix + "pool-a")
 	if !slices.Contains(args, "--duration=168h0m0s") || !slices.Contains(args, "ectobase-broker-pool-a") {
 		t.Errorf("brokerTokenArgs = %v; want ectobase-broker-pool-a for 168h", args)
+	}
+}
+
+func TestCellKubeconfig(t *testing.T) {
+	files := map[string][]byte{"ca.crt": []byte("CA"), "admin.crt": []byte("CRT"), "admin.key": []byte("KEY")}
+	kc := string(CellKubeconfig("https://172.18.0.2:30443", files, "admin"))
+	for _, want := range []string{
+		"server: https://172.18.0.2:30443",
+		"certificate-authority-data: " + base64.StdEncoding.EncodeToString([]byte("CA")),
+		"client-certificate-data: " + base64.StdEncoding.EncodeToString([]byte("CRT")),
+		"client-key-data: " + base64.StdEncoding.EncodeToString([]byte("KEY")),
+		"current-context: cell",
+	} {
+		if !strings.Contains(kc, want) {
+			t.Errorf("the cell kubeconfig lacks %q:\n%s", want, kc)
+		}
 	}
 }

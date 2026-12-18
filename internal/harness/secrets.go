@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -90,4 +91,28 @@ func RandomPassword() string {
 		b[i] = letters[n.Int64()]
 	}
 	return string(b)
+}
+
+// CellKubeconfig is a kubeconfig for the cell-apiserver at server with the
+// client certificate <who>.crt/<who>.key of a CellPKI (files), the CA and
+// the credentials embedded.
+func CellKubeconfig(server string, files map[string][]byte, who string) []byte {
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Appendf(nil, `apiVersion: v1
+kind: Config
+clusters:
+  - name: cell
+    cluster:
+      server: %s
+      certificate-authority-data: %s
+users:
+  - name: %s
+    user:
+      client-certificate-data: %s
+      client-key-data: %s
+contexts:
+  - name: cell
+    context: {cluster: cell, user: %s}
+current-context: cell
+`, server, b64(files["ca.crt"]), who, b64(files[who+".crt"]), b64(files[who+".key"]), who)
 }

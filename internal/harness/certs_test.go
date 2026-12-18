@@ -7,9 +7,83 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"net"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestCellPKI(t *testing.T) {
+	now := time.Now()
+	hosts := map[string][]string{"ectobase-pool-a-worker": {"172.18.0.3"}, "ectobase-pool-a-worker2": {"172.18.0.4"}}
+	files, err := CellPKI(hosts, []string{"172.18.0.2"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "admin.crt", "admin.key",
+		"hypervisor-ectobase-pool-a-worker.crt", "hypervisor-ectobase-pool-a-worker.key",
+		"hypervisor-ectobase-pool-a-worker2.crt", "hypervisor-ectobase-pool-a-worker2.key"} {
+		if len(files[name]) == 0 {
+			t.Errorf("missing %s", name)
+		}
+	}
+	// CN/O as the cell authenticates them (cell-apiserver spec §4.1).
+	w := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker", "system:hypervisor:ectobase-pool-a-worker", "ectobase:hypervisors")
+	w2 := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker2", "system:hypervisor:ectobase-pool-a-worker2", "ectobase:hypervisors")
+	assertSubject(t, files, "broker", "ectobase:broker", "ectobase:cell-controllers")
+	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins")
+	// A host's certificate names exactly its storage addresses (spec §4.2).
+	for _, c := range []struct {
+		cert *x509.Certificate
+		want string
+	}{{w, "172.18.0.3"}, {w2, "172.18.0.4"}} {
+		if len(c.cert.IPAddresses) != 1 || !c.cert.IPAddresses[0].Equal(net.ParseIP(c.want)) {
+			t.Errorf("%s names %v, want exactly %s", c.cert.Subject.CommonName, c.cert.IPAddresses, c.want)
+		}
+	}
+	// The serving certificate: server auth, for the endpoint's IP.
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(files["ca.crt"])
+	block, _ := pem.Decode(files["serving.crt"])
+	serving, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := serving.Verify(x509.VerifyOptions{Roots: roots, DNSName: "172.18.0.2", KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+		t.Errorf("the serving certificate for 172.18.0.2: %v", err)
+	}
+	if _, err := CellPKI(map[string][]string{"Not_A_Host": nil}, nil, now); err == nil {
+		t.Error("a hypervisor certificate for an invalid host name")
+	}
+	if _, err := CellPKI(map[string][]string{"h": {"not-an-ip"}}, nil, now); err == nil {
+		t.Error("a hypervisor certificate for a storage address that is no IP")
+	}
+}
+
+// assertSubject checks name's certificate: its CN, its O exactly o, a
+// matching key, and that it verifies against ca.crt for client auth.
+func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string) *x509.Certificate {
+	t.Helper()
+	if _, err := tls.X509KeyPair(files[name+".crt"], files[name+".key"]); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	block, _ := pem.Decode(files[name+".crt"])
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cert.Subject.CommonName != cn || !slices.Equal(cert.Subject.Organization, []string{o}) {
+		t.Errorf("%s: CN %q O %v, want %q [%q]", name, cert.Subject.CommonName, cert.Subject.Organization, cn, o)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(files["ca.crt"]) {
+		t.Fatal("ca.crt holds no certificate")
+	}
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Errorf("%s for client auth: %v", name, err)
+	}
+	return cert
+}
 
 func TestMigrationTLS(t *testing.T) {
 	hosts := map[string]string{"ectobase-pool-a-worker": "172.18.0.3", "ectobase-pool-b-worker": "172.18.0.6"}
