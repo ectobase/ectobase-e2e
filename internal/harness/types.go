@@ -13,6 +13,7 @@ import (
 const (
 	ResMachine           = "machines.compute.ectobase.dev"
 	ResMachinePool       = "machinepools.compute.ectobase.dev"
+	ResComputeCell       = "computecells.compute.ectobase.dev"
 	ResMachineInstance   = "machineinstances.runtime.ectobase.dev"
 	ResNetworkAttachment = "networkattachments.runtime.ectobase.dev"
 	ResVolumeAttachment  = "volumeattachments.runtime.ectobase.dev"
@@ -166,6 +167,17 @@ func (p MachinePool) Allocatable(class string) int64 {
 		}
 	}
 	return 0
+}
+
+// ComputeCell is compute.ectobase.dev/v1alpha1 ComputeCell (central).
+type ComputeCell struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		Pool string `json:"pool"`
+	} `json:"spec"`
+	Status struct {
+		Conditions []Condition `json:"conditions"`
+	} `json:"status"`
 }
 
 // Fence is runtime.ectobase.dev/v1alpha1 Fence (central).

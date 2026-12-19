@@ -5,12 +5,10 @@ package harness
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -23,9 +21,11 @@ func (e *Env) chart(name string) string  { return filepath.Join(e.Charts, name) 
 func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values", name+".yaml") }
 
 // InstallCharts installs the four charts. In central: core (and the
-// operator's objects), evpn's controller and reflector, ceph's
-// volumeprovider. In each pool cluster: core as a cell (cell-apiserver,
-// a computelet per host, broker; cellSecrets issues its certificates),
+// operator's objects, the pools' ComputeCells and MachinePools), evpn's
+// controller and reflector, ceph's volumeprovider. In each pool cluster:
+// core as a cell (cell-apiserver, a computelet per host, the cell's broker
+// with its credential agent; cellSecrets issues its certificates,
+// cellCentralSecrets its way to central),
 // evpn's agent, ceph's volumeplugin, cloud-hypervisor. The pool releases are
 // not awaited: their pods become ready once the hosts' providers answer
 // one another (WaitReady).
@@ -34,6 +34,14 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	clients, originators := RandomPassword(), RandomPassword()
 	if err := installCentral(ctx, e, central, clients, originators); err != nil {
 		return fmt.Errorf("%s: %w", CentralCluster, err)
+	}
+	internal, err := Run(ctx, "kind", "get", "kubeconfig", "--internal", "--name", CentralCluster)
+	if err != nil {
+		return err
+	}
+	centralServer, err := InternalServer(internal)
+	if err != nil {
+		return err
 	}
 	hosts := map[string]string{}
 	for _, w := range AllWorkers() {
@@ -44,7 +52,7 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 		return err
 	}
 	for _, c := range PoolClusters {
-		if err := installPool(ctx, e, c, central, clients, originators, pki); err != nil {
+		if err := installPool(ctx, e, c, central, centralServer, clients, originators, pki); err != nil {
 			return fmt.Errorf("%s: %w", c, err)
 		}
 	}
@@ -65,6 +73,9 @@ func installCentral(ctx context.Context, e *Env, central, clients, originators s
 	if err := Wait(ctx, 2*time.Minute, 3*time.Second, "the operator's objects in central", func(ctx context.Context) (bool, error) {
 		return true, e.Apply(ctx, c, manifest)
 	}); err != nil {
+		return err
+	}
+	if err := e.CreateCells(ctx); err != nil {
 		return err
 	}
 	if err := e.EnsureNamespace(ctx, c, EvpnNamespace); err != nil {
@@ -107,11 +118,14 @@ func installCentral(ctx context.Context, e *Env, central, clients, originators s
 	return err
 }
 
-func installPool(ctx context.Context, e *Env, c, central, clients, originators string, pki map[string][]byte) error {
+// installPool installs pool cluster c's releases; central is central's node
+// IP (the evpn reflector), centralServer central's kube-apiserver URL as
+// the cell's broker reaches it.
+func installPool(ctx context.Context, e *Env, c, central, centralServer, clients, originators string, pki map[string][]byte) error {
 	if err := e.EnsureNamespace(ctx, c, SystemNamespace); err != nil {
 		return err
 	}
-	if err := brokerSecret(ctx, e, c); err != nil {
+	if err := cellCentralSecrets(ctx, e, c); err != nil {
 		return err
 	}
 	migration := map[string][]byte{"ca.pem": pki["ca.pem"]}
@@ -135,7 +149,8 @@ func installPool(ctx context.Context, e *Env, c, central, clients, originators s
 	for _, args := range [][]string{
 		{"install", "ectobase", e.chart("ectobase"), "-n", SystemNamespace,
 			"-f", e.values("ectobase-pool"), "-f", e.values("ectobase-" + Pool(c)), "--set", "image.tag=" + e.Tags["ectobase"],
-			"--set", "cell.server=" + e.CellServer(c), "--set-json", "cell.hosts=" + hosts},
+			"--set", "cell.server=" + e.CellServer(c), "--set", "cell.central.server=" + centralServer,
+			"--set-json", "cell.hosts=" + hosts},
 		{"install", "evpn", e.chart("evpn"), "-n", EvpnNamespace, "--skip-crds",
 			"-f", e.values("evpn-pool"), "--set", "image.tag=" + e.Tags["evpn"], "--set-json", fmt.Sprintf("node.flags.rr=[%q]", central)},
 		{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
@@ -192,46 +207,6 @@ func cellSecrets(ctx context.Context, e *Env, c string) (string, error) {
 	}
 	b, err := json.Marshal(hosts)
 	return string(b), err
-}
-
-// brokerSecret gives the pool cluster c's broker its way to central: a
-// requested token of its brokerAccess ServiceAccount, central's CA and a
-// kubeconfig that reads both (as core's kind smoke does).
-func brokerSecret(ctx context.Context, e *Env, c string) error {
-	token, err := e.Kubectl(ctx, CentralCluster, brokerTokenArgs(c)...)
-	if err != nil {
-		return err
-	}
-	caB64, err := e.Kubectl(ctx, CentralCluster, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
-	if err != nil {
-		return err
-	}
-	ca, err := base64.StdEncoding.DecodeString(strings.TrimSpace(caB64))
-	if err != nil {
-		return err
-	}
-	internal, err := Run(ctx, "kind", "get", "kubeconfig", "--internal", "--name", CentralCluster)
-	if err != nil {
-		return err
-	}
-	server, err := InternalServer(internal)
-	if err != nil {
-		return err
-	}
-	return e.ApplySecret(ctx, c, SystemNamespace, "central-kubeconfig", "Opaque", map[string][]byte{
-		"kubeconfig": []byte(BrokerKubeconfig(server)),
-		"token":      []byte(strings.TrimSpace(token)),
-		"ca.crt":     ca,
-	})
-}
-
-// brokerTokenArgs are kubectl's arguments (in central) that request the
-// token of pool cluster c's broker: valid for credentialLifetime, as the
-// migration certificates, so that a kept environment (E2E_KEEP=1, make
-// e2e-up) works for 7 days and then needs a new Up.
-func brokerTokenArgs(c string) []string {
-	return []string{"-n", SystemNamespace, "create", "token", "ectobase-broker-" + Pool(c),
-		"--duration=" + credentialLifetime.String()}
 }
 
 // bgpSecretsOf are the evpn chart's existingSecrets that cluster c gets,

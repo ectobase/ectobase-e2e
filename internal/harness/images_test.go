@@ -32,6 +32,7 @@ func TestImageTargets(t *testing.T) {
 		"image-ectobase-apiserver":           allCPs,
 		"image-ectobase-controller-manager":  central,
 		"image-ectobase-broker":              poolCPs,
+		"image-ectobase-credential-agent":    poolCPs,
 		"image-ectobase-computelet":          hosts,
 		"image-ectobase-ceph-volumeprovider": central,
 		"image-ectobase-ceph-volumeplugin":   hosts,

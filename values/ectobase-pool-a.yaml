@@ -1,8 +1,10 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
+#
+# The cell of pool-a: its broker is the principal of ComputeCell cell-a in
+# central (ectobase-cells/cell-a). The harness sets cell.central.server to
+# central's kube-apiserver and makes the Secrets ectobase-central-ca and
+# ectobase-cell-bootstrap (internal/harness/cells.go).
 cell:
+  name: cell-a
   pool: pool-a
-brokers:
-  - name: pool-a
-    pools: [pool-a]
-    centralKubeconfigSecret: central-kubeconfig

@@ -20,46 +20,47 @@ import (
 )
 
 const (
-	// regionalOutage is how long the region's IaaS API is down at least:
+	// centralOutage is how long central's ectobase API is down at least:
 	// longer than the controller manager's pool-grace.
-	regionalOutage = 3 * time.Minute
+	centralOutage = 3 * time.Minute
 	// poolGrace is the controller manager's pool-grace
 	// (values/ectobase-central.yaml).
 	poolGrace = 90 * time.Second
 	// frozenMargin is the time past central's Frozen window (see
-	// testRegionalLoss) before the scenario checks that no pool is Lost.
+	// testCentralLoss) before the scenario checks that no pool is Lost.
 	frozenMargin = 20 * time.Second
-	// centralAPI and centralControllers are the region's IaaS API and its
+	// centralAPI and centralControllers are central's ectobase API and its
 	// controllers.
 	centralAPI         = "deployment/ectobase-apiserver"
 	centralControllers = "deployment/ectobase-controller-manager"
 	// brokerPods and computeletPods select pool-a's broker and computelet pods.
 	brokerPods     = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
-	// poolALease is pool-a's Lease in central's SystemNamespace, which
-	// pool-a's broker renews.
-	poolALease = "pool-pool-a"
 	// probeVolume is the Volume of the round trip after the restoration.
 	probeVolume = vmB + "-probe"
 )
 
-// regionalRecord is what the scenario records (spec §8.2): observations,
+// cellALease is cell-a's heartbeat Lease in central's harness.CellNamespace,
+// which pool-a's broker renews as the cell's principal.
+var cellALease = harness.CellLease(harness.Cell("pool-a"))
+
+// centralLossRecord is what the scenario records (spec §8.2): observations,
 // never assertions. Durations are seconds; -1 means it did not happen.
-type regionalRecord struct {
+type centralLossRecord struct {
 	OutageSeconds     float64 `json:"outageSeconds"`
 	PingsSent         int     `json:"pingsSent"`
 	PingsAnswered     int     `json:"pingsAnswered"`
 	LongestGapSeconds int     `json:"longestGapSeconds"`
 	PowerEditError    string  `json:"powerEditError"`
-	// PoolLeaseRenewTimes are pool-a's Lease's renewTime before the
+	// CellLeaseRenewTimes are cell-a's heartbeat Lease's renewTime before the
 	// outage, at its end, and after central's Frozen window.
-	PoolLeaseRenewTimes []string `json:"poolLeaseRenewTimes"`
+	CellLeaseRenewTimes []string `json:"cellLeaseRenewTimes"`
 	// BrokerDeletedAt is when the deletion of pool-a's broker pod
-	// returned; PoolLeaseRenewedInOutage is whether the Lease's renewTime
+	// returned; CellLeaseRenewedInOutage is whether the Lease's renewTime
 	// at the end of the outage is later, that is whether the restarted
-	// broker renewed it while the region's IaaS API was down.
+	// broker renewed it while central's ectobase API was down.
 	BrokerDeletedAt            string  `json:"brokerDeletedAt"`
-	PoolLeaseRenewedInOutage   bool    `json:"poolLeaseRenewedInOutage"`
+	CellLeaseRenewedInOutage   bool    `json:"cellLeaseRenewedInOutage"`
 	ComputeletReadySeconds     float64 `json:"computeletReadySeconds"`
 	BrokerReadyInOutageSeconds float64 `json:"brokerReadyInOutageSeconds"`
 	APIBackSeconds             float64 `json:"apiBackSeconds"`
@@ -68,8 +69,8 @@ type regionalRecord struct {
 	ProbeReleasedSeconds       float64 `json:"probeReleasedSeconds"`
 }
 
-// testRegionalLoss (spec §8.2): the region's ectobase apiserver and
-// controller manager are scaled to 0 for at least regionalOutage.
+// testCentralLoss (spec §8.2): central's ectobase apiserver and
+// controller manager are scaled to 0 for at least centralOutage.
 // Meanwhile vm-a and vm-b keep pinging each other, vm-a writes its disk,
 // and pool-a's broker and vm-a's computelet are restarted: the guests keep
 // their boot ids and their units (one execution each), no Host goes Lost.
@@ -83,15 +84,16 @@ type regionalRecord struct {
 // vm-a's write reads back. No pool is Lost once central's Frozen window
 // has passed: after it starts, the controller manager declares nothing
 // Lost until a whole Lease duration plus pool-grace has passed (core
-// internal/controllers/lifecycle/pool.go), so an earlier check would pass
+// internal/controllers/cell: a pool is Lost when its cell's heartbeat
+// Lease expires), so an earlier check would pass
 // whatever the broker did.
-func testRegionalLoss(t *testing.T) {
-	rec := &regionalRecord{
+func testCentralLoss(t *testing.T) {
+	rec := &centralLossRecord{
 		OutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
 		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
 	}
-	t.Cleanup(func() { record(t, "regional-loss.json", rec) })
+	t.Cleanup(func() { record(t, "central-loss.json", rec) })
 
 	// Everything that needs central, before the outage.
 	a, b := machine(t, vmA), machine(t, vmB)
@@ -113,9 +115,9 @@ func testRegionalLoss(t *testing.T) {
 	if len(fences) == 0 {
 		t.Fatal("no Fence before the outage: the offline migration's should be there")
 	}
-	rec.PoolLeaseRenewTimes = append(rec.PoolLeaseRenewTimes, poolLeaseRenewTime(t))
+	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
 
-	run(t, gB, "ping -i 1 "+s.ipA+" >/tmp/regional.ping 2>&1 & echo $! >/tmp/regional.pid", time.Minute)
+	run(t, gB, "ping -i 1 "+s.ipA+" >/tmp/central-loss.ping 2>&1 & echo $! >/tmp/central-loss.pid", time.Minute)
 	pinging := true
 	t.Cleanup(func() {
 		if !pinging {
@@ -123,7 +125,7 @@ func testRegionalLoss(t *testing.T) {
 		}
 		c, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if _, _, err := env.Console(c, gB, "kill -INT $(cat /tmp/regional.pid)", time.Minute); err != nil {
+		if _, _, err := env.Console(c, gB, "kill -INT $(cat /tmp/central-loss.pid)", time.Minute); err != nil {
 			t.Logf("stopping vm-b's pings: %v", err)
 		}
 	})
@@ -134,17 +136,17 @@ func testRegionalLoss(t *testing.T) {
 		}
 	})
 	kubectl(t, central, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
-	eventually(t, 3*time.Minute, "the region's IaaS API to be down", func() (bool, string, error) {
+	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
 		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResMachine, "-o", "name")
 		return err != nil, fmt.Sprint(err), nil
 	})
 	down := time.Now()
-	t.Logf("the region's IaaS API is down")
+	t.Logf("central's ectobase API is down")
 
 	// During the outage: no central reads; the console and the pool only.
 	_, err := env.Kubectl(ctx, central, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
 	if err == nil {
-		t.Fatal("central accepted a Machine edit while its IaaS API is down")
+		t.Fatal("central accepted a Machine edit while its ectobase API is down")
 	}
 	rec.PowerEditError = strings.TrimSpace(harness.Stderr(err))
 	s.dataHash = writeData(t, gA)
@@ -171,10 +173,10 @@ func testRegionalLoss(t *testing.T) {
 	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", brokerPods, "--wait=true")
 	brokerDeleted := time.Now()
 	rec.BrokerDeletedAt = brokerDeleted.UTC().Format(time.RFC3339Nano)
-	if waitPodReady(brokerPods, "", max(regionalOutage-time.Since(down), 30*time.Second)) == nil {
+	if waitPodReady(brokerPods, "", max(centralOutage-time.Since(down), 30*time.Second)) == nil {
 		rec.BrokerReadyInOutageSeconds = time.Since(brokerDeleted).Seconds()
 	}
-	sleepUntil(t, down.Add(regionalOutage), "the outage to last "+regionalOutage.String())
+	sleepUntil(t, down.Add(centralOutage), "the outage to last "+centralOutage.String())
 
 	sameRun := func(when string) {
 		t.Helper()
@@ -195,7 +197,7 @@ func testRegionalLoss(t *testing.T) {
 	}
 	sameRun("during the outage")
 	noHostLost(t)
-	out := run(t, gB, "kill -INT $(cat /tmp/regional.pid); sleep 1; cat /tmp/regional.ping", 2*time.Minute)
+	out := run(t, gB, "kill -INT $(cat /tmp/central-loss.pid); sleep 1; cat /tmp/central-loss.ping", 2*time.Minute)
 	pinging = false
 	tx, rx, ok := harness.PingCount(out)
 	if !ok {
@@ -203,14 +205,14 @@ func testRegionalLoss(t *testing.T) {
 	}
 	rec.PingsSent, rec.PingsAnswered, rec.LongestGapSeconds = tx, rx, harness.LongestGap(out, tx)
 	ping(t, gB, s.ipA)
-	renewed := poolLeaseRenewTime(t)
-	rec.PoolLeaseRenewTimes = append(rec.PoolLeaseRenewTimes, renewed)
+	renewed := cellLeaseRenewTime(t)
+	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, renewed)
 	if at, err := time.Parse(time.RFC3339Nano, renewed); err == nil {
-		rec.PoolLeaseRenewedInOutage = at.After(brokerDeleted)
+		rec.CellLeaseRenewedInOutage = at.After(brokerDeleted)
 	} else {
-		t.Logf("pool-a's Lease's renewTime %q: %v", renewed, err)
+		t.Logf("cell-a's heartbeat Lease's renewTime %q: %v", renewed, err)
 	}
-	leaseDuration := poolLeaseDuration(t)
+	leaseDuration := cellLeaseDuration(t)
 	rec.OutageSeconds = time.Since(down).Seconds()
 
 	// The restoration.
@@ -223,7 +225,7 @@ func testRegionalLoss(t *testing.T) {
 	// The controller manager runs again from here at the latest: its
 	// Frozen window starts no earlier.
 	controllersUp := time.Now()
-	eventually(t, 5*time.Minute, "the region's IaaS API to be back", func() (bool, string, error) {
+	eventually(t, 5*time.Minute, "central's ectobase API to be back", func() (bool, string, error) {
 		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResMachine, "-o", "name")
 		return err == nil, fmt.Sprint(err), nil
 	})
@@ -239,7 +241,7 @@ func testRegionalLoss(t *testing.T) {
 	}
 
 	// Fresh evidence: a round trip through the restarted broker.
-	user := regionalProbe(t, hostB, rec, back)
+	user := centralProbe(t, hostB, rec, back)
 	waitUser(t, user, false)
 
 	// After the reconciliation the probe proves.
@@ -262,7 +264,7 @@ func testRegionalLoss(t *testing.T) {
 
 	// No pool Lost, judged only once central's Frozen window has passed.
 	sleepUntil(t, controllersUp.Add(leaseDuration+poolGrace+frozenMargin), "central's Frozen window to pass")
-	rec.PoolLeaseRenewTimes = append(rec.PoolLeaseRenewTimes, poolLeaseRenewTime(t))
+	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
 	for _, pool := range []string{"pool-a", "pool-b"} {
 		var p harness.MachinePool
 		if err := env.Get(ctx, central, &p, harness.ResMachinePool, pool); err != nil {
@@ -279,14 +281,14 @@ func testRegionalLoss(t *testing.T) {
 	sameRun("after central's Frozen window")
 }
 
-// restoreCentral scales the region's IaaS API and controllers back up and
+// restoreCentral scales central's ectobase API and controllers back up and
 // waits for them, under a context of its own: it runs as a cleanup, also
 // after the suite's context ended. It never stops the test.
 func restoreCentral(t *testing.T) {
 	c, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	if _, err := env.Kubectl(c, central, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1"); err != nil {
-		t.Errorf("scaling the region's IaaS API back up: %v", err)
+		t.Errorf("scaling central's ectobase API back up: %v", err)
 		return
 	}
 	for _, d := range []string{centralAPI, centralControllers} {
@@ -325,14 +327,14 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 	}
 }
 
-// regionalProbe adds an empty Volume to vm-b and removes it again: the
-// region's controllers make its grant, ceph publishes it, pool-a's broker
+// centralProbe adds an empty Volume to vm-b and removes it again: the
+// central's controllers make its grant, ceph publishes it, pool-a's broker
 // brings it down, vm-b's computelet stages it on host (one more mapping
 // there); on removal the computelet unstages it, the broker reflects the
 // dropped hold, and the grant and its cephx user go. It returns that
 // user's name. If it stops early, a cleanup takes the Volume off vm-b and
 // deletes it.
-func regionalProbe(t *testing.T, host string, rec *regionalRecord, since time.Time) string {
+func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.Time) string {
 	t.Helper()
 	done := false
 	t.Cleanup(func() {
@@ -417,20 +419,20 @@ func fenceNames(t *testing.T) []string {
 	return names
 }
 
-// poolLeaseRenewTime is pool-a's Lease's renewTime in central (its
+// cellLeaseRenewTime is cell-a's heartbeat Lease's renewTime in central (its
 // kube-apiserver, which the outage leaves up).
-func poolLeaseRenewTime(t *testing.T) string {
+func cellLeaseRenewTime(t *testing.T) string {
 	t.Helper()
-	return strings.TrimSpace(kubectl(t, central, "-n", harness.SystemNamespace, "get", "lease", poolALease, "-o", "jsonpath={.spec.renewTime}"))
+	return strings.TrimSpace(kubectl(t, central, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.renewTime}"))
 }
 
-// poolLeaseDuration is pool-a's Lease's duration.
-func poolLeaseDuration(t *testing.T) time.Duration {
+// cellLeaseDuration is cell-a's heartbeat Lease's duration.
+func cellLeaseDuration(t *testing.T) time.Duration {
 	t.Helper()
-	out := strings.TrimSpace(kubectl(t, central, "-n", harness.SystemNamespace, "get", "lease", poolALease, "-o", "jsonpath={.spec.leaseDurationSeconds}"))
+	out := strings.TrimSpace(kubectl(t, central, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.leaseDurationSeconds}"))
 	secs, err := strconv.Atoi(out)
 	if err != nil || secs <= 0 {
-		t.Fatalf("pool-a's Lease's duration: %q (%v)", out, err)
+		t.Fatalf("cell-a's heartbeat Lease's duration: %q (%v)", out, err)
 	}
 	return time.Duration(secs) * time.Second
 }
@@ -470,7 +472,7 @@ func waitReplacementReady(selector, predecessor string, timeout time.Duration) (
 	return name, err
 }
 
-// hostLockRecord is artifacts/record/regional-host-lock.json: whether the
+// hostLockRecord is artifacts/record/central-host-lock.json: whether the
 // replacement computelet of host had to wait for the host lock its
 // predecessor held (cell-apiserver spec §5, §8.3). Whether it waited
 // depends on termination timing; pkg/computelet's host lock spec proves
@@ -492,7 +494,7 @@ type hostLockRecord struct {
 func hostLock(t *testing.T, host, predecessor, replacement string) {
 	t.Helper()
 	rec := &hostLockRecord{Host: host, Predecessor: predecessor, Replacement: replacement, PredecessorGoneSeconds: -1}
-	t.Cleanup(func() { record(t, "regional-host-lock.json", rec) })
+	t.Cleanup(func() { record(t, "central-host-lock.json", rec) })
 	ready := time.Now()
 	if _, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", predecessor, "-o", "name"); !harness.IsNotFound(err) {
 		eventually(t, 2*time.Minute, "the predecessor computelet "+predecessor+" to be gone", func() (bool, string, error) {

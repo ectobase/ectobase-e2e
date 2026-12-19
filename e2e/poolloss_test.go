@@ -71,8 +71,8 @@ func testPoolLoss(t *testing.T) {
 	waitMappings(t, 2)
 }
 
-// poolBBroker is pool-b's broker, which renews pool-b's Lease.
-const poolBBroker = "deployment/ectobase-broker-pool-b"
+// poolBBroker is pool-b's broker, which renews cell-b's heartbeat Lease.
+const poolBBroker = "deployment/ectobase-broker"
 
 // restorePoolB scales pool-b's broker back up and waits for it, under a
 // context of its own: it runs as a cleanup, also after the suite's

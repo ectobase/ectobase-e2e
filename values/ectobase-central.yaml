@@ -1,14 +1,13 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Core in central: etcd without persistence (tests only, docs/deployment.md),
-# a short pool grace for the pool-loss scenario, and identities for the two
-# brokers, which run in their pool clusters and reach central with a
-# requested token (central-kubeconfig Secrets, made by the harness).
+# Core in central: etcd without persistence (tests only, docs/deployment.md)
+# and a short pool grace for the pool-loss scenario. The pools' brokers run
+# in their cells and reach central as their cells' principals
+# (ectobase-cells/<cell>, values/ectobase-pool-<a|b>.yaml).
 etcd:
   persistence:
     enabled: false
 controllerManager:
   flags:
     pool-grace: 90s
-brokerAccess: [pool-a, pool-b]

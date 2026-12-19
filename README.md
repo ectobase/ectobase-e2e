@@ -22,7 +22,7 @@ environment:
 3. offline migration, with a data volume added while the VM runs (staged, not
    plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
-4. regional IaaS loss: central's ectobase apiserver and controller manager
+4. central loss: central's ectobase apiserver and controller manager
    are down for three minutes while the VMs run on and pool-a's broker and
    a computelet restart; reconciliation resumes afterwards and nothing moved;
 5. host loss by partition: the Fence and recovery, and a leftover VM that is cut off;

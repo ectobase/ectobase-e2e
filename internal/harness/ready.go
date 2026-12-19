@@ -21,10 +21,11 @@ import (
 // VolumePool. In each pool cluster: the cell-apiserver answers its
 // authenticated /readyz (cell-admin client), the Deployments are
 // Available, every DaemonSet is rolled out, every host's Host is Ready
-// (read through the cell; its computelet reaches all three providers), and
-// central's MachinePool reports room for the class. Last, every pod of the
-// suite's namespaces in all three clusters is Ready and none restarts for
-// stableFor, and every Host stays Ready: the pool releases are not
+// (read through the cell; its computelet reaches all three providers),
+// central's ComputeCell of the pool is Registered, Connected,
+// HealthReported and SchedulingReady, and central's MachinePool reports
+// room for the class. Last, every pod of the suite's namespaces in all
+// three clusters is Ready and none restarts for stableFor, and every Host stays Ready: the pool releases are not
 // awaited, and their computelets and brokers crash-loop until the
 // cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
@@ -86,6 +87,22 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 				return err
 			}
 		}
+		// The cell: registered by its broker, its heartbeat renewed, its
+		// health reported, and schedulable; central places nothing on its
+		// pool before.
+		cell := Cell(Pool(pc))
+		start = time.Now()
+		if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the ComputeCell "+cell+" placeable", func(ctx context.Context) (bool, error) {
+			var cc ComputeCell
+			if err := e.Get(ctx, c, &cc, ResComputeCell, cell); err != nil {
+				return false, err
+			}
+			err := cellNotReady(cc)
+			return err == nil, err
+		}); err != nil {
+			return err
+		}
+		log.Printf("ready: %s is %s (after %s)", cell, strings.Join(cellConditions, ", "), time.Since(start).Round(time.Second))
 		pool := Pool(pc)
 		var room int64
 		if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the MachinePool %s to offer %s", pool, MachineClass), func(ctx context.Context) (bool, error) {

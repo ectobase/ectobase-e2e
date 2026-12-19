@@ -9,9 +9,10 @@
 # 9 s / 3 s timers (docs/operations.md). The passwords are the harness's
 # Secrets, the same in every cluster. The controller serves the network
 # plugin evpn.ectobase.dev on the fabric the agents advertise
-# (values/evpn-pool.yaml), the pools' label and the class's selector
-# (manifests/central.yaml), and renews its provider Lease in core's
-# --pool-lease-namespace, which core's release creates first.
+# (values/evpn-pool.yaml), the pools' label (internal/harness/cells.go) and
+# the class's selector (manifests/central.yaml), and renews its provider Lease in the core
+# controller manager's --provider-lease-namespace, which core's release
+# creates first.
 bgpPasswords:
   existingSecrets:
     clients: e2e-bgp-clients

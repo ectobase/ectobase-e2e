@@ -4,10 +4,10 @@
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
 # tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
-# must exist before any Machine names them), the two MachinePools (labelled for
-# the evpn fabric, provider-evpn docs/operations.md, Steps 6) and the Ceph
-# VolumeClass (live migration: krbd attachments can be held from two
-# hosts).
+# must exist before any Machine names them) and the Ceph VolumeClass (live
+# migration: krbd attachments can be held from two hosts). The MachinePools
+# are bound to their ComputeCells by UID, so the harness makes both
+# (internal/harness/cells.go).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -51,20 +51,6 @@ spec:
         expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
   liveMigration: false
   deviceKinds: [TAP]
----
-apiVersion: compute.ectobase.dev/v1alpha1
-kind: MachinePool
-metadata:
-  name: pool-a
-  labels:
-    evpn.ectobase.dev/fabric: default
----
-apiVersion: compute.ectobase.dev/v1alpha1
-kind: MachinePool
-metadata:
-  name: pool-b
-  labels:
-    evpn.ectobase.dev/fabric: default
 ---
 apiVersion: storage.ectobase.dev/v1alpha1
 kind: VolumeClass

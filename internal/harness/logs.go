@@ -39,7 +39,7 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save(c+"-pods.txt", out, err)
 		out, err = e.Kubectl(ctx, c, "get", "events", "-A", "--sort-by=.lastTimestamp")
 		save(c+"-events.txt", out, err)
-		for _, res := range []string{ResMachine, ResMachinePool, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
+		for _, res := range []string{ResMachine, ResMachinePool, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
 			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
 			// A pool's runtime objects are its cell's.
 			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")

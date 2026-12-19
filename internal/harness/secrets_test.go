@@ -5,10 +5,8 @@ package harness
 
 import (
 	"encoding/base64"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestInternalServer(t *testing.T) {
@@ -18,20 +16,6 @@ func TestInternalServer(t *testing.T) {
 	}
 	if _, err := InternalServer("apiVersion: v1\n"); err == nil {
 		t.Error("InternalServer of a kubeconfig without a server succeeded")
-	}
-}
-
-func TestBrokerKubeconfig(t *testing.T) {
-	kc := BrokerKubeconfig("https://ectobase-central-control-plane:6443")
-	for _, want := range []string{
-		"server: https://ectobase-central-control-plane:6443",
-		"certificate-authority: /etc/ectobase/central/ca.crt",
-		"tokenFile: /etc/ectobase/central/token",
-		"current-context: central",
-	} {
-		if !strings.Contains(kc, want) {
-			t.Errorf("the broker's kubeconfig lacks %q:\n%s", want, kc)
-		}
 	}
 }
 
@@ -52,16 +36,6 @@ func TestBGPSecretsOf(t *testing.T) {
 		if got := bgpSecretsOf(c, "c", "o"); len(got) != 1 || got["e2e-bgp-clients"] != "c" {
 			t.Errorf("%s's BGP Secrets = %v; want only e2e-bgp-clients", c, got)
 		}
-	}
-}
-
-func TestBrokerTokenArgsMatchTheCertificates(t *testing.T) {
-	if credentialLifetime != 7*24*time.Hour {
-		t.Fatalf("credentialLifetime = %v; want 7 days", credentialLifetime)
-	}
-	args := brokerTokenArgs(ClusterPrefix + "pool-a")
-	if !slices.Contains(args, "--duration=168h0m0s") || !slices.Contains(args, "ectobase-broker-pool-a") {
-		t.Errorf("brokerTokenArgs = %v; want ectobase-broker-pool-a for 168h", args)
 	}
 }
 

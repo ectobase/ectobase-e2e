@@ -58,29 +58,6 @@ func InternalServer(kubeconfig string) (string, error) {
 	return "", fmt.Errorf("no server in the kubeconfig")
 }
 
-// BrokerKubeconfig is the kubeconfig a broker in a pool cluster reaches
-// central with: its Secret's token and CA, mounted at /etc/ectobase/central
-// (core's chart; docs/deployment.md, Brokers). client-go re-reads the
-// token file.
-func BrokerKubeconfig(server string) string {
-	return fmt.Sprintf(`apiVersion: v1
-kind: Config
-clusters:
-  - name: central
-    cluster:
-      server: %s
-      certificate-authority: /etc/ectobase/central/ca.crt
-users:
-  - name: broker
-    user:
-      tokenFile: /etc/ectobase/central/token
-contexts:
-  - name: central
-    context: {cluster: central, user: broker}
-current-context: central
-`, server)
-}
-
 // RandomPassword is 32 random letters and digits (what provider-evpn's
 // chart generates for its BGP passwords).
 func RandomPassword() string {
