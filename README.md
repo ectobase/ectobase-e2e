@@ -100,6 +100,33 @@ make e2e-logs           # collect its logs
 make e2e-down           # remove it, then check the host is clean
 ```
 
+### Using a kept environment
+
+Everything is in the state directory `.e2e/`:
+
+```
+export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
+kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
+kubectl get computecells,machinepools                  # the cells and their pools, as central sees them
+kubectl -n ectobase-system get pods                    # central; ectobase-evpn-system: evpn
+kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
+
+# a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:
+kubectl --kubeconfig .e2e/cell-a-admin.kubeconfig get hosts.runtime.ectobase.dev
+kubectl --kubeconfig .e2e/cell-b-admin.kubeconfig -n e2e get machineinstances.runtime.ectobase.dev
+# as a host's computelet sees it:
+kubectl --kubeconfig .e2e/hypervisor-ectobase-e2e-worker2.kubeconfig get hosts.runtime.ectobase.dev
+
+docker exec -it ectobase-e2e-worker2 bash               # a host: systemctl list-units 'ectobase-vm*'
+```
+
+| Cell | Namespace | Pool | Hosts | cell-apiserver |
+|---|---|---|---|---|
+| cell-a | `ectobase-cell-a` | pool-a | `ectobase-e2e-worker2`, `-worker3` | `https://<infra node IP>:30443` |
+| cell-b | `ectobase-cell-b` | pool-b | `ectobase-e2e-worker4` | `https://<infra node IP>:30444` |
+
+The infra node is `ectobase-e2e-worker` (`.e2e/env.json` has every node's IP).
+
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
 brokers' tokens to central and the hosts' migration certificates expire
 then. Remove it with `make e2e-down` and make a new one.
