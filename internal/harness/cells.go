@@ -127,8 +127,10 @@ func cellBootstrapTokenArgs(c string) []string {
 }
 
 // cellConditions are the conditions central requires of a cell to place
-// on its pool (core cell.PlaceableConditions).
-var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady"}
+// on its pool (core cell.PlaceableConditions), and RecoveryControllerReady:
+// the broker derives it from the cell controller manager's progress Lease,
+// and without it no lost host is recovered (cell-controllers spec §5.3).
+var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady", "RecoveryControllerReady"}
 
 // cellNotReady is nil when every condition of cellConditions is True on
 // cc, else an error with the first one that is not and its reason and
@@ -141,6 +143,68 @@ func cellNotReady(cc ComputeCell) error {
 			return fmt.Errorf("the ComputeCell %s has no %s condition", cc.Metadata.Name, t)
 		case c.Status != "True":
 			return fmt.Errorf("the ComputeCell %s is not %s (%s): %s: %s", cc.Metadata.Name, t, c.Status, c.Reason, c.Message)
+		}
+	}
+	return nil
+}
+
+// ElectionNamespace is the cell's namespace of its controllers' election
+// and progress Leases (core runtimev1alpha1.DefaultElectionNamespace).
+const ElectionNamespace = "ectobase-election"
+
+// CellProcess is one of a cell's three controller processes: its
+// Deployment in the pool cluster, its election Lease and, but for the
+// broker, its progress Lease (core policy.ControllerLeases).
+type CellProcess struct {
+	Deployment, Election, Progress string
+}
+
+// CellProcesses are the cell's three controller processes.
+var CellProcesses = []CellProcess{
+	{"ectobase-broker", "ectobase-broker.ectobase.dev", ""},
+	{"ectobase-cell-scheduler", "ectobase-cell-scheduler.ectobase.dev", "ectobase-cell-scheduler-progress"},
+	{"ectobase-cell-controller-manager", "ectobase-cell-controller-manager.ectobase.dev", "ectobase-cell-controller-manager-progress"},
+}
+
+// cellProcessesNotReady is nil when, in the cell's election Leases at now,
+// each of CellProcesses is elected (its election Lease held), the three by
+// distinct holders, and each progress Lease is held by its process's
+// election holder and was renewed within its duration; else an error with
+// the first that is not.
+func cellProcessesNotReady(leases []Lease, now time.Time) error {
+	byName := map[string]Lease{}
+	for _, l := range leases {
+		byName[l.Metadata.Name] = l
+	}
+	holders := map[string]string{}
+	for _, p := range CellProcesses {
+		e, ok := byName[p.Election]
+		switch {
+		case !ok:
+			return fmt.Errorf("%s: no election Lease %s/%s", p.Deployment, ElectionNamespace, p.Election)
+		case e.Spec.HolderIdentity == "":
+			return fmt.Errorf("%s: its election Lease %s has no holder", p.Deployment, p.Election)
+		}
+		if other, ok := holders[e.Spec.HolderIdentity]; ok {
+			return fmt.Errorf("%s and %s are both held by %s", other, p.Election, e.Spec.HolderIdentity)
+		}
+		holders[e.Spec.HolderIdentity] = p.Election
+		if p.Progress == "" {
+			continue
+		}
+		pl, ok := byName[p.Progress]
+		switch {
+		case !ok:
+			return fmt.Errorf("%s: no progress Lease %s/%s", p.Deployment, ElectionNamespace, p.Progress)
+		case pl.Spec.HolderIdentity != e.Spec.HolderIdentity:
+			return fmt.Errorf("%s: its progress Lease is held by %q, its election Lease by %q", p.Deployment, pl.Spec.HolderIdentity, e.Spec.HolderIdentity)
+		}
+		renewed, err := time.Parse(time.RFC3339Nano, pl.Spec.RenewTime)
+		if err != nil {
+			return fmt.Errorf("%s: its progress Lease's renewTime %q: %w", p.Deployment, pl.Spec.RenewTime, err)
+		}
+		if d := time.Duration(pl.Spec.LeaseDurationSeconds) * time.Second; now.Sub(renewed) > d {
+			return fmt.Errorf("%s: its progress Lease was renewed %s ago, its duration is %s", p.Deployment, now.Sub(renewed).Round(time.Second), d)
 		}
 	}
 	return nil

@@ -23,7 +23,9 @@ import (
 // Available, every DaemonSet is rolled out, every host's Host is Ready
 // (read through the cell; its computelet reaches all three providers),
 // central's ComputeCell of the pool is Registered, Connected,
-// HealthReported and SchedulingReady, and central's MachinePool reports
+// HealthReported, SchedulingReady and RecoveryControllerReady, the cell's
+// three processes are elected (by distinct holders) with both progress
+// Leases fresh (cellProcessesNotReady), and central's MachinePool reports
 // room for the class. Last, every pod of the suite's namespaces in all
 // three clusters is Ready and none restarts for stableFor, and every Host stays Ready: the pool releases are not
 // awaited, and their computelets and brokers crash-loop until the
@@ -103,6 +105,21 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 		log.Printf("ready: %s is %s (after %s)", cell, strings.Join(cellConditions, ", "), time.Since(start).Round(time.Second))
+		// The cell's three processes: each elected, by distinct holders, the
+		// scheduler's and the controller manager's progress Leases held by
+		// them and fresh.
+		start = time.Now()
+		if err := Wait(ctx, 3*time.Minute, 3*time.Second, pc+"'s cell processes elected and progressing", func(ctx context.Context) (bool, error) {
+			var l List[Lease]
+			if err := e.CellGet(ctx, pc, &l, "-n", ElectionNamespace, ResLease); err != nil {
+				return false, err
+			}
+			err := cellProcessesNotReady(l.Items, time.Now())
+			return err == nil, err
+		}); err != nil {
+			return err
+		}
+		log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", pc, time.Since(start).Round(time.Second))
 		pool := Pool(pc)
 		var room int64
 		if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the MachinePool %s to offer %s", pool, MachineClass), func(ctx context.Context) (bool, error) {
