@@ -9,33 +9,10 @@ import (
 	"testing"
 )
 
-func TestInternalServer(t *testing.T) {
-	kc := "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: Zm9v\n    server: https://ectobase-central-control-plane:6443\n  name: kind-ectobase-central\n"
-	if got, err := InternalServer(kc); err != nil || got != "https://ectobase-central-control-plane:6443" {
-		t.Errorf("InternalServer = %q, %v", got, err)
-	}
-	if _, err := InternalServer("apiVersion: v1\n"); err == nil {
-		t.Error("InternalServer of a kubeconfig without a server succeeded")
-	}
-}
-
 func TestRandomPassword(t *testing.T) {
 	a, b := RandomPassword(), RandomPassword()
 	if len(a) != 32 || a == b || strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
 		t.Errorf("RandomPassword = %q, %q; want two different 32-character alphanumeric strings", a, b)
-	}
-}
-
-func TestBGPSecretsOf(t *testing.T) {
-	central := bgpSecretsOf(CentralCluster, "c", "o")
-	if len(central) != 2 || central["e2e-bgp-clients"] != "c" || central["e2e-bgp-originators"] != "o" {
-		t.Errorf("central's BGP Secrets = %v; want both", central)
-	}
-	for _, c := range PoolClusters {
-		// The agents never get the originators' password (evpn's trust model).
-		if got := bgpSecretsOf(c, "c", "o"); len(got) != 1 || got["e2e-bgp-clients"] != "c" {
-			t.Errorf("%s's BGP Secrets = %v; want only e2e-bgp-clients", c, got)
-		}
 	}
 }
 

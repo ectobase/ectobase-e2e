@@ -42,7 +42,7 @@ const (
 
 // cellALease is cell-a's heartbeat Lease in central's harness.CellNamespace,
 // which pool-a's broker renews as the cell's principal.
-var cellALease = harness.CellLease(harness.Cell("pool-a"))
+var cellALease = harness.CellLease(harness.CellA.Name)
 
 // centralLossRecord is what the scenario records (spec §8.2): observations,
 // never assertions. Durations are seconds; -1 means it did not happen.
@@ -55,7 +55,7 @@ type centralLossRecord struct {
 	// CellLeaseRenewTimes are cell-a's heartbeat Lease's renewTime before the
 	// outage, at its end, and after central's Frozen window.
 	CellLeaseRenewTimes []string `json:"cellLeaseRenewTimes"`
-	// BrokerDeletedAt is when the deletion of pool-a's broker pod
+	// BrokerDeletedAt is when the deletion of cell-a's broker pod
 	// returned; CellLeaseRenewedInOutage is whether the Lease's renewTime
 	// at the end of the outage is later, that is whether the restarted
 	// broker renewed it while central's ectobase API was down.
@@ -104,7 +104,7 @@ func testCentralLoss(t *testing.T) {
 	oneExecution(t, vmA, gA, unitsA)
 	oneExecution(t, vmB, gB, unitsB)
 	ids := identities(t)
-	for _, c := range []string{central, harness.PoolACluster} {
+	for _, c := range []*harness.Cell{central, harness.CellA} {
 		for name, epoch := range map[string]int64{vmA: a.Status.Epoch, vmB: b.Status.Epoch} {
 			if key := instanceKey(c, name, epoch); ids[key] == "" {
 				t.Fatalf("no live %s before the outage: %v", key, ids)
@@ -135,16 +135,16 @@ func testCentralLoss(t *testing.T) {
 			restoreCentral(t)
 		}
 	})
-	kubectl(t, central, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
+	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
 	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
-		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResMachine, "-o", "name")
+		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
 		return err != nil, fmt.Sprint(err), nil
 	})
 	down := time.Now()
 	t.Logf("central's ectobase API is down")
 
 	// During the outage: no central reads; the console and the pool only.
-	_, err := env.Kubectl(ctx, central, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
+	_, err := env.Kubectl(ctx, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
 	if err == nil {
 		t.Fatal("central accepted a Machine edit while its ectobase API is down")
 	}
@@ -158,19 +158,19 @@ func testCentralLoss(t *testing.T) {
 	// once, and the replacement must wait for the host lock while its
 	// predecessor terminates (cell-apiserver spec §5).
 	hostAPods := computeletPods + ",ectobase.dev/computelet-host=" + hostA
-	predecessor := strings.TrimSpace(kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", "-l", hostAPods, "-o", "jsonpath={.items[*].metadata.name}"))
+	predecessor := strings.TrimSpace(kubectl(t, "-n", harness.CellA.Namespace, "get", "pod", "-l", hostAPods, "-o", "jsonpath={.items[*].metadata.name}"))
 	if predecessor == "" || strings.Contains(predecessor, " ") {
 		t.Fatalf("vm-a's host %s has the computelet pods %q, want one", hostA, predecessor)
 	}
 	start := time.Now()
-	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", predecessor, "--wait=false")
+	kubectl(t, "-n", harness.CellA.Namespace, "delete", "pod", predecessor, "--wait=false")
 	replacement, err := waitReplacementReady(hostAPods, predecessor, 5*time.Minute)
 	if err != nil {
 		t.Fatalf("vm-a's computelet after its restart: %v", err)
 	}
 	rec.ComputeletReadySeconds = time.Since(start).Seconds()
 	hostLock(t, hostA, predecessor, replacement)
-	kubectl(t, harness.PoolACluster, "-n", harness.SystemNamespace, "delete", "pod", "-l", brokerPods, "--wait=true")
+	kubectl(t, "-n", harness.CellA.Namespace, "delete", "pod", "-l", brokerPods, "--wait=true")
 	brokerDeleted := time.Now()
 	rec.BrokerDeletedAt = brokerDeleted.UTC().Format(time.RFC3339Nano)
 	if waitPodReady(brokerPods, "", max(centralOutage-time.Since(down), 30*time.Second)) == nil {
@@ -216,17 +216,17 @@ func testCentralLoss(t *testing.T) {
 	rec.OutageSeconds = time.Since(down).Seconds()
 
 	// The restoration.
-	kubectl(t, central, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1")
+	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1")
 	restored = true
 	back := time.Now()
 	for _, d := range []string{centralAPI, centralControllers} {
-		kubectl(t, central, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m")
+		kubectl(t, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m")
 	}
 	// The controller manager runs again from here at the latest: its
 	// Frozen window starts no earlier.
 	controllersUp := time.Now()
 	eventually(t, 5*time.Minute, "central's ectobase API to be back", func() (bool, string, error) {
-		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResMachine, "-o", "name")
+		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
 		return err == nil, fmt.Sprint(err), nil
 	})
 	rec.APIBackSeconds = time.Since(back).Seconds()
@@ -267,7 +267,7 @@ func testCentralLoss(t *testing.T) {
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
 	for _, pool := range []string{"pool-a", "pool-b"} {
 		var p harness.MachinePool
-		if err := env.Get(ctx, central, &p, harness.ResMachinePool, pool); err != nil {
+		if err := env.Get(ctx, &p, harness.ResMachinePool, pool); err != nil {
 			t.Fatal(err)
 		}
 		if harness.IsTrue(p.Status.Conditions, "Lost") {
@@ -287,12 +287,12 @@ func testCentralLoss(t *testing.T) {
 func restoreCentral(t *testing.T) {
 	c, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if _, err := env.Kubectl(c, central, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1"); err != nil {
+	if _, err := env.Kubectl(c, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1"); err != nil {
 		t.Errorf("scaling central's ectobase API back up: %v", err)
 		return
 	}
 	for _, d := range []string{centralAPI, centralControllers} {
-		if _, err := env.Kubectl(c, central, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m"); err != nil {
+		if _, err := env.Kubectl(c, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m"); err != nil {
 			t.Errorf("waiting for %s after the outage: %v", d, err)
 		}
 	}
@@ -317,7 +317,7 @@ func oneExecution(t *testing.T, name string, g harness.Guest, units []string) {
 // Machine name's instance g.
 func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 	t.Helper()
-	for _, h := range harness.Workers(harness.PoolACluster) {
+	for _, h := range harness.CellA.Hosts {
 		if h == g.Node {
 			continue
 		}
@@ -347,12 +347,12 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 			{"name": "root", "volumeRef": map[string]any{"name": vmB + "-root"}},
 		}}})
 		if err == nil {
-			_, err = env.Kubectl(c, central, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", string(root))
+			_, err = env.Kubectl(c, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", string(root))
 		}
 		if err != nil {
 			t.Logf("taking the probe Volume off vm-b: %v", err)
 		}
-		if _, err := env.Kubectl(c, central, "-n", ns, "delete", harness.ResVolume, probeVolume, "--ignore-not-found", "--wait=false"); err != nil {
+		if _, err := env.Kubectl(c, "-n", ns, "delete", harness.ResVolume, probeVolume, "--ignore-not-found", "--wait=false"); err != nil {
 			t.Logf("deleting the probe Volume: %v", err)
 		}
 	})
@@ -369,7 +369,7 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 	waitUser(t, user, true)
 	rec.ProbeStagedSeconds = time.Since(since).Seconds()
 	setVolumes(t, vmB, "")
-	grantGone(t, probeVolume, att, harness.PoolACluster)
+	grantGone(t, probeVolume, att, harness.CellA)
 	waitMappingsOn(t, host, n)
 	rec.ProbeReleasedSeconds = time.Since(since).Seconds()
 	deleteVolume(t, probeVolume)
@@ -378,17 +378,17 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 }
 
 // instanceKey is the identities key of Machine name's instance at epoch
-// in cluster.
-func instanceKey(cluster, name string, epoch int64) string {
-	return fmt.Sprintf("%s/%s/%s.e%d", cluster, harness.ResMachineInstance, name, epoch)
+// in cell c (central when nil).
+func instanceKey(c *harness.Cell, name string, epoch int64) string {
+	return fmt.Sprintf("%s/%s/%s.e%d", c, harness.ResMachineInstance, name, epoch)
 }
 
-// identities maps "<cluster>/<resource>/<name>" to the UID of every live
-// MachineInstance and grant in central and the pools.
+// identities maps "<central|cell>/<resource>/<name>" to the UID of every live
+// MachineInstance and grant in central and the cells.
 func identities(t *testing.T) map[string]string {
 	t.Helper()
 	ids := map[string]string{}
-	for _, c := range []string{central, harness.PoolACluster, harness.PoolBCluster} {
+	for _, c := range harness.RuntimeScopes() {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
 			var l harness.List[harness.Object]
 			if err := env.RuntimeGet(ctx, c, &l, "-n", ns, res); err != nil {
@@ -396,7 +396,7 @@ func identities(t *testing.T) map[string]string {
 			}
 			for _, o := range l.Items {
 				if o.Metadata.DeletionTimestamp == "" {
-					ids[c+"/"+res+"/"+o.Metadata.Name] = o.Metadata.UID
+					ids[c.String()+"/"+res+"/"+o.Metadata.Name] = o.Metadata.UID
 				}
 			}
 		}
@@ -408,7 +408,7 @@ func identities(t *testing.T) map[string]string {
 func fenceNames(t *testing.T) []string {
 	t.Helper()
 	var l harness.List[harness.Object]
-	if err := env.Get(ctx, central, &l, "-n", ns, harness.ResFence); err != nil {
+	if err := env.Get(ctx, &l, "-n", ns, harness.ResFence); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -423,13 +423,13 @@ func fenceNames(t *testing.T) []string {
 // kube-apiserver, which the outage leaves up).
 func cellLeaseRenewTime(t *testing.T) string {
 	t.Helper()
-	return strings.TrimSpace(kubectl(t, central, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.renewTime}"))
+	return strings.TrimSpace(kubectl(t, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.renewTime}"))
 }
 
 // cellLeaseDuration is cell-a's heartbeat Lease's duration.
 func cellLeaseDuration(t *testing.T) time.Duration {
 	t.Helper()
-	out := strings.TrimSpace(kubectl(t, central, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.leaseDurationSeconds}"))
+	out := strings.TrimSpace(kubectl(t, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.leaseDurationSeconds}"))
 	secs, err := strconv.Atoi(out)
 	if err != nil || secs <= 0 {
 		t.Fatalf("cell-a's heartbeat Lease's duration: %q (%v)", out, err)
@@ -437,28 +437,29 @@ func cellLeaseDuration(t *testing.T) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-// waitPodReady waits up to timeout until a pod of pool-a's that matches
-// selector (and runs on node, when node is set) is Ready. It polls: right
+// waitPodReady waits up to timeout until a pod in cell-a's namespace that
+// matches selector (and runs on node, when node is set) is Ready. It polls: right
 // after a pod's deletion its replacement may not exist yet, and kubectl
 // wait fails at once when nothing matches.
 func waitPodReady(selector, node string, timeout time.Duration) error {
-	args := []string{"-n", harness.SystemNamespace, "wait", "pod", "-l", selector, "--for=condition=Ready", "--timeout=5s"}
+	args := []string{"-n", harness.CellA.Namespace, "wait", "pod", "-l", selector, "--for=condition=Ready", "--timeout=5s"}
 	if node != "" {
 		args = append(args, "--field-selector", "spec.nodeName="+node)
 	}
 	return harness.Wait(ctx, timeout, 3*time.Second, "a Ready pod "+selector+" "+node, func(c context.Context) (bool, error) {
-		_, err := env.Kubectl(c, harness.PoolACluster, args...)
+		_, err := env.Kubectl(c, args...)
 		return err == nil, nil
 	})
 }
 
-// waitReplacementReady waits up to timeout until a pod of pool-a's that
-// matches selector, other than predecessor, is Ready, and returns its name.
+// waitReplacementReady waits up to timeout until a pod in cell-a's
+// namespace that matches selector, other than predecessor, is Ready, and
+// returns its name.
 func waitReplacementReady(selector, predecessor string, timeout time.Duration) (string, error) {
 	var name string
 	err := harness.Wait(ctx, timeout, 2*time.Second, "a Ready pod "+selector+" replacing "+predecessor, func(c context.Context) (bool, error) {
 		var pods harness.List[harness.Pod]
-		if err := env.Get(c, harness.PoolACluster, &pods, "-n", harness.SystemNamespace, "pods", "-l", selector); err != nil {
+		if err := env.Get(c, &pods, "-n", harness.CellA.Namespace, "pods", "-l", selector); err != nil {
 			return false, err
 		}
 		for _, p := range pods.Items {
@@ -496,9 +497,9 @@ func hostLock(t *testing.T, host, predecessor, replacement string) {
 	rec := &hostLockRecord{Host: host, Predecessor: predecessor, Replacement: replacement, PredecessorGoneSeconds: -1}
 	t.Cleanup(func() { record(t, "central-host-lock.json", rec) })
 	ready := time.Now()
-	if _, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", predecessor, "-o", "name"); !harness.IsNotFound(err) {
+	if _, err := env.Kubectl(ctx, "-n", harness.CellA.Namespace, "get", "pod", predecessor, "-o", "name"); !harness.IsNotFound(err) {
 		eventually(t, 2*time.Minute, "the predecessor computelet "+predecessor+" to be gone", func() (bool, string, error) {
-			_, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "get", "pod", predecessor, "-o", "name")
+			_, err := env.Kubectl(ctx, "-n", harness.CellA.Namespace, "get", "pod", predecessor, "-o", "name")
 			if harness.IsNotFound(err) {
 				return true, "", nil
 			}
@@ -508,7 +509,7 @@ func hostLock(t *testing.T, host, predecessor, replacement string) {
 	}
 	var logs string
 	eventually(t, 2*time.Minute, "the replacement computelet "+replacement+" to hold the host lock", func() (bool, string, error) {
-		out, err := env.Kubectl(ctx, harness.PoolACluster, "-n", harness.SystemNamespace, "logs", replacement, "--tail=-1")
+		out, err := env.Kubectl(ctx, "-n", harness.CellA.Namespace, "logs", replacement, "--tail=-1")
 		if err != nil {
 			return false, "", err
 		}
@@ -532,10 +533,10 @@ func hostLock(t *testing.T, host, predecessor, replacement string) {
 func noHostLost(t *testing.T) {
 	t.Helper()
 	var hs harness.List[harness.Host]
-	if err := env.CellGet(ctx, harness.PoolACluster, &hs, harness.ResHost); err != nil {
+	if err := env.CellGet(ctx, harness.CellA, &hs, harness.ResHost); err != nil {
 		t.Fatal(err)
 	}
-	if want := len(harness.Workers(harness.PoolACluster)); len(hs.Items) != want {
+	if want := len(harness.CellA.Hosts); len(hs.Items) != want {
 		t.Errorf("pool-a has %d Hosts, want %d", len(hs.Items), want)
 	}
 	for _, h := range hs.Items {

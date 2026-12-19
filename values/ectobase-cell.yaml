@@ -1,0 +1,38 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Core as a cell (cell-apiserver spec §5, §7), one release per cell in the
+# cell's namespace (internal/harness/names.go, Cells): a standalone
+# cell-apiserver on its NodePort with installer-issued certificates, one
+# computelet Deployment per host (tolerating the hosts' taint) with the
+# three providers' sockets, the broker, and the cell scheduler and cell
+# controller manager (the chart's defaults: one replica each, elected in
+# ectobase-election). The control plane tolerates no taint, so it runs on
+# the infra worker, never on a host. The host grace period is no broker
+# flag any more: it is the cell's CellConfiguration local, which the
+# harness creates as the cell admin (charts.go). Each host offers 4 CPUs
+# and 4 GiB: four e2e-small Machines. The harness sets cell.name,
+# cell.pool, cell.service.nodePort, cell.server, cell.central.server and
+# cell.hosts, adds ectobase.dev/cell=<cell> to the computelets'
+# nodeSelector, and issues the certificates (charts.go).
+apiserver:
+  mode: cell
+etcd:
+  persistence:
+    enabled: false
+controllerManager:
+  enabled: false
+computelet:
+  enabled: true
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule
+  flags:
+    cpu: "4"
+    memory: 4Gi
+    machine-runtime-endpoint: unix:///run/ectobase/eri/machine.sock
+    network-plugin-endpoint: [unix:///run/ectobase/evpn-node.sock]
+    volume-plugin-endpoint: unix:///run/ectobase/ceph-volume-plugin.sock

@@ -130,7 +130,7 @@ func StaleState(ctx context.Context, repo string) []string {
 	if out, err := Run(ctx, "kind", "get", "clusters"); err != nil {
 		p = append(p, fmt.Sprintf("kind get clusters: %v", err))
 	} else if cs := StaleClusters(out); len(cs) > 0 {
-		p = append(p, "kind clusters exist: "+strings.Join(cs, ", ")+" (make e2e-down removes the suite's; others: kind delete cluster --name …)")
+		p = append(p, "kind clusters exist: "+strings.Join(cs, ", ")+" (make e2e-down removes the suite's, "+Cluster+"; others: kind delete cluster --name …)")
 	}
 	if out, err := Run(ctx, "docker", "ps", "-a", "--filter", "label="+ContainerLabel, "--format", "{{.Names}}"); err != nil {
 		p = append(p, fmt.Sprintf("docker ps: %v", err))

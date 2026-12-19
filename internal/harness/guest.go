@@ -28,7 +28,7 @@ type Guest struct {
 // Machine reads Machine ns/name in central.
 func (e *Env) Machine(ctx context.Context, ns, name string) (Machine, error) {
 	var m Machine
-	err := e.Get(ctx, CentralCluster, &m, "-n", ns, ResMachine, name)
+	err := e.Get(ctx, &m, "-n", ns, ResMachine, name)
 	return m, err
 }
 
@@ -43,7 +43,7 @@ func (e *Env) GuestOf(ctx context.Context, ns, name string) (Guest, error) {
 		return Guest{}, fmt.Errorf("machine %s/%s is not placed yet (epoch %d, host %q)", ns, name, m.Status.Epoch, m.Status.Host)
 	}
 	var inst Object
-	if err := e.Get(ctx, CentralCluster, &inst, "-n", ns, ResMachineInstance, fmt.Sprintf("%s.e%d", name, m.Status.Epoch)); err != nil {
+	if err := e.Get(ctx, &inst, "-n", ns, ResMachineInstance, fmt.Sprintf("%s.e%d", name, m.Status.Epoch)); err != nil {
 		return Guest{}, err
 	}
 	return Guest{Node: m.Status.Host, ID: inst.Metadata.UID, MachineID: m.Metadata.UID, Epoch: m.Status.Epoch}, nil

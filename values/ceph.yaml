@@ -1,0 +1,35 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-ceph, one release in ectobase-system for every cell:
+# - the volumeprovider (on the infra worker): the VolumePool ceph-a on the
+#   Ceph container (Secrets ceph-conf and ceph-keyring, made by the
+#   harness), importing from the suite's plain-HTTP registry, and allowed
+#   to read the tenant's pull Secret (namespace e2e). The attachments'
+#   users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
+#   (6.12) cannot map; the harness lets the monitors take aes
+#   (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
+# - the krbd volumeplugin on every host. It has no API access and knows no
+#   cell. Its init container finds rbd loaded (the harness loads it, D2)
+#   and skips.
+volumePools:
+  - name: ceph-a
+    cephConfSecret: ceph-conf
+    keyringSecret: ceph-keyring
+    flags:
+      pool: ceph-a
+      provisioner: ceph.ectobase.dev
+      capacity: 20Gi
+      ceph-pool: ectobase
+      ceph-user: ectobase
+      plain-http-registry: [registry.e2e:5000]
+      attachment-key-type: aes
+volumeprovider:
+  secretNamespaces: [e2e]
+volumeplugin:
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule

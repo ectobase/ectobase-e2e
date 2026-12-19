@@ -13,136 +13,152 @@ import (
 	"time"
 )
 
-// WaitReady waits until the environment can run Machines. In central:
-// the three APIServices are Available, every Deployment is Available, the
+// WaitReady waits until the environment can run Machines. Central: the
+// three APIServices are Available, every Deployment is Available and every
+// DaemonSet (the hosts' evpn agents and ceph volumeplugins) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
 // here, not in the first scenario), and the volumeprovider has made its
-// VolumePool. In each pool cluster: the cell-apiserver answers its
-// authenticated /readyz (cell-admin client), the Deployments are
-// Available, every DaemonSet is rolled out, every host's Host is Ready
-// (read through the cell; its computelet reaches all three providers),
-// central's ComputeCell of the pool is Registered, Connected,
+// VolumePool. Each cell: the cell-apiserver answers its authenticated
+// /readyz (cell-admin client), the Deployments of its namespace are
+// Available, its DaemonSets (cloud-hypervisor) rolled out, every host's
+// Host is Ready (read through the cell; its computelet reaches all three
+// providers), central's ComputeCell is Registered, Connected,
 // HealthReported, SchedulingReady and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
 // Leases fresh (cellProcessesNotReady), and central's MachinePool reports
-// room for the class. Last, every pod of the suite's namespaces in all
-// three clusters is Ready and none restarts for stableFor, and every Host stays Ready: the pool releases are not
-// awaited, and their computelets and brokers crash-loop until the
-// cell-apiserver is ready, so a first Ready is not enough.
+// room for the class. Last, every pod of the suite's namespaces is Ready
+// and none restarts for stableFor, and every Host stays Ready: the cell
+// releases are not awaited, and their computelets and brokers crash-loop
+// until the cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
-	c := CentralCluster
 	for _, g := range []string{"compute", "storage", "runtime"} {
-		if _, err := e.Kubectl(ctx, c, "wait", "--for=condition=Available", "--timeout=5m", "apiservice/v1alpha1."+g+".ectobase.dev"); err != nil {
+		if _, err := e.Kubectl(ctx, "wait", "--for=condition=Available", "--timeout=5m", "apiservice/v1alpha1."+g+".ectobase.dev"); err != nil {
 			return err
 		}
 	}
 	for _, ns := range []string{SystemNamespace, EvpnNamespace} {
-		if _, err := e.Kubectl(ctx, c, "-n", ns, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
+		if _, err := e.Kubectl(ctx, "-n", ns, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
+			return err
+		}
+		if err := e.rolloutDaemonSets(ctx, ns); err != nil {
 			return err
 		}
 	}
 	// provider-ceph pkg/rbdruntime/identity.go: Ready is an OSD operation
 	// (a blocklisted or unreachable cluster is not ready); the chart's
 	// readinessProbe is `ectobase-ceph-volumeprovider probe` (not --live).
-	if _, err := e.Kubectl(ctx, c, "-n", SystemNamespace, "wait", "--for=condition=Ready", "--timeout=5m", "pod",
+	if _, err := e.Kubectl(ctx, "-n", SystemNamespace, "wait", "--for=condition=Ready", "--timeout=5m", "pod",
 		"-l", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeprovider"); err != nil {
 		return err
 	}
 	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the VolumePool "+VolumePool, func(ctx context.Context) (bool, error) {
 		var o Object
-		err := e.Get(ctx, c, &o, ResVolumePool, VolumePool)
+		err := e.Get(ctx, &o, ResVolumePool, VolumePool)
 		return err == nil, err
 	}); err != nil {
 		return err
 	}
-	for _, pc := range PoolClusters {
-		// The cell-apiserver is ready once its authenticated /readyz
-		// answers (its revocation watch synced and keeping up, spec §3.5);
-		// the computelets and the broker crash until it is.
-		start := time.Now()
-		if err := Wait(ctx, 5*time.Minute, 3*time.Second, pc+" cell-apiserver /readyz", func(c context.Context) (bool, error) {
-			_, err := e.CellKubectl(c, pc, "get", "--raw", "/readyz")
-			return err == nil, err
-		}); err != nil {
+	for _, c := range Cells {
+		if err := e.waitCellReady(ctx, c); err != nil {
 			return err
 		}
-		log.Printf("ready: %s's cell-apiserver answers /readyz (after %s)", pc, time.Since(start).Round(time.Second))
-		if _, err := e.Kubectl(ctx, pc, "-n", SystemNamespace, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
-			return err
-		}
-		for _, ns := range []string{SystemNamespace, EvpnNamespace} {
-			if err := e.rolloutDaemonSets(ctx, pc, ns); err != nil {
-				return err
-			}
-		}
-		for _, w := range Workers(pc) {
-			if err := Wait(ctx, 10*time.Minute, 5*time.Second, "the Host "+w+" Ready", func(ctx context.Context) (bool, error) {
-				var h Host
-				if err := e.CellGet(ctx, pc, &h, ResHost, w); err != nil {
-					return false, err
-				}
-				// Not Ready is an error, so that a timeout says why.
-				err := hostNotReady(h)
-				return err == nil, err
-			}); err != nil {
-				return err
-			}
-		}
-		// The cell: registered by its broker, its heartbeat renewed, its
-		// health reported, and schedulable; central places nothing on its
-		// pool before.
-		cell := Cell(Pool(pc))
-		start = time.Now()
-		if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the ComputeCell "+cell+" placeable", func(ctx context.Context) (bool, error) {
-			var cc ComputeCell
-			if err := e.Get(ctx, c, &cc, ResComputeCell, cell); err != nil {
-				return false, err
-			}
-			err := cellNotReady(cc)
-			return err == nil, err
-		}); err != nil {
-			return err
-		}
-		log.Printf("ready: %s is %s (after %s)", cell, strings.Join(cellConditions, ", "), time.Since(start).Round(time.Second))
-		// The cell's three processes: each elected, by distinct holders, the
-		// scheduler's and the controller manager's progress Leases held by
-		// them and fresh.
-		start = time.Now()
-		if err := Wait(ctx, 3*time.Minute, 3*time.Second, pc+"'s cell processes elected and progressing", func(ctx context.Context) (bool, error) {
-			var l List[Lease]
-			if err := e.CellGet(ctx, pc, &l, "-n", ElectionNamespace, ResLease); err != nil {
-				return false, err
-			}
-			err := cellProcessesNotReady(l.Items, time.Now())
-			return err == nil, err
-		}); err != nil {
-			return err
-		}
-		log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", pc, time.Since(start).Round(time.Second))
-		pool := Pool(pc)
-		var room int64
-		if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the MachinePool %s to offer %s", pool, MachineClass), func(ctx context.Context) (bool, error) {
-			var p MachinePool
-			if err := e.Get(ctx, c, &p, ResMachinePool, pool); err != nil {
-				return false, err
-			}
-			var err error
-			room, err = poolRoom(p, MachineClass)
-			return err == nil, err
-		}); err != nil {
-			return err
-		}
-		log.Printf("ready: %s offers %d × %s", pool, room, MachineClass)
 	}
 	return e.waitStable(ctx)
+}
+
+// waitCellReady is WaitReady's part for cell c.
+func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
+	// The cell-apiserver is ready once its authenticated /readyz answers
+	// (its revocation watch synced and keeping up, spec §3.5); the
+	// computelets and the broker crash until it is.
+	start := time.Now()
+	if err := Wait(ctx, 5*time.Minute, 3*time.Second, c.Name+" cell-apiserver /readyz", func(ctx context.Context) (bool, error) {
+		_, err := e.CellKubectl(ctx, c, "get", "--raw", "/readyz")
+		return err == nil, err
+	}); err != nil {
+		return err
+	}
+	log.Printf("ready: %s's cell-apiserver answers /readyz (after %s)", c.Name, time.Since(start).Round(time.Second))
+	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
+		return err
+	}
+	if err := e.rolloutDaemonSets(ctx, c.Namespace); err != nil {
+		return err
+	}
+	for _, h := range c.Hosts {
+		if err := Wait(ctx, 10*time.Minute, 5*time.Second, "the Host "+h+" Ready", func(ctx context.Context) (bool, error) {
+			var host Host
+			if err := e.CellGet(ctx, c, &host, ResHost, h); err != nil {
+				return false, err
+			}
+			// Not Ready is an error, so that a timeout says why.
+			err := hostNotReady(host)
+			return err == nil, err
+		}); err != nil {
+			return err
+		}
+	}
+	// The cell: registered by its broker, its heartbeat renewed, its
+	// health reported, and schedulable; central places nothing on its
+	// pool before.
+	start = time.Now()
+	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the ComputeCell "+c.Name+" placeable", func(ctx context.Context) (bool, error) {
+		var cc ComputeCell
+		if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
+			return false, err
+		}
+		err := cellNotReady(cc)
+		return err == nil, err
+	}); err != nil {
+		return err
+	}
+	log.Printf("ready: %s is %s (after %s)", c.Name, strings.Join(cellConditions, ", "), time.Since(start).Round(time.Second))
+	// The cell's three processes: each elected, by distinct holders, the
+	// scheduler's and the controller manager's progress Leases held by
+	// them and fresh.
+	start = time.Now()
+	if err := Wait(ctx, 3*time.Minute, 3*time.Second, c.Name+"'s cell processes elected and progressing", func(ctx context.Context) (bool, error) {
+		var l List[Lease]
+		if err := e.CellGet(ctx, c, &l, "-n", ElectionNamespace, ResLease); err != nil {
+			return false, err
+		}
+		err := cellProcessesNotReady(l.Items, time.Now())
+		return err == nil, err
+	}); err != nil {
+		return err
+	}
+	log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", c.Name, time.Since(start).Round(time.Second))
+	var room int64
+	if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the MachinePool %s to offer %s", c.Pool, MachineClass), func(ctx context.Context) (bool, error) {
+		var p MachinePool
+		if err := e.Get(ctx, &p, ResMachinePool, c.Pool); err != nil {
+			return false, err
+		}
+		var err error
+		room, err = poolRoom(p, MachineClass)
+		return err == nil, err
+	}); err != nil {
+		return err
+	}
+	log.Printf("ready: %s offers %d × %s", c.Pool, room, MachineClass)
+	return nil
+}
+
+// SuiteNamespaces are the namespaces of the suite's pods: central's and
+// every cell's.
+func SuiteNamespaces() []string {
+	ns := []string{SystemNamespace, EvpnNamespace}
+	for _, c := range Cells {
+		ns = append(ns, c.Namespace)
+	}
+	return ns
 }
 
 // stableFor is how long the pods and Hosts must stay Ready and unchanged.
 const stableFor = 30 * time.Second
 
-// waitStable waits until every pod in the suite's namespaces of every
-// cluster is Ready, every Host is Ready, and neither a restart nor a new
+// waitStable waits until every pod in the suite's namespaces is Ready, every Host is Ready, and neither a restart nor a new
 // or replaced pod happened for stableFor. On a timeout the error names
 // what was not Ready and the last change between two reads.
 func (e *Env) waitStable(ctx context.Context) error {
@@ -163,7 +179,7 @@ func (e *Env) waitStable(ctx context.Context) error {
 	if err != nil {
 		return stableError(err, notReady, readOK, s.change)
 	}
-	log.Printf("ready: %d pods and %d Hosts Ready and unchanged for %s", n, len(AllWorkers()), stableFor)
+	log.Printf("ready: %d pods and %d Hosts Ready and unchanged for %s", n, len(AllHosts()), stableFor)
 	return nil
 }
 
@@ -218,25 +234,23 @@ func poolRoom(p MachinePool, class string) (int64, error) {
 func (e *Env) readiness(ctx context.Context) (map[string]string, []string, error) {
 	snap := map[string]string{}
 	var notReady []string
-	for _, c := range Clusters {
-		for _, ns := range []string{SystemNamespace, EvpnNamespace} {
-			var l List[Pod]
-			if err := e.Get(ctx, c, &l, "-n", ns, "pods"); err != nil {
-				return nil, nil, err
-			}
-			s, nr := podStates(c+"/"+ns, l.Items)
-			maps.Copy(snap, s)
-			notReady = append(notReady, nr...)
+	for _, ns := range SuiteNamespaces() {
+		var l List[Pod]
+		if err := e.Get(ctx, &l, "-n", ns, "pods"); err != nil {
+			return nil, nil, err
 		}
+		s, nr := podStates(ns, l.Items)
+		maps.Copy(snap, s)
+		notReady = append(notReady, nr...)
 	}
-	for _, pc := range PoolClusters {
-		for _, w := range Workers(pc) {
-			var h Host
-			if err := e.CellGet(ctx, pc, &h, ResHost, w); err != nil {
+	for _, c := range Cells {
+		for _, h := range c.Hosts {
+			var host Host
+			if err := e.CellGet(ctx, c, &host, ResHost, h); err != nil {
 				return nil, nil, err
 			}
-			if !IsTrue(h.Status.Conditions, "Ready") {
-				notReady = append(notReady, "Host "+w)
+			if !IsTrue(host.Status.Conditions, "Ready") {
+				notReady = append(notReady, "Host "+h)
 			}
 		}
 	}
@@ -324,13 +338,13 @@ func snapshotDiff(old, cur map[string]string) []string {
 }
 
 // rolloutDaemonSets waits until every DaemonSet in ns is rolled out.
-func (e *Env) rolloutDaemonSets(ctx context.Context, c, ns string) error {
-	out, err := e.Kubectl(ctx, c, "-n", ns, "get", "daemonsets", "-o", "name")
+func (e *Env) rolloutDaemonSets(ctx context.Context, ns string) error {
+	out, err := e.Kubectl(ctx, "-n", ns, "get", "daemonsets", "-o", "name")
 	if err != nil {
 		return err
 	}
 	for _, ds := range strings.Fields(out) {
-		if _, err := e.Kubectl(ctx, c, "-n", ns, "rollout", "status", ds, "--timeout=10m"); err != nil {
+		if _, err := e.Kubectl(ctx, "-n", ns, "rollout", "status", ds, "--timeout=10m"); err != nil {
 			return err
 		}
 	}

@@ -4,44 +4,32 @@
 package harness
 
 import (
-	"maps"
 	"slices"
 	"testing"
 )
 
 // TestImageTargets lists, for every image, exactly the nodes it goes to:
-// a node missing from an entry must not get the image (a worker never
-// gets a control plane's, central never gets a host's).
+// the control plane never gets one, the infra worker never a host's, a
+// host never central's or a cell control plane's.
 func TestImageTargets(t *testing.T) {
-	central := map[string][]string{CentralCluster: {"ectobase-central-control-plane"}}
-	poolCPs := map[string][]string{
-		PoolACluster: {"ectobase-pool-a-control-plane"},
-		PoolBCluster: {"ectobase-pool-b-control-plane"},
-	}
-	hosts := map[string][]string{
-		PoolACluster: {"ectobase-pool-a-worker", "ectobase-pool-a-worker2"},
-		PoolBCluster: {"ectobase-pool-b-worker"},
-	}
-	allCPs := map[string][]string{
-		CentralCluster: {"ectobase-central-control-plane"},
-		PoolACluster:   {"ectobase-pool-a-control-plane"},
-		PoolBCluster:   {"ectobase-pool-b-control-plane"},
-	}
-	want := map[string]map[string][]string{
-		"image-ectobase-etcd":                    allCPs,
-		"image-ectobase-apiserver":               allCPs,
-		"image-ectobase-controller-manager":      central,
-		"image-ectobase-broker":                  poolCPs,
-		"image-ectobase-cell-scheduler":          poolCPs,
-		"image-ectobase-cell-controller-manager": poolCPs,
-		"image-ectobase-credential-agent":        poolCPs,
+	infra := []string{"ectobase-e2e-worker"}
+	hosts := []string{"ectobase-e2e-worker2", "ectobase-e2e-worker3", "ectobase-e2e-worker4"}
+	want := map[string][]string{
+		"image-ectobase-etcd":                    infra,
+		"image-ectobase-apiserver":               infra,
+		"image-ectobase-controller-manager":      infra,
+		"image-ectobase-broker":                  infra,
+		"image-ectobase-cell-scheduler":          infra,
+		"image-ectobase-cell-controller-manager": infra,
+		"image-ectobase-credential-agent":        infra,
 		"image-ectobase-computelet":              hosts,
-		"image-ectobase-ceph-volumeprovider":     central,
+		"image-ectobase-ceph-volumeprovider":     infra,
 		"image-ectobase-ceph-volumeplugin":       hosts,
 		"image-ectobase-ch-machineruntime":       hosts,
-		"image-ectobase-evpn-controller":         central,
-		"image-ectobase-evpn-rr":                 central,
+		"image-ectobase-evpn-controller":         infra,
+		"image-ectobase-evpn-rr":                 infra,
 		"image-ectobase-evpn-node":               hosts,
+		"image-e2e-hostkit":                      infra,
 	}
 	if len(Images) != len(want) {
 		t.Errorf("%d images, the table has %d", len(Images), len(want))
@@ -52,7 +40,7 @@ func TestImageTargets(t *testing.T) {
 			t.Errorf("%s is not in the table", img.Attr)
 			continue
 		}
-		if got := img.Targets(); !maps.EqualFunc(got, w, slices.Equal[[]string]) {
+		if got := img.Targets(); !slices.Equal(got, w) {
 			t.Errorf("%s targets %v, want %v", img.Attr, got, w)
 		}
 	}

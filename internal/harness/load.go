@@ -44,15 +44,8 @@ func LoadImages(ctx context.Context, e *Env, n *Nix) error {
 		if err != nil {
 			return err
 		}
-		targets := img.Targets()
-		for _, c := range Clusters {
-			nodes := targets[c]
-			if len(nodes) == 0 {
-				continue
-			}
-			if _, err := Run(ctx, "kind", "load", "image-archive", archive, "--name", c, "--nodes", strings.Join(nodes, ",")); err != nil {
-				return err
-			}
+		if _, err := Run(ctx, "kind", "load", "image-archive", archive, "--name", Cluster, "--nodes", strings.Join(img.Targets(), ",")); err != nil {
+			return err
 		}
 		if archive != p {
 			if err := os.Remove(archive); err != nil {
@@ -94,7 +87,7 @@ func plainArchive(path, dir string) (string, error) {
 
 // InstallConsole copies e2e-console onto every host (ConsolePath).
 func InstallConsole(ctx context.Context, e *Env, _ *Nix) error {
-	for _, node := range AllWorkers() {
+	for _, node := range AllHosts() {
 		if _, err := Run(ctx, "docker", "exec", node, "mkdir", "-p", filepath.Dir(ConsolePath)); err != nil {
 			return err
 		}

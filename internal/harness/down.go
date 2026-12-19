@@ -20,7 +20,7 @@ const machineGrace = 5 * time.Minute
 
 // Down removes what the suite makes: after a run, after a failed or
 // interrupted Up, and without a state directory (it then removes the
-// suite's clusters and containers by name and label). In order:
+// suite's cluster and containers by name and label). In order:
 //  1. on every running host: the suite's iptables rules (a partition),
 //     so that the host reaches its control plane again (best effort);
 //  2. the Machines, gracefully, while central answers (best effort);
@@ -28,10 +28,10 @@ const machineGrace = 5 * time.Minute
 //     cloud-hypervisor's slice) and the evpn devices (best effort);
 //  4. the krbd mappings of the suite, forced, while the hosts' network
 //     namespaces still reach Ceph (best effort);
-//  5. the kind clusters;
+//  5. the kind cluster;
 //  6. the krbd mappings of the suite, forced, again (they are the host
 //     kernel's and outlive the nodes);
-//  7. the labelled containers (Ceph, the registry);
+//  7. the labelled containers (Ceph, the registry, central's endpoint);
 //  8. the Docker images this run loaded;
 //  9. the temporary directories of a killed LoadImages (best effort).
 //
@@ -98,7 +98,7 @@ func downSteps(e *Env, n *Nix) []downStep {
 		{"machines", false, machineGrace + time.Minute, func(ctx context.Context) error { return deleteMachines(ctx, e) }},
 		{"hosts", false, 5 * time.Minute, cleanHosts},
 		{"krbd mappings (hosts up)", false, 10 * time.Minute, unmap},
-		{"clusters", true, 5 * time.Minute, func(ctx context.Context) error { return deleteClusters(ctx, e) }},
+		{"cluster", true, 5 * time.Minute, func(ctx context.Context) error { return deleteCluster(ctx, e) }},
 		{"krbd mappings", true, 10 * time.Minute, unmap},
 		{"containers", true, 2 * time.Minute, removeContainers},
 		{"images", true, 2 * time.Minute, func(ctx context.Context) error { return removeImages(ctx, e) }},
@@ -162,7 +162,7 @@ func suiteRuleDeletes(out string) [][]string {
 // host.
 func removeSuiteRules(ctx context.Context) error {
 	var errs []error
-	for _, node := range AllWorkers() {
+	for _, node := range AllHosts() {
 		if !containerRunning(ctx, node) {
 			continue
 		}
@@ -183,17 +183,17 @@ func removeSuiteRules(ctx context.Context) error {
 // deleteMachines deletes the tenant's Machines and waits until they are
 // gone: their hosts unstage their volumes and detach their interfaces.
 func deleteMachines(ctx context.Context, e *Env) error {
-	if !exists(e.Kubeconfig(CentralCluster)) || !containerRunning(ctx, ControlPlane(CentralCluster)) {
+	if !exists(e.Kubeconfig()) || !containerRunning(ctx, ControlPlane) {
 		return nil
 	}
-	if _, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "delete", "machines.compute.ectobase.dev", "--all", "--wait=false"); err != nil {
+	if _, err := e.Kubectl(ctx, "-n", TenantNamespace, "delete", "machines.compute.ectobase.dev", "--all", "--wait=false"); err != nil {
 		if IsNotFound(err) {
 			return nil
 		}
 		return err
 	}
 	return Wait(ctx, machineGrace, 5*time.Second, "the Machines' deletion", func(ctx context.Context) (bool, error) {
-		out, err := e.Kubectl(ctx, CentralCluster, "-n", TenantNamespace, "get", "machines.compute.ectobase.dev", "-o", "name")
+		out, err := e.Kubectl(ctx, "-n", TenantNamespace, "get", "machines.compute.ectobase.dev", "-o", "name")
 		if IsNotFound(err) {
 			return true, nil // the resource type went with its CRD
 		}
@@ -205,7 +205,7 @@ func deleteMachines(ctx context.Context, e *Env) error {
 // deletes the evpn devices on each running host.
 func cleanHosts(ctx context.Context) error {
 	var errs []error
-	for _, node := range AllWorkers() {
+	for _, node := range AllHosts() {
 		if !containerRunning(ctx, node) {
 			continue
 		}
@@ -229,18 +229,13 @@ func cleanHosts(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func deleteClusters(ctx context.Context, e *Env) error {
-	var errs []error
-	for _, c := range Clusters {
-		args := []string{"delete", "cluster", "--name", c}
-		if exists(e.Kubeconfig(c)) {
-			args = append(args, "--kubeconfig", e.Kubeconfig(c))
-		}
-		if _, err := Run(ctx, "kind", args...); err != nil {
-			errs = append(errs, err)
-		}
+func deleteCluster(ctx context.Context, e *Env) error {
+	args := []string{"delete", "cluster", "--name", Cluster}
+	if exists(e.Kubeconfig()) {
+		args = append(args, "--kubeconfig", e.Kubeconfig())
 	}
-	return errors.Join(errs...)
+	_, err := Run(ctx, "kind", args...)
+	return err
 }
 
 func removeContainers(ctx context.Context) error {
@@ -289,10 +284,8 @@ func VerifyClean(ctx context.Context, images []string) error {
 	if err != nil {
 		p = append(p, fmt.Sprintf("kind get clusters: %v", err))
 	}
-	for _, c := range Clusters {
-		if slices.Contains(strings.Fields(out), c) {
-			p = append(p, "kind cluster "+c)
-		}
+	if slices.Contains(strings.Fields(out), Cluster) {
+		p = append(p, "kind cluster "+Cluster)
 	}
 	if out, err := Run(ctx, "docker", "ps", "-a", "--filter", "label="+ContainerLabel, "--format", "{{.Names}}"); err != nil {
 		p = append(p, fmt.Sprintf("docker ps: %v", err))

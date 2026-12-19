@@ -14,7 +14,7 @@ import (
 // and the suite's own images, and with Go the static e2e-console; it
 // records the image tags (each input's revision) and the store paths.
 func BuildAll(ctx context.Context, e *Env, n *Nix) error {
-	attrs := []string{"charts", "guest", "image-e2e-hostkit", "image-e2e-registry"}
+	attrs := []string{"charts", "guest", "image-e2e-registry"} // and the hostkit, among Images
 	for _, img := range Images {
 		attrs = append(attrs, img.Attr)
 	}
@@ -31,11 +31,7 @@ func BuildAll(ctx context.Context, e *Env, n *Nix) error {
 		}
 		e.Tags[img.Repo] = tag
 	}
-	tag, err := n.Eval(ctx, "image-e2e-hostkit.imageTag")
-	if err != nil {
-		return err
-	}
-	e.Tags["e2e"] = tag
+	var err error
 	if e.Charts, err = n.Path(ctx, "charts"); err != nil {
 		return err
 	}

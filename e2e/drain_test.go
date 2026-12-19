@@ -148,7 +148,7 @@ func testDrainOffline(t *testing.T) {
 	hostIsEmpty(t, drained)
 	eventually(t, 10*time.Minute, "the Host "+drained+" to be Drained", func() (bool, string, error) {
 		var h harness.Host
-		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
+		if err := env.CellGet(ctx, harness.CellA, &h, harness.ResHost, drained); err != nil {
 			return false, "", err
 		}
 		return h.Spec.Drain && harness.IsTrue(h.Status.Conditions, "Drained"), fmt.Sprintf("spec.drain %v, %+v", h.Spec.Drain, h.Status.Conditions), nil
@@ -160,14 +160,14 @@ func testDrainOffline(t *testing.T) {
 	}
 	eventually(t, 5*time.Minute, "the Host "+drained+" to be undrained", func() (bool, string, error) {
 		var h harness.Host
-		if err := env.CellGet(ctx, harness.PoolACluster, &h, harness.ResHost, drained); err != nil {
+		if err := env.CellGet(ctx, harness.CellA, &h, harness.ResHost, drained); err != nil {
 			return false, "", err
 		}
 		return !h.Spec.Drain && harness.ConditionOf(h.Status.Conditions, "Drained") == nil, fmt.Sprintf("spec.drain %v, %+v", h.Spec.Drain, h.Status.Conditions), nil
 	})
 
 	// vm-c goes with everything it held.
-	kubectl(t, central, "-n", ns, "delete", harness.ResMachine, vmC, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmC, "--wait=false")
 	eventually(t, 10*time.Minute, "vm-c and its runtime objects to be gone", func() (bool, string, error) {
 		left, err := heldBy(m.Metadata.UID)
 		return err == nil && len(left) == 0, fmt.Sprint(left), err
@@ -178,7 +178,7 @@ func testDrainOffline(t *testing.T) {
 	waitMappingsOn(t, shared, 2)
 	eventually(t, 5*time.Minute, "vm-c's NetworkLease to be gone", func() (bool, string, error) {
 		var leases harness.List[harness.NetworkLease]
-		if err := env.Get(ctx, central, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
+		if err := env.Get(ctx, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
 			return false, "", err
 		}
 		n := 0
@@ -219,9 +219,13 @@ type drainRecord struct {
 	DrainedSeconds  float64  `json:"drainedSeconds"`
 }
 
-// setDrain sets or clears Host host's spec.drain in its pool's cell.
+// setDrain sets or clears Host host's spec.drain in its cell.
 func setDrain(host string, drain bool) (string, error) {
-	return env.CellKubectl(ctx, harness.ClusterOf(host), "patch", harness.ResHost, host, "--type", "merge",
+	c := harness.CellOf(host)
+	if c == nil {
+		return "", fmt.Errorf("%q is no cell's host", host)
+	}
+	return env.CellKubectl(ctx, c, "patch", harness.ResHost, host, "--type", "merge",
 		"-p", fmt.Sprintf(`{"spec":{"drain":%v}}`, drain))
 }
 
@@ -248,13 +252,13 @@ func pinnedGrant(t *testing.T, m harness.Machine) {
 	t.Helper()
 	name := grantName(m.Metadata.Name, m.Status.Epoch)
 	var g netGrant
-	if err := env.Get(ctx, central, &g, "-n", ns, harness.ResNetworkAttachment, name); err != nil {
+	if err := env.Get(ctx, &g, "-n", ns, harness.ResNetworkAttachment, name); err != nil {
 		t.Fatal(err)
 	}
 	if g.Spec.ClassName != harness.PinnedNetworkClass || g.Spec.LiveMigration {
 		t.Errorf("the grant %s is of class %q with liveMigration %v, want %q and false", name, g.Spec.ClassName, g.Spec.LiveMigration, harness.PinnedNetworkClass)
 	}
-	pool := harness.ClusterOf(m.Status.Host)
+	pool := cellOf(t, m.Status.Host)
 	var copies harness.List[netGrant]
 	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, pool), func() (bool, string, error) {
 		err := env.CellGet(ctx, pool, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
@@ -271,7 +275,7 @@ func waitMigrationFence(t *testing.T, name string) {
 	t.Helper()
 	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (Migration) to be enforced", name), func() (bool, string, error) {
 		var f harness.Fence
-		if err := env.Get(ctx, central, &f, "-n", ns, harness.ResFence, name); err != nil {
+		if err := env.Get(ctx, &f, "-n", ns, harness.ResFence, name); err != nil {
 			return false, "", err
 		}
 		ok := f.Spec.Reason == "Migration" &&
@@ -281,12 +285,12 @@ func waitMigrationFence(t *testing.T, name string) {
 	})
 }
 
-// heldBy lists what is left of the Machine uid in every cluster: the
+// heldBy lists what is left of the Machine uid in central and every cell: the
 // Machine itself (central), and its instances, grants and Fences.
 func heldBy(uid string) ([]string, error) {
 	var left []string
 	var ms harness.List[harness.Machine]
-	if err := env.Get(ctx, central, &ms, "-n", ns, harness.ResMachine); err != nil {
+	if err := env.Get(ctx, &ms, "-n", ns, harness.ResMachine); err != nil {
 		return nil, err
 	}
 	for _, m := range ms.Items {
@@ -294,19 +298,19 @@ func heldBy(uid string) ([]string, error) {
 			left = append(left, "machine "+m.Metadata.Name)
 		}
 	}
-	for _, c := range harness.Clusters {
+	for _, c := range harness.RuntimeScopes() {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
 			out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", res, "-l", machineUIDLabel+"="+uid, "-o", "name")
 			if err != nil {
 				return nil, err
 			}
 			for _, n := range strings.Fields(out) {
-				left = append(left, c+" "+n)
+				left = append(left, c.String()+" "+n)
 			}
 		}
 	}
 	var fs harness.List[harness.Object]
-	if err := env.Get(ctx, central, &fs, "-n", ns, harness.ResFence); err != nil {
+	if err := env.Get(ctx, &fs, "-n", ns, harness.ResFence); err != nil {
 		return nil, err
 	}
 	for _, f := range fs.Items {

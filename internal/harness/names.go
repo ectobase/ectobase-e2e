@@ -2,32 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package harness makes, checks and removes the end-to-end environment:
-// three kind clusters, a Ceph container and a registry on the kind
-// network, ectobase's charts in the clusters, and the host kernel state
-// they leave (krbd mappings, network devices).
+// one kind cluster that hosts central and every cell (each cell in a
+// namespace of its own), a Ceph container, a registry and central's
+// external endpoint on the kind network, ectobase's charts in the cluster,
+// and the host kernel state they leave (krbd mappings, network devices).
 package harness
 
-import "strings"
+import "slices"
 
 const (
-	// The kind clusters: central and two pool clusters.
-	CentralCluster = "ectobase-central"
-	PoolACluster   = "ectobase-pool-a"
-	PoolBCluster   = "ectobase-pool-b"
+	// Cluster is the suite's kind cluster (kind/e2e.yaml).
+	Cluster = "ectobase-e2e"
 	// ClusterPrefix starts every ectobase cluster's name: a cluster with
 	// it is stale state for the preflight.
 	ClusterPrefix = "ectobase-"
+	// ControlPlane is the cluster's control-plane node, which is also its
+	// container's name. It keeps kubeadm's control-plane taint: it runs
+	// Kubernetes only, so that the 2e exit test can stop it alone.
+	ControlPlane = Cluster + "-control-plane"
+	// InfraNode is the untainted worker that runs central and every cell's
+	// control plane: whatever tolerates neither the control plane's taint
+	// nor the hosts' lands on it. Each cell-apiserver's NodePort is reached
+	// at its IP (CellServer), and the evpn controller and reflector run on
+	// it (hostNetwork).
+	InfraNode = Cluster + "-worker"
 	// KindNetwork is the Docker network kind puts its nodes on.
 	KindNetwork = "kind"
-	// The containers next to the clusters, on the kind network.
+	// The containers next to the cluster, on the kind network.
 	CephContainer     = "ectobase-e2e-ceph"
 	RegistryContainer = "ectobase-e2e-registry"
+	// CentralContainer is central's external endpoint: a TCP relay to the
+	// control plane's kube-apiserver, at CentralAlias on the kind network.
+	// The cells reach central only there (CentralServer); their
+	// NetworkPolicy allows no other way to central (cellEgressPolicy).
+	CentralContainer = "ectobase-e2e-central"
+	CentralAlias     = "central.e2e"
+	// CentralPort is the kube-apiserver's port, the relay's too.
+	CentralPort = "6443"
 	// RegistryAlias is the registry's name on the kind network, which
 	// pods resolve through kind's DNS.
 	RegistryAlias = "registry.e2e"
 	// ContainerLabel labels every container the harness starts.
 	ContainerLabel = "dev.ectobase.e2e"
-	// The namespaces.
+	// The namespaces: central's (core, provider-ceph), provider-evpn's, the
+	// tenant's. Each cell has its own (Cell.Namespace).
 	SystemNamespace = "ectobase-system"
 	EvpnNamespace   = "ectobase-evpn-system"
 	TenantNamespace = "e2e"
@@ -40,12 +58,12 @@ const (
 	// CephTestImage is provider-ceph's single-node Ceph (its flake's
 	// ceph-test-image, tagged with nixpkgs' ceph version).
 	CephTestImage = "localhost/ectobase/ceph-test:20.2.4"
-	// CellNodePort is the cell-apiserver's NodePort in a pool cluster (the
-	// chart's cell.service.nodePort default).
-	CellNodePort = "30443"
-	// HostLabel labels the workers, and taints them (NoSchedule): they are
-	// the hosts, and only the hosts' DaemonSets tolerate it.
+	// HostLabel labels the hosts, and taints them (NoSchedule): only the
+	// hosts' DaemonSets and computelets tolerate it.
 	HostLabel = "ectobase.dev/host"
+	// CellLabel labels each host with its cell's name: a cell's
+	// cloud-hypervisor release selects its own hosts by it.
+	CellLabel = "ectobase.dev/cell"
 	// ConsolePath is where e2e-console is installed on every host.
 	ConsolePath = "/opt/e2e/bin/e2e-console"
 	// MachineEndpoint is cloud-hypervisor's ERI socket on a host.
@@ -62,53 +80,77 @@ const (
 	NetworkPlugin      = "evpn.ectobase.dev"
 )
 
-// Clusters are the suite's clusters, in creation order.
-var Clusters = []string{CentralCluster, PoolACluster, PoolBCluster}
+// CentralServer is central's kube-apiserver URL as the cells reach it
+// (cell.central.server): the external endpoint, never the in-cluster
+// kubernetes.default.svc. Its name is a SAN of the kube-apiserver's
+// certificate (kind/e2e.yaml).
+const CentralServer = "https://" + CentralAlias + ":" + CentralPort
 
-// PoolClusters are the pool clusters.
-var PoolClusters = []string{PoolACluster, PoolBCluster}
-
-// Pool is the name a cluster's files and pool go by: "pool-a" for
-// ectobase-pool-a, "central" for ectobase-central.
-func Pool(cluster string) string { return strings.TrimPrefix(cluster, ClusterPrefix) }
-
-// ControlPlane is the cluster's control-plane node, which is also its
-// container's name.
-func ControlPlane(cluster string) string { return cluster + "-control-plane" }
-
-// Workers are the cluster's workers, the hosts, as kind names them.
-func Workers(cluster string) []string {
-	switch cluster {
-	case PoolACluster:
-		return []string{cluster + "-worker", cluster + "-worker2"}
-	case PoolBCluster:
-		return []string{cluster + "-worker"}
-	}
-	return nil
+// Cell is one cell of the suite: its ComputeCell Name in central, the
+// MachinePool Pool it runs, the Namespace that holds its control plane
+// (cell-apiserver, etcd, broker, cell scheduler, cell controller manager),
+// its computelets and its cloud-hypervisor release, its Hosts (kind
+// workers, labelled CellLabel=Name in kind/e2e.yaml), and the NodePort of
+// its cell-apiserver (cell.service.nodePort: one per cell, the cluster's
+// NodePorts are cluster-wide).
+type Cell struct {
+	Name, Pool, Namespace string
+	Hosts                 []string
+	NodePort              int
 }
 
-// AllWorkers are every pool cluster's workers.
-func AllWorkers() []string {
+// Cells are the suite's cells: the table every cell-scoped name derives
+// from. kind/e2e.yaml lists the hosts in this order (TestKindConfig).
+var Cells = []*Cell{
+	{Name: "cell-a", Pool: "pool-a", Namespace: "ectobase-cell-a", Hosts: []string{Cluster + "-worker2", Cluster + "-worker3"}, NodePort: 30443},
+	{Name: "cell-b", Pool: "pool-b", Namespace: "ectobase-cell-b", Hosts: []string{Cluster + "-worker4"}, NodePort: 30444},
+}
+
+// CellA is the cell the Machines start in; CellB the target of the
+// cross-pool migration, then the lost pool.
+var CellA, CellB = Cells[0], Cells[1]
+
+// String is the cell's name; a nil Cell is central (RuntimeKubectl).
+func (c *Cell) String() string {
+	if c == nil {
+		return "central"
+	}
+	return c.Name
+}
+
+// AllHosts are every cell's hosts.
+func AllHosts() []string {
 	var out []string
-	for _, c := range PoolClusters {
-		out = append(out, Workers(c)...)
+	for _, c := range Cells {
+		out = append(out, c.Hosts...)
 	}
 	return out
 }
 
-// Nodes are the cluster's nodes, the control plane first.
-func Nodes(cluster string) []string {
-	return append([]string{ControlPlane(cluster)}, Workers(cluster)...)
-}
+// Nodes are the cluster's nodes: the control plane, the infra worker, the
+// hosts.
+func Nodes() []string { return append([]string{ControlPlane, InfraNode}, AllHosts()...) }
 
-// ClusterOf is the cluster node belongs to, or "".
-func ClusterOf(node string) string {
-	for _, c := range Clusters {
-		for _, n := range Nodes(c) {
-			if n == node {
-				return c
-			}
+// CellOf is the cell host belongs to, or nil.
+func CellOf(host string) *Cell {
+	for _, c := range Cells {
+		if slices.Contains(c.Hosts, host) {
+			return c
 		}
 	}
-	return ""
+	return nil
 }
+
+// CellOfPool is the cell that runs pool, or nil.
+func CellOfPool(pool string) *Cell {
+	for _, c := range Cells {
+		if c.Pool == pool {
+			return c
+		}
+	}
+	return nil
+}
+
+// RuntimeScopes are where runtime.ectobase.dev objects live: central (nil)
+// and each cell (RuntimeKubectl).
+func RuntimeScopes() []*Cell { return append([]*Cell{nil}, Cells...) }

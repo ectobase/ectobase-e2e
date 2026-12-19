@@ -10,21 +10,6 @@ import (
 	"time"
 )
 
-func TestCellOfPool(t *testing.T) {
-	for pool, want := range map[string]string{"pool-a": "cell-a", "pool-b": "cell-b"} {
-		if got := Cell(pool); got != want {
-			t.Errorf("Cell(%q) = %q, want %q", pool, got, want)
-		}
-	}
-	// "default" is a reserved cell name (the cells' namespace's default
-	// ServiceAccount is no cell's principal).
-	for _, c := range PoolClusters {
-		if Cell(Pool(c)) == "default" {
-			t.Errorf("the cell of %s is the reserved name default", c)
-		}
-	}
-}
-
 func TestCellManifest(t *testing.T) {
 	m := string(cellManifest("cell-a", "pool-a"))
 	for _, want := range []string{"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a", "pool: pool-a"} {
@@ -80,7 +65,7 @@ func TestCellBootstrapTokenArgs(t *testing.T) {
 	if credentialLifetime != 7*24*time.Hour {
 		t.Fatalf("credentialLifetime = %v; want 7 days", credentialLifetime)
 	}
-	args := cellBootstrapTokenArgs(PoolACluster)
+	args := cellBootstrapTokenArgs(CellA)
 	want := []string{"-n", "ectobase-cell-agents", "create", "token", "cell-a", "--duration=168h0m0s"}
 	if !slices.Equal(args, want) {
 		t.Errorf("cellBootstrapTokenArgs = %v, want %v", args, want)

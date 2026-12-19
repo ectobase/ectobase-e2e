@@ -25,7 +25,7 @@ func testGoldenPath(t *testing.T) {
 	apply(t, networkYAML())
 	eventually(t, 3*time.Minute, "the Network to be Ready", func() (bool, string, error) {
 		var n harness.Network
-		if err := env.Get(ctx, central, &n, "-n", ns, harness.ResNetwork, network); err != nil {
+		if err := env.Get(ctx, &n, "-n", ns, harness.ResNetwork, network); err != nil {
 			return false, "", err
 		}
 		return harness.IsTrue(n.Status.Conditions, "Ready"), fmt.Sprintf("%+v", n.Status), nil
@@ -35,7 +35,7 @@ func testGoldenPath(t *testing.T) {
 	for _, v := range []string{vmA + "-root", vmB + "-root"} {
 		eventually(t, 10*time.Minute, "the Volume "+v+" to be imported", func() (bool, string, error) {
 			var vol harness.Volume
-			if err := env.Get(ctx, central, &vol, "-n", ns, harness.ResVolume, v); err != nil {
+			if err := env.Get(ctx, &vol, "-n", ns, harness.ResVolume, v); err != nil {
 				return false, "", err
 			}
 			if vol.Status.Phase == "Failed" {
@@ -98,17 +98,17 @@ func testGoldenPath(t *testing.T) {
 	for grant, host := range map[string]string{grantA: hostA, grantB: hostB} {
 		eventually(t, 2*time.Minute, fmt.Sprintf("pool-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
 			var g harness.Object
-			if err := env.CellGet(ctx, harness.PoolACluster, &g, "-n", ns, harness.ResNetworkAttachment, grant); err != nil {
+			if err := env.CellGet(ctx, harness.CellA, &g, "-n", ns, harness.ResNetworkAttachment, grant); err != nil {
 				return false, "", err
 			}
 			return g.Metadata.Labels["runtime.ectobase.dev/host"] == host, fmt.Sprint(g.Metadata.Labels), nil
 		})
 	}
 	for _, c := range []struct{ host, own, other string }{{hostA, grantA, grantB}, {hostB, grantB, grantA}} {
-		if out, err := asHost(harness.PoolACluster, c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.own); err != nil {
+		if out, err := asHost(c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.own); err != nil {
 			t.Fatalf("host %s reading its own grant copy %s: %v\n%s", c.host, c.own, err, out)
 		}
-		_, err := asHost(harness.PoolACluster, c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.other)
+		_, err := asHost(c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.other)
 		refused(t, err, "NotFound", fmt.Sprintf("host %s reading the grant copy %s of another host's VM", c.host, c.other))
 	}
 }

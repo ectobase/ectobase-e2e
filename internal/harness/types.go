@@ -28,31 +28,32 @@ const (
 	ResFabricSubject     = "fabricsubjects.evpn.ectobase.dev"
 )
 
-// Get reads an object or a list (kubectl get … -o json) into into.
-func (e *Env) Get(ctx context.Context, cluster string, into any, args ...string) error {
-	out, err := e.Kubectl(ctx, cluster, append(append([]string{"get"}, args...), "-o", "json")...)
+// Get reads an object or a list (kubectl get … -o json) of the cluster
+// into into.
+func (e *Env) Get(ctx context.Context, into any, args ...string) error {
+	out, err := e.Kubectl(ctx, append(append([]string{"get"}, args...), "-o", "json")...)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal([]byte(out), into)
 }
 
-// CellGet is Get through pool cluster cluster's cell (CellKubectl).
-func (e *Env) CellGet(ctx context.Context, cluster string, into any, args ...string) error {
-	out, err := e.CellKubectl(ctx, cluster, append(append([]string{"get"}, args...), "-o", "json")...)
+// CellGet is Get through cell c's cell-apiserver (CellKubectl).
+func (e *Env) CellGet(ctx context.Context, c *Cell, into any, args ...string) error {
+	out, err := e.CellKubectl(ctx, c, append(append([]string{"get"}, args...), "-o", "json")...)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal([]byte(out), into)
 }
 
-// RuntimeGet is Get where cluster's runtime.ectobase.dev objects are
-// (RuntimeKubectl).
-func (e *Env) RuntimeGet(ctx context.Context, cluster string, into any, args ...string) error {
-	if IsPool(cluster) {
-		return e.CellGet(ctx, cluster, into, args...)
+// RuntimeGet is Get where runtime.ectobase.dev objects are: cell c, or
+// central when c is nil (RuntimeKubectl).
+func (e *Env) RuntimeGet(ctx context.Context, c *Cell, into any, args ...string) error {
+	if c != nil {
+		return e.CellGet(ctx, c, into, args...)
 	}
-	return e.Get(ctx, cluster, into, args...)
+	return e.Get(ctx, into, args...)
 }
 
 // Meta is the part of the metadata the suite reads.
@@ -134,7 +135,7 @@ type MigrationStatus struct {
 	Message       string `json:"message"`
 }
 
-// Host is runtime.ectobase.dev/v1alpha1 Host (pool clusters).
+// Host is runtime.ectobase.dev/v1alpha1 Host (in a cell).
 type Host struct {
 	Metadata Meta `json:"metadata"`
 	Spec     struct {
@@ -266,7 +267,10 @@ type NetworkLease struct {
 // Pod is a core/v1 Pod, as far as the readiness check reads it.
 type Pod struct {
 	Metadata Meta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		AutomountServiceAccountToken *bool `json:"automountServiceAccountToken"`
+	} `json:"spec"`
+	Status struct {
 		Phase                 string            `json:"phase"`
 		Conditions            []Condition       `json:"conditions"`
 		ContainerStatuses     []ContainerStatus `json:"containerStatuses"`

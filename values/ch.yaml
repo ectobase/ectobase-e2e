@@ -1,0 +1,19 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-cloud-hypervisor, one release per cell in the cell's namespace,
+# on that cell's hosts only: the harness adds ectobase.dev/cell=<cell> to
+# the nodeSelector, and the Secret ectobase-migration-tls in the cell's
+# namespace holds the migration certificates of that cell's hosts only
+# (ca.pem, <node>.pem, <node>-key.pem; the CA is shared, so cross-cell
+# live migration verifies). Kind nodes have no D-Bus broker, so the daemon
+# uses systemd's private socket.
+machineruntime:
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule
+  systemdBus: private
+  migrationTLSSecret: ectobase-migration-tls

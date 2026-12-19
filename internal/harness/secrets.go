@@ -11,28 +11,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
-	"strings"
 )
 
 // Apply applies manifest (YAML or JSON) server-side as the suite's field
 // manager.
-func (e *Env) Apply(ctx context.Context, cluster string, manifest []byte) error {
-	_, err := e.KubectlStdin(ctx, cluster, bytes.NewReader(manifest), "apply", "--server-side", "--force-conflicts", "--field-manager=ectobase-e2e", "-f", "-")
+func (e *Env) Apply(ctx context.Context, manifest []byte) error {
+	_, err := e.KubectlStdin(ctx, bytes.NewReader(manifest), "apply", "--server-side", "--force-conflicts", "--field-manager=ectobase-e2e", "-f", "-")
 	return err
 }
 
 // EnsureNamespace makes the namespace ns.
-func (e *Env) EnsureNamespace(ctx context.Context, cluster, ns string) error {
+func (e *Env) EnsureNamespace(ctx context.Context, ns string) error {
 	b, err := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns}})
 	if err != nil {
 		return err
 	}
-	return e.Apply(ctx, cluster, b)
+	return e.Apply(ctx, b)
 }
 
 // ApplySecret makes (or replaces) the Secret ns/name of type typ with data.
 // The data never appears on a command line.
-func (e *Env) ApplySecret(ctx context.Context, cluster, ns, name, typ string, data map[string][]byte) error {
+func (e *Env) ApplySecret(ctx context.Context, ns, name, typ string, data map[string][]byte) error {
 	b, err := json.Marshal(map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Secret",
@@ -43,19 +42,7 @@ func (e *Env) ApplySecret(ctx context.Context, cluster, ns, name, typ string, da
 	if err != nil {
 		return err
 	}
-	return e.Apply(ctx, cluster, b)
-}
-
-// InternalServer is the server of `kind get kubeconfig --internal`: the
-// control plane by its container name, which the other clusters' pods
-// resolve through Docker's DNS.
-func InternalServer(kubeconfig string) (string, error) {
-	for _, line := range strings.Split(kubeconfig, "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "server:"); ok {
-			return strings.TrimSpace(v), nil
-		}
-	}
-	return "", fmt.Errorf("no server in the kubeconfig")
+	return e.Apply(ctx, b)
 }
 
 // RandomPassword is 32 random letters and digits (what provider-evpn's
@@ -94,9 +81,9 @@ current-context: cell
 `, server, b64(files["ca.crt"]), who, b64(files[who+".crt"]), b64(files[who+".key"]), who)
 }
 
-// CellApply applies manifest server-side through pool cluster c's
-// cell-apiserver as the cell admin.
-func (e *Env) CellApply(ctx context.Context, c string, manifest []byte) error {
+// CellApply applies manifest server-side through cell c's cell-apiserver
+// as the cell admin.
+func (e *Env) CellApply(ctx context.Context, c *Cell, manifest []byte) error {
 	_, err := Cmd{Name: "kubectl", Args: []string{"--kubeconfig", e.CellAdminKubeconfig(c),
 		"apply", "--server-side", "--force-conflicts", "--field-manager=ectobase-e2e", "-f", "-"}, Stdin: bytes.NewReader(manifest)}.Run(ctx)
 	return err

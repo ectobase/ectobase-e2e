@@ -34,7 +34,7 @@ const (
 // RegistryRef is the registry image (flake output image-e2e-registry).
 func RegistryRef(tag string) string { return "localhost/ectobase-e2e/registry:" + tag }
 
-// GuestReference is the guest disk artifact as the clusters pull it.
+// GuestReference is the guest disk artifact as the cluster pulls it.
 func GuestReference() string { return RegistryAlias + ":5000/" + GuestRepo + ":" + GuestTag }
 
 // registryConfig is distribution's configuration: filesystem storage in

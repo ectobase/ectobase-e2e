@@ -17,7 +17,7 @@ import (
 
 // testCleanup (spec §4.6, §8.3): no leaked holders. Deleting every Machine,
 // the boot Volumes and the Network releases everything on every backend:
-//   - no Machine, MachineInstance, grant or Fence is left in any cluster
+//   - no Machine, MachineInstance, grant or Fence is left, in central or a cell
 //     (a Fence is its Machine's: it goes with it);
 //   - no Volume, Network or NetworkLease is left;
 //   - no krbd mapping of the suite's pool is left;
@@ -32,22 +32,22 @@ import (
 // FabricSubjects of fenced Machines stay while their address fences last
 // (3 h; provider-evpn docs/operations.md), so they are not checked.
 func testCleanup(t *testing.T) {
-	kubectl(t, central, "-n", ns, "delete", harness.ResMachine, vmA, vmB, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmA, vmB, "--wait=false")
 	gone(t, central, harness.ResMachine, 10*time.Minute)
-	for _, c := range harness.Clusters {
+	for _, c := range harness.RuntimeScopes() {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
 			gone(t, c, res, 5*time.Minute)
 		}
 	}
 	gone(t, central, harness.ResFence, 5*time.Minute)
-	kubectl(t, central, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", "--wait=false")
-	kubectl(t, central, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
 	gone(t, central, harness.ResVolume, 5*time.Minute)
 	gone(t, central, harness.ResNetwork, 5*time.Minute)
 	gone(t, central, harness.ResNetworkLease, 5*time.Minute)
 
 	waitMappings(t, 0)
-	for _, w := range harness.AllWorkers() {
+	for _, w := range harness.AllHosts() {
 		hostIsEmpty(t, w)
 	}
 	eventually(t, 5*time.Minute, "Ceph to hold no volume namespace and no client.ecto* user", func() (bool, string, error) {
@@ -78,11 +78,12 @@ func testCleanup(t *testing.T) {
 	})
 }
 
-// gone waits until the tenant namespace holds no res in cluster (a pool: its cell).
-func gone(t *testing.T, cluster, res string, timeout time.Duration) {
+// gone waits until the tenant namespace holds no res in cell c (central
+// when nil).
+func gone(t *testing.T, c *harness.Cell, res string, timeout time.Duration) {
 	t.Helper()
-	eventually(t, timeout, res+" in "+cluster+" to be gone", func() (bool, string, error) {
-		out, err := env.RuntimeKubectl(ctx, cluster, "-n", ns, "get", res, "-o", "name")
+	eventually(t, timeout, res+" in "+c.String()+" to be gone", func() (bool, string, error) {
+		out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", res, "-o", "name")
 		if err != nil {
 			return false, "", err
 		}

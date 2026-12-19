@@ -1,0 +1,80 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The suite's one cluster (internal/harness/names.go, Cells):
+# - the control plane keeps kubeadm's control-plane taint: it runs
+#   Kubernetes only, so that stopping its container takes the management
+#   Kubernetes away and nothing else (the 2e exit test);
+# - ectobase-e2e-worker, untainted, runs central (ectobase-system,
+#   ectobase-evpn-system) and every cell's control plane (ectobase-cell-a,
+#   ectobase-cell-b): what tolerates no taint lands here, so no cell
+#   control plane shares a host's fate (HostLoss);
+# - the hosts, labelled and tainted ectobase.dev/host=true (only the host
+#   DaemonSets and the computelets tolerate it) and labelled with their
+#   cell: worker2 and worker3 are cell-a's (pool-a), worker4 is cell-b's
+#   (pool-b). kind names the workers in this order.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    # kube-apiserver publishes the user UID header in
+    # extension-apiserver-authentication, so the aggregated ectobase
+    # apiserver sees a cell principal's UID (a principal without one is
+    # denied; core's hack/kind-central.yaml). central.e2e, central's
+    # external endpoint (harness.CentralServer), is a SAN of its serving
+    # certificate. The patch replaces kind's own certSANs, so it repeats
+    # them (the host's kubeconfig names 127.0.0.1).
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          certSANs:
+            - localhost
+            - 127.0.0.1
+            - central.e2e
+          extraArgs:
+            requestheader-uid-headers: X-Remote-Uid
+  - role: worker
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    labels:
+      ectobase.dev/infra: "true"
+  - role: worker
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    labels:
+      ectobase.dev/host: "true"
+      ectobase.dev/cell: cell-a
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: ectobase.dev/host
+              value: "true"
+              effect: NoSchedule
+  - role: worker
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    labels:
+      ectobase.dev/host: "true"
+      ectobase.dev/cell: cell-a
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: ectobase.dev/host
+              value: "true"
+              effect: NoSchedule
+  - role: worker
+    image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
+    labels:
+      ectobase.dev/host: "true"
+      ectobase.dev/cell: cell-b
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - key: ectobase.dev/host
+              value: "true"
+              effect: NoSchedule

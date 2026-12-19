@@ -1,0 +1,181 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// CellEgressPolicy is the NetworkPolicy in each cell's namespace that keeps
+// the cell from depending on the Kubernetes that hosts it. Every pod of the
+// namespace may reach only:
+//   - the namespace's own pods (cell-apiserver, etcd, broker, cell
+//     scheduler, cell controller manager);
+//   - the cluster DNS (the cell's components name its etcd, and central by
+//     CentralAlias);
+//   - central at its external endpoint (CentralContainer:CentralPort), the
+//     configured cell.central.server;
+//   - its own cell-apiserver's NodePort on the infra node (cell.server, as
+//     every cell client reaches it);
+//   - its hosts.
+//
+// Everything else is denied: the hosting kube-apiserver (the control
+// plane's address, which kubernetes.default.svc translates to), central's
+// in-cluster Services and pods, other cells. kindnet enforces it (kind
+// 0.33's kindnetd runs kube-network-policies), after Service translation:
+// a ClusterIP is judged by the endpoint it translates to, which is why
+// central's external endpoint is a relay of its own address and not the
+// control plane's. The hostNetwork pods of the namespace (the computelets,
+// cloud-hypervisor) are the hosts' and not subject to it. CheckCellEgress
+// verifies it.
+const CellEgressPolicy = "ectobase-e2e-cell-egress"
+
+// cellEgressPolicy is CellEgressPolicy for cell c, central's external
+// endpoint at centralIP and the nodes at nodeIPs.
+func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string) ([]byte, error) {
+	ip := func(addr string) (map[string]any, error) {
+		if net.ParseIP(addr).To4() == nil {
+			return nil, fmt.Errorf("the egress policy of %s: %q is no IPv4 address", c.Name, addr)
+		}
+		return map[string]any{"ipBlock": map[string]any{"cidr": addr + "/32"}}, nil
+	}
+	tcp := func(port int) []any { return []any{map[string]any{"protocol": "TCP", "port": port}} }
+	central, err := ip(centralIP)
+	if err != nil {
+		return nil, err
+	}
+	infra, err := ip(nodeIPs[InfraNode])
+	if err != nil {
+		return nil, err
+	}
+	centralPort, _ := strconv.Atoi(CentralPort)
+	rules := []any{
+		map[string]any{"to": []any{map[string]any{"podSelector": map[string]any{}}}},
+		map[string]any{
+			"to": []any{map[string]any{
+				"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "kube-system"}},
+				"podSelector":       map[string]any{"matchLabels": map[string]any{"k8s-app": "kube-dns"}},
+			}},
+			"ports": []any{map[string]any{"protocol": "UDP", "port": 53}, map[string]any{"protocol": "TCP", "port": 53}},
+		},
+		map[string]any{"to": []any{central}, "ports": tcp(centralPort)},
+		map[string]any{"to": []any{infra}, "ports": tcp(c.NodePort)},
+	}
+	var hosts []any
+	for _, h := range c.Hosts {
+		p, err := ip(nodeIPs[h])
+		if err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, p)
+	}
+	rules = append(rules, map[string]any{"to": hosts})
+	return json.Marshal(map[string]any{
+		"apiVersion": "networking.k8s.io/v1",
+		"kind":       "NetworkPolicy",
+		"metadata":   map[string]any{"name": CellEgressPolicy, "namespace": c.Namespace},
+		"spec": map[string]any{
+			"podSelector": map[string]any{},
+			"policyTypes": []any{"Egress"},
+			"egress":      rules,
+		},
+	})
+}
+
+// EgressProbe is one TCP connection CheckCellEgress tries from a cell's
+// namespace, and whether it must succeed.
+type EgressProbe struct {
+	// What names the target in reports.
+	What string
+	// Addr is host:port.
+	Addr string
+	Open bool
+}
+
+// CellEgressProbes are what cell c's namespace must and must not reach: its
+// own cell-apiserver's Service and central at cell.central.server, but
+// not the hosting kube-apiserver (kubernetes.default.svc, or the control
+// plane's address) nor central's in-cluster Service.
+func (e *Env) CellEgressProbes(c *Cell) []EgressProbe {
+	return []EgressProbe{
+		{"its own cell-apiserver's Service", "ectobase-apiserver." + c.Namespace + ".svc.cluster.local:443", true},
+		{"central at cell.central.server", net.JoinHostPort(CentralAlias, CentralPort), true},
+		{"the hosting kube-apiserver at kubernetes.default.svc", "kubernetes.default.svc.cluster.local:443", false},
+		{"the hosting kube-apiserver at the control plane's address", net.JoinHostPort(e.NodeIPs[ControlPlane], CentralPort), false},
+		{"central's in-cluster apiserver Service", "ectobase-apiserver." + SystemNamespace + ".svc.cluster.local:443", false},
+	}
+}
+
+// egressProbeScript is the probe pod's sh script: for each probe, a line
+// "<addr> open" or "<addr> closed" (busybox nc -z, a 5 s connect timeout:
+// the policy drops, it does not refuse).
+func egressProbeScript(probes []EgressProbe) string {
+	var b strings.Builder
+	for _, p := range probes {
+		host, port, _ := net.SplitHostPort(p.Addr)
+		fmt.Fprintf(&b, "if busybox nc -z -w 5 %s %s; then echo '%s open'; else echo '%s closed'; fi; ", host, port, p.Addr, p.Addr)
+	}
+	return b.String()
+}
+
+// parseEgressProbes reads egressProbeScript's output: addr to open.
+func parseEgressProbes(out string) map[string]bool {
+	got := map[string]bool{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 2 && (f[1] == "open" || f[1] == "closed") {
+			got[f[0]] = f[1] == "open"
+		}
+	}
+	return got
+}
+
+// CheckCellEgress runs CellEgressProbes from a pod in cell c's namespace,
+// under its egress policy as every cell pod is (the hostkit image, without
+// a ServiceAccount token, on the infra worker like the cell's control
+// plane), and returns an error listing every probe that came out other
+// than it must.
+func (e *Env) CheckCellEgress(ctx context.Context, c *Cell) error {
+	probes := e.CellEgressProbes(c)
+	pod := "ectobase-e2e-egress-probe"
+	_, _ = e.Kubectl(ctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
+	overrides := `{"spec":{"automountServiceAccountToken":false}}`
+	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "run", pod, "--image="+HostkitRef(e.Tags["e2e"]), "--image-pull-policy=Never",
+		"--restart=Never", "--overrides="+overrides, "--command", "--", "/opt/e2e/bin/sh", "-c", egressProbeScript(probes)); err != nil {
+		return err
+	}
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		_, _ = e.Kubectl(dctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=false")
+	}()
+	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "wait", "pod/"+pod, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m"); err != nil {
+		return err
+	}
+	out, err := e.Kubectl(ctx, "-n", c.Namespace, "logs", pod)
+	if err != nil {
+		return err
+	}
+	got := parseEgressProbes(out)
+	var wrong []string
+	for _, p := range probes {
+		open, ok := got[p.Addr]
+		switch {
+		case !ok:
+			wrong = append(wrong, fmt.Sprintf("%s (%s): not probed", p.What, p.Addr))
+		case open != p.Open:
+			wrong = append(wrong, fmt.Sprintf("%s (%s): open %v, want %v", p.What, p.Addr, open, p.Open))
+		}
+	}
+	if len(wrong) > 0 {
+		return fmt.Errorf("%s's egress: %s\nthe probe's output:\n%s", c.Name, strings.Join(wrong, "; "), out)
+	}
+	return nil
+}

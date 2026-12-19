@@ -20,9 +20,12 @@ import (
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
+// central is where central's runtime.ectobase.dev objects are, for the
+// helpers that take a cell (harness.RuntimeKubectl): no cell.
+var central *harness.Cell
+
 const (
-	ns      = harness.TenantNamespace
-	central = harness.CentralCluster
+	ns = harness.TenantNamespace
 	// vmA is the Machine the scenarios move; vmB its peer, which pings it.
 	vmA = "vm-a"
 	vmB = "vm-b"
@@ -102,9 +105,10 @@ spec:
 `, name, ns, harness.MachineClass, iface, network, class)
 }
 
-func kubectl(t *testing.T, cluster string, args ...string) string {
+// kubectl runs kubectl against the cluster: central, and the cells' pods.
+func kubectl(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := env.Kubectl(ctx, cluster, args...)
+	out, err := env.Kubectl(ctx, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +118,7 @@ func kubectl(t *testing.T, cluster string, args ...string) string {
 // apply applies manifest in central.
 func apply(t *testing.T, manifest string) {
 	t.Helper()
-	if err := env.Apply(ctx, central, []byte(manifest)); err != nil {
+	if err := env.Apply(ctx, []byte(manifest)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -126,7 +130,7 @@ func patch(t *testing.T, name string, body map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kubectl(t, central, "-n", ns, "patch", harness.ResMachine, name, "--type", "merge", "-p", string(b))
+	kubectl(t, "-n", ns, "patch", harness.ResMachine, name, "--type", "merge", "-p", string(b))
 }
 
 // eventually polls cond every 3 s until it reports done, and fails the
@@ -353,11 +357,11 @@ func bootID(t *testing.T, g harness.Guest) string {
 // hosts accepts any).
 func poolHosts(t *testing.T, pool string) []string {
 	t.Helper()
-	hs := harness.Workers(harness.ClusterPrefix + pool)
-	if len(hs) == 0 {
+	c := harness.CellOfPool(pool)
+	if c == nil || len(c.Hosts) == 0 {
 		t.Fatalf("pool %q has no hosts", pool)
 	}
-	return hs
+	return c.Hosts
 }
 
 // otherPoolAHost is pool-a's host that is not h.
@@ -439,7 +443,7 @@ func noMappingsOf(t *testing.T, node string) {
 func leaseOf(t *testing.T, uid string) harness.NetworkLease {
 	t.Helper()
 	var leases harness.List[harness.NetworkLease]
-	if err := env.Get(ctx, central, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
+	if err := env.Get(ctx, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range leases.Items {
@@ -470,7 +474,7 @@ func waitVolume(t *testing.T, name string) harness.Volume {
 	t.Helper()
 	var vol harness.Volume
 	eventually(t, 10*time.Minute, "the Volume "+name+" to be Available", func() (bool, string, error) {
-		if err := env.Get(ctx, central, &vol, "-n", ns, harness.ResVolume, name); err != nil {
+		if err := env.Get(ctx, &vol, "-n", ns, harness.ResVolume, name); err != nil {
 			return false, "", err
 		}
 		if vol.Status.Phase == "Failed" {
@@ -484,9 +488,9 @@ func waitVolume(t *testing.T, name string) harness.Volume {
 // deleteVolume deletes Volume name and waits until it is gone.
 func deleteVolume(t *testing.T, name string) {
 	t.Helper()
-	kubectl(t, central, "-n", ns, "delete", harness.ResVolume, name, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResVolume, name, "--wait=false")
 	eventually(t, 5*time.Minute, "the Volume "+name+" to be gone", func() (bool, string, error) {
-		_, err := env.Kubectl(ctx, central, "-n", ns, "get", harness.ResVolume, name, "-o", "name")
+		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResVolume, name, "-o", "name")
 		if harness.IsNotFound(err) {
 			return true, "", nil
 		}
@@ -513,11 +517,11 @@ type grant struct {
 	} `json:"status"`
 }
 
-// grantsOf lists the VolumeAttachments in cluster (a pool: its cell) that match selector,
-// leaving out those being deleted.
-func grantsOf(cluster, selector string) ([]grant, error) {
+// grantsOf lists the VolumeAttachments in cell c (central when nil) that
+// match selector, leaving out those being deleted.
+func grantsOf(c *harness.Cell, selector string) ([]grant, error) {
 	var l harness.List[grant]
-	if err := env.RuntimeGet(ctx, cluster, &l, "-n", ns, harness.ResVolumeAttachment, "-l", selector); err != nil {
+	if err := env.RuntimeGet(ctx, c, &l, "-n", ns, harness.ResVolumeAttachment, "-l", selector); err != nil {
 		return nil, err
 	}
 	var live []grant
@@ -535,7 +539,7 @@ func grantsOf(cluster, selector string) ([]grant, error) {
 func readyGrant(t *testing.T, vol string) string {
 	t.Helper()
 	var v harness.Volume
-	if err := env.Get(ctx, central, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
 		t.Fatal(err)
 	}
 	var uid string
@@ -554,23 +558,23 @@ func readyGrant(t *testing.T, vol string) string {
 }
 
 // grantGone waits until central has no live VolumeAttachment of Volume vol
-// and pool has no copy of the grant uid.
-func grantGone(t *testing.T, vol, uid, pool string) {
+// and cell has no copy of the grant uid.
+func grantGone(t *testing.T, vol, uid string, cell *harness.Cell) {
 	t.Helper()
 	var v harness.Volume
-	if err := env.Get(ctx, central, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, 5*time.Minute, fmt.Sprintf("the grant %s of %s to be gone in central and %s", uid, vol, pool), func() (bool, string, error) {
+	eventually(t, 5*time.Minute, fmt.Sprintf("the grant %s of %s to be gone in central and %s", uid, vol, cell), func() (bool, string, error) {
 		c, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
 		if err != nil {
 			return false, "", err
 		}
-		p, err := grantsOf(pool, "runtime.ectobase.dev/central-uid="+uid)
+		p, err := grantsOf(cell, "runtime.ectobase.dev/central-uid="+uid)
 		if err != nil {
 			return false, "", err
 		}
-		return len(c) == 0 && len(p) == 0, fmt.Sprintf("central %+v, %s %+v", c, pool, p), nil
+		return len(c) == 0 && len(p) == 0, fmt.Sprintf("central %+v, %s %+v", c, cell, p), nil
 	})
 }
 
@@ -732,10 +736,10 @@ func record(t *testing.T, name string, v any) {
 	t.Logf("recorded %s: %s", filepath.Join(dir, name), b)
 }
 
-// asHost runs kubectl against cluster's cell with host's own certificate,
+// asHost runs kubectl against host's cell with host's own certificate,
 // as its computelet would.
-func asHost(cluster, host string, args ...string) (string, error) {
-	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", env.HypervisorKubeconfig(cluster, host)}, args...)...)
+func asHost(host string, args ...string) (string, error) {
+	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", env.HypervisorKubeconfig(host)}, args...)...)
 }
 
 // refused fails unless err is kubectl's answer from the server with reason
@@ -748,4 +752,15 @@ func refused(t *testing.T, err error, reason, what string) {
 	if s := harness.Stderr(err); !strings.Contains(s, "Error from server ("+reason+")") {
 		t.Fatalf("%s: %v; want %s", what, err, reason)
 	}
+}
+
+// cellOf is the cell of host; a node that is no cell's host fails the
+// test, so that a check meant for a cell never falls back to central.
+func cellOf(t *testing.T, host string) *harness.Cell {
+	t.Helper()
+	c := harness.CellOf(host)
+	if c == nil {
+		t.Fatalf("%q is no cell's host", host)
+	}
+	return c
 }

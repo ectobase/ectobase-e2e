@@ -9,8 +9,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
 // dataVolume is the empty Volume this scenario adds to vm-a.
@@ -100,7 +98,7 @@ func testOfflineMigration(t *testing.T) {
 		gone := !slices.ContainsFunc(ds, func(d vdisk) bool { return "/dev/"+d.Name == dev })
 		return gone && len(ds) == len(before), state, nil
 	})
-	grantGone(t, dataVolume, att, harness.ClusterOf(to))
+	grantGone(t, dataVolume, att, cellOf(t, to))
 	waitMappingsOn(t, to, 1)
 	waitMappings(t, 2)
 	waitUser(t, user, false)

@@ -19,14 +19,11 @@ const (
 	// tokens (core's chart, templates/cells.yaml).
 	CellNamespace      = "ectobase-cells"
 	CellAgentNamespace = "ectobase-cell-agents"
-	// The Secrets of a cell's broker and credential agent in its pool
-	// cluster (core's chart, cell.central.caSecret and bootstrapSecret).
+	// The Secrets of a cell's broker and credential agent in its
+	// namespace (core's chart, cell.central.caSecret and bootstrapSecret).
 	CentralCASecret     = "ectobase-central-ca"
 	CellBootstrapSecret = "ectobase-cell-bootstrap"
 )
-
-// Cell is the ComputeCell that runs pool: "cell-a" for "pool-a".
-func Cell(pool string) string { return "cell-" + strings.TrimPrefix(pool, "pool-") }
 
 // CellLease is cell's heartbeat Lease in CellNamespace, which its broker
 // renews (core computev1alpha1.CellLeaseName).
@@ -60,49 +57,47 @@ spec:
 `, pool, cell, uid)
 }
 
-// CreateCells registers the pools' cells in central as an operator does:
-// for each pool cluster, the ComputeCell Cell(pool) designated to the
-// pool, then the MachinePool bound back to the cell's UID. Central's
-// controller manager then makes each cell's principal, credential agent
-// ServiceAccount and heartbeat Lease.
+// CreateCells registers the cells in central as an operator does: for
+// each cell, its ComputeCell designated to its pool, then the MachinePool
+// bound back to the cell's UID. Central's controller manager then makes
+// each cell's principal, credential agent ServiceAccount and heartbeat
+// Lease.
 func (e *Env) CreateCells(ctx context.Context) error {
-	for _, pc := range PoolClusters {
-		pool := Pool(pc)
-		cell := Cell(pool)
-		if err := e.Apply(ctx, CentralCluster, cellManifest(cell, pool)); err != nil {
-			return fmt.Errorf("the ComputeCell %s: %w", cell, err)
+	for _, c := range Cells {
+		if err := e.Apply(ctx, cellManifest(c.Name, c.Pool)); err != nil {
+			return fmt.Errorf("the ComputeCell %s: %w", c.Name, err)
 		}
 		var o Object
-		if err := e.Get(ctx, CentralCluster, &o, ResComputeCell, cell); err != nil {
+		if err := e.Get(ctx, &o, ResComputeCell, c.Name); err != nil {
 			return err
 		}
 		if o.Metadata.UID == "" {
-			return fmt.Errorf("the ComputeCell %s has no UID", cell)
+			return fmt.Errorf("the ComputeCell %s has no UID", c.Name)
 		}
-		if err := e.Apply(ctx, CentralCluster, poolManifest(pool, cell, o.Metadata.UID)); err != nil {
-			return fmt.Errorf("the MachinePool %s: %w", pool, err)
+		if err := e.Apply(ctx, poolManifest(c.Pool, c.Name, o.Metadata.UID)); err != nil {
+			return fmt.Errorf("the MachinePool %s: %w", c.Pool, err)
 		}
 	}
 	return nil
 }
 
-// cellCentralSecrets gives pool cluster c's cell its way to central: the
-// Secret CellBootstrapSecret with a token of the cell's credential agent
-// ServiceAccount (which the controller manager makes once the cell
-// exists), and CentralCASecret with central's CA (ca.crt).
-func cellCentralSecrets(ctx context.Context, e *Env, c string) error {
-	cell := Cell(Pool(c))
+// cellCentralSecrets gives cell c its way to central, in its namespace:
+// the Secret CellBootstrapSecret with a token of the cell's credential
+// agent ServiceAccount (which the controller manager makes once the cell
+// exists), and CentralCASecret with central's CA (ca.crt), which signed
+// the kube-apiserver's certificate for CentralServer too.
+func cellCentralSecrets(ctx context.Context, e *Env, c *Cell) error {
 	var token string
 	start := time.Now()
-	if err := Wait(ctx, 2*time.Minute, 2*time.Second, "the credential agent ServiceAccount "+CellAgentNamespace+"/"+cell, func(ctx context.Context) (bool, error) {
+	if err := Wait(ctx, 2*time.Minute, 2*time.Second, "the credential agent ServiceAccount "+CellAgentNamespace+"/"+c.Name, func(ctx context.Context) (bool, error) {
 		var err error
-		token, err = e.Kubectl(ctx, CentralCluster, cellBootstrapTokenArgs(c)...)
+		token, err = e.Kubectl(ctx, cellBootstrapTokenArgs(c)...)
 		return err == nil, err
 	}); err != nil {
 		return err
 	}
-	log.Printf("%s's bootstrap token (after %s)", cell, time.Since(start).Round(time.Second))
-	caB64, err := e.Kubectl(ctx, CentralCluster, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
+	log.Printf("%s's bootstrap token (after %s)", c.Name, time.Since(start).Round(time.Second))
+	caB64, err := e.Kubectl(ctx, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
 	if err != nil {
 		return err
 	}
@@ -110,19 +105,19 @@ func cellCentralSecrets(ctx context.Context, e *Env, c string) error {
 	if err != nil {
 		return err
 	}
-	if err := e.ApplySecret(ctx, c, SystemNamespace, CellBootstrapSecret, "Opaque", map[string][]byte{"token": []byte(strings.TrimSpace(token))}); err != nil {
+	if err := e.ApplySecret(ctx, c.Namespace, CellBootstrapSecret, "Opaque", map[string][]byte{"token": []byte(strings.TrimSpace(token))}); err != nil {
 		return err
 	}
-	return e.ApplySecret(ctx, c, SystemNamespace, CentralCASecret, "Opaque", map[string][]byte{"ca.crt": ca})
+	return e.ApplySecret(ctx, c.Namespace, CentralCASecret, "Opaque", map[string][]byte{"ca.crt": ca})
 }
 
 // cellBootstrapTokenArgs are kubectl's arguments (in central) that request
-// the bootstrap token of pool cluster c's credential agent: valid for
+// the bootstrap token of cell c's credential agent: valid for
 // credentialLifetime, as the migration certificates, so that a kept
 // environment (E2E_KEEP=1, make e2e-up) works for 7 days and then needs a
 // new Up. The agent renews the broker's own tokens from it.
-func cellBootstrapTokenArgs(c string) []string {
-	return []string{"-n", CellAgentNamespace, "create", "token", Cell(Pool(c)),
+func cellBootstrapTokenArgs(c *Cell) []string {
+	return []string{"-n", CellAgentNamespace, "create", "token", c.Name,
 		"--duration=" + credentialLifetime.String()}
 }
 
@@ -153,7 +148,7 @@ func cellNotReady(cc ComputeCell) error {
 const ElectionNamespace = "ectobase-election"
 
 // CellProcess is one of a cell's three controller processes: its
-// Deployment in the pool cluster, its election Lease and, but for the
+// Deployment in the cell's namespace, its election Lease and, but for the
 // broker, its progress Lease (core policy.ControllerLeases).
 type CellProcess struct {
 	Deployment, Election, Progress string

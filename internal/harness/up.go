@@ -33,7 +33,8 @@ type Step struct {
 var UpSteps = []Step{
 	{"build", BuildAll},
 	{"modules", LoadModules},
-	{"clusters", CreateClusters},
+	{"cluster", CreateCluster},
+	{"central endpoint", StartCentralEndpoint},
 	{"ceph", StartCeph},
 	{"registry", StartRegistry},
 	{"images", LoadImages},

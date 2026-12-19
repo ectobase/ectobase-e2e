@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // Env is what Up made, kept in the state directory's env.json, so that
@@ -32,6 +33,8 @@ type Env struct {
 	Subnet string `json:"subnet,omitempty"`
 	// NodeIPs are the kind nodes' IPv4 addresses, by node name.
 	NodeIPs map[string]string `json:"nodeIPs,omitempty"`
+	// CentralIP is central's external endpoint's address (CentralContainer).
+	CentralIP string `json:"centralIP,omitempty"`
 	// CephIP is the Ceph container's address, its monitor's.
 	CephIP string `json:"cephIP,omitempty"`
 	// RegistryHostPort is the registry on the host: 127.0.0.1:<port>.
@@ -111,26 +114,25 @@ func (e *Env) Path(elem ...string) string {
 }
 
 // Kubeconfig is the cluster's kubeconfig, written by kind.
-func (e *Env) Kubeconfig(cluster string) string { return e.Path(cluster + ".kubeconfig") }
+func (e *Env) Kubeconfig() string { return e.Path(Cluster + ".kubeconfig") }
 
-// CellAdminKubeconfig is the kubeconfig of pool cluster cluster's cell with
-// the cell-admin certificate (installPool writes it).
-func (e *Env) CellAdminKubeconfig(cluster string) string {
-	return e.Path(cluster + "-cell-admin.kubeconfig")
+// CellAdminKubeconfig is the kubeconfig of cell c with the cell-admin
+// certificate (installCell writes it).
+func (e *Env) CellAdminKubeconfig(c *Cell) string { return e.Path(c.Name + "-admin.kubeconfig") }
+
+// HypervisorKubeconfig is the kubeconfig of host's cell with host's own
+// certificate, as its computelet has it (installCell writes it).
+func (e *Env) HypervisorKubeconfig(host string) string {
+	return e.Path("hypervisor-" + host + ".kubeconfig")
 }
 
-// HypervisorKubeconfig is the kubeconfig of pool cluster cluster's cell with
-// host's own certificate, as its computelet has it (installPool writes it).
-func (e *Env) HypervisorKubeconfig(cluster, host string) string {
-	return e.Path(cluster + "-hypervisor-" + host + ".kubeconfig")
-}
-
-// CellServer is the URL of pool cluster cluster's cell-apiserver: its
-// NodePort on the control-plane node's IP (the chart's cell.service). The
-// computelets are hostNetwork, so HostLoss's rules on that IP cut exactly
-// the cell endpoint (cell-apiserver spec §8.3, HostLoss).
-func (e *Env) CellServer(cluster string) string {
-	return "https://" + net.JoinHostPort(e.NodeIPs[ControlPlane(cluster)], CellNodePort)
+// CellServer is the URL of cell c's cell-apiserver: its NodePort on the
+// infra node's IP (the chart's cell.service), where the cell-apiserver
+// runs. The computelets are hostNetwork, so HostLoss's rules on that IP
+// and port cut exactly the cell endpoint (cell-apiserver spec §8.3,
+// HostLoss).
+func (e *Env) CellServer(c *Cell) string {
+	return "https://" + net.JoinHostPort(e.NodeIPs[InfraNode], strconv.Itoa(c.NodePort))
 }
 
 // ConsoleBin is e2e-console as Build compiles it.

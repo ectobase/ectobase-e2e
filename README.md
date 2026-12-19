@@ -1,18 +1,35 @@
 # ectobase-e2e
 
 The end-to-end suite of [ectobase](https://github.com/ectobase/ectobase).
-It runs the whole system in kind clusters on one host, with the real Helm
-charts and Nix-built images of core and the three providers, against a
-real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric:
+It runs the whole system in one kind cluster on one host, with the real
+Helm charts and Nix-built images of core and the three providers, against
+a real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric.
+Central and each cell have a namespace of their own:
 
-| Cluster | Nodes | Runs |
-|---|---|---|
-| `ectobase-central` | 1 | core's apiserver (all groups) and controller manager, the ceph volumeprovider, the evpn controller and reflector |
-| `ectobase-pool-a` | control plane + 2 hosts | the cell: its cell-apiserver, broker, cell scheduler and cell controller manager; on each host the computelet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
-| `ectobase-pool-b` | control plane + 1 host | the same |
+| Node (`kind/e2e.yaml`) | Runs |
+|---|---|
+| `ectobase-e2e-control-plane` | Kubernetes only (it keeps its control-plane taint) |
+| `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd and the ceph volumeprovider in `ectobase-system`, the evpn controller and reflector in `ectobase-evpn-system`; each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
+| `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts (pool-a): the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin and the evpn agent |
+| `ectobase-e2e-worker4` | cell-b's host (pool-b): the same |
 
-Next to them on the kind network: the Ceph container (`ectobase-e2e-ceph`)
-and a registry (`registry.e2e`) with the guest's disk artifact.
+The hosts are tainted `ectobase.dev/host` and labelled `ectobase.dev/cell`;
+no cell control plane runs on one. `internal/harness/names.go`'s `Cells`
+table names each cell's namespace, hosts and cell-apiserver NodePort.
+
+Next to the cluster on the kind network: the Ceph container
+(`ectobase-e2e-ceph`), a registry (`registry.e2e`) with the guest's disk
+artifact, and central's external endpoint (`central.e2e`, a TCP relay to
+the kube-apiserver), the only way a cell reaches central.
+
+Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
+that lets its pods reach only their own namespace, the cluster DNS,
+`central.e2e:6443`, their cell-apiserver's NodePort and their hosts: not
+the hosting kube-apiserver (`kubernetes.default.svc`) and not central's
+in-cluster Services. kind's kindnet enforces it, and the Environment
+scenario checks it from a pod in each cell's namespace. This stands in
+for separate clusters: a cell must need nothing from the Kubernetes that
+hosts it.
 
 The suite is the baseline (Stage 0) of ectobase's cell architecture: it
 records how the system behaves today. The scenarios run in order on one
@@ -25,8 +42,9 @@ environment:
 4. central loss: central's ectobase apiserver and controller manager
    are down for three minutes while the VMs run on and pool-a's broker and
    a computelet restart; reconciliation resumes afterwards and nothing moved;
-5. host loss by partition: the Fence and recovery, and a leftover VM that is cut off;
-6. cross-pool live migration, then pool loss;
+5. host loss by partition (the host loses its cell-apiserver's endpoint and
+   nothing else): the Fence and recovery, and a leftover VM that is cut off;
+6. cross-pool live migration, then pool loss (cell-b's broker scaled to 0);
 7. the no-leaked-holders check.
 
 The observations a run records (ping losses, timings, what failed while
@@ -41,8 +59,8 @@ central was down) are written to `artifacts/record/`.
 - Nix with flakes. `nix develop` provides go, kind, kubectl, helm, oras
   and cloud-hypervisor.
 - About 15 GiB free on the filesystems of Docker's root and `/nix/store`
-  (`E2E_MIN_FREE_GIB` changes the check). About 10 GiB of RAM while it
-  runs.
+  (`E2E_MIN_FREE_GIB` changes the check). About 9 GiB of RAM while it
+  runs (three clusters took about 10).
 - No other ectobase kind cluster (`ectobase-*`) on the host.
 
 ## What it does to the host
@@ -58,8 +76,8 @@ central was down) are written to `artifacts/record/`.
   namespaces; they go with the nodes.
 - **Images.** It loads `localhost/ectobase-e2e/{hostkit,registry}` (and
   provider-ceph's `localhost/ectobase/ceph-test:20.2.4` when absent) into
-  Docker, and removes what it loaded. The component images go straight
-  into the kind nodes.
+  Docker, and removes what it loaded. The component images (and the
+  hostkit, for the egress probe) go straight into the kind nodes.
 - **Lock.** One run per host, through `${XDG_RUNTIME_DIR:-/tmp}/ectobase-e2e.lock`.
 
 ## Running
@@ -88,6 +106,21 @@ then. Remove it with `make e2e-down` and make a new one.
 
 `make e2e-down` succeeds only when the host is clean. If it cannot run,
 `hack/cleanup-host.sh` removes the leftovers with docker and kind alone.
+
+An environment made before 2026-12-19 has three clusters
+(`ectobase-central`, `ectobase-pool-a`, `ectobase-pool-b`), which this
+revision neither knows nor removes; the preflight refuses to start while
+they exist. Remove one with `make e2e-down` from a checkout of that time
+(`feat/cell-split`), or with that checkout's `hack/cleanup-host.sh`.
+
+## Later stages
+
+The cell architecture's Stage 2e exit test (management Kubernetes
+unavailable) will run in this cluster by stopping its control-plane
+container, with the cells' brokers stopped first: the cell-apiservers,
+cell processes and computelets run on the workers, whose kubelets keep
+and restart them without the apiserver (the e2e design spec, §10). It is
+not implemented yet.
 
 ## Versions
 

@@ -52,13 +52,14 @@ func failOnPanic(run func(*testing.T)) func(*testing.T) {
 // every host Ready (read through its cell), reporting its node IP (the
 // address a Fence cuts off), a host's certificate refused an unselected or
 // another host's list of grant copies (cell-apiserver spec §8.3),
-// and pool-a offering more room than pool-b, so that the scheduler puts
-// the Machines on pool-a (D19).
+// each cell kept from its hosting Kubernetes by its egress policy
+// (cellEgress), and pool-a offering more room than pool-b, so that the
+// scheduler puts the Machines on pool-a (D19).
 func testEnvironment(t *testing.T) {
-	for _, pc := range harness.PoolClusters {
-		for _, w := range harness.Workers(pc) {
+	for _, c := range harness.Cells {
+		for _, w := range c.Hosts {
 			var h harness.Host
-			if err := env.CellGet(ctx, pc, &h, harness.ResHost, w); err != nil {
+			if err := env.CellGet(ctx, c, &h, harness.ResHost, w); err != nil {
 				t.Fatal(err)
 			}
 			if !harness.IsTrue(h.Status.Conditions, "Ready") {
@@ -71,22 +72,52 @@ func testEnvironment(t *testing.T) {
 	}
 	// A host's certificate lists grant copies only selected by its own host
 	// label (cell-apiserver spec §4.5, §8.3).
-	w := harness.Workers(harness.PoolACluster)[0]
-	_, err := asHost(harness.PoolACluster, w, "get", harness.ResNetworkAttachment, "-A")
+	w := harness.CellA.Hosts[0]
+	_, err := asHost(w, "get", harness.ResNetworkAttachment, "-A")
 	refused(t, err, "Forbidden", "host "+w+" listing every grant copy of its cell")
-	_, err = asHost(harness.PoolACluster, w, "get", harness.ResVolumeAttachment, "-A", "-l", "runtime.ectobase.dev/host="+otherPoolAHost(t, w))
+	_, err = asHost(w, "get", harness.ResVolumeAttachment, "-A", "-l", "runtime.ectobase.dev/host="+otherPoolAHost(t, w))
 	refused(t, err, "Forbidden", "host "+w+" listing another host's grant copies")
-	if out, err := asHost(harness.PoolACluster, w, "get", harness.ResNetworkAttachment, "-A", "-l", "runtime.ectobase.dev/host="+w); err != nil {
+	if out, err := asHost(w, "get", harness.ResNetworkAttachment, "-A", "-l", "runtime.ectobase.dev/host="+w); err != nil {
 		t.Fatalf("host %s listing its own grant copies: %v\n%s", w, err, out)
 	}
+	cellEgress(t)
 	var a, b harness.MachinePool
-	if err := env.Get(ctx, central, &a, harness.ResMachinePool, "pool-a"); err != nil {
+	if err := env.Get(ctx, &a, harness.ResMachinePool, "pool-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.Get(ctx, central, &b, harness.ResMachinePool, "pool-b"); err != nil {
+	if err := env.Get(ctx, &b, harness.ResMachinePool, "pool-b"); err != nil {
 		t.Fatal(err)
 	}
 	if ra, rb := a.Allocatable(harness.MachineClass), b.Allocatable(harness.MachineClass); ra <= rb {
 		t.Fatalf("pool-a offers %d, pool-b %d; the scenarios need the Machines on pool-a", ra, rb)
+	}
+}
+
+// cellEgress checks what the separate clusters used to prove: a cell
+// depends on no Kubernetes but its own cell-apiserver and central at
+// cell.central.server. From a pod in each cell's namespace, under the
+// namespace's egress policy (harness.CellEgressPolicy): its own
+// cell-apiserver and central's external endpoint answer;
+// kubernetes.default.svc, the control plane's own address and central's
+// in-cluster Service do not. And no pod of a cell's control plane carries
+// a ServiceAccount token.
+func cellEgress(t *testing.T) {
+	t.Helper()
+	for _, c := range harness.Cells {
+		if err := env.CheckCellEgress(ctx, c); err != nil {
+			t.Error(err)
+		}
+		var pods harness.List[harness.Pod]
+		if err := env.Get(ctx, &pods, "-n", c.Namespace, "pods", "-l", "app.kubernetes.io/instance=ectobase"); err != nil {
+			t.Fatal(err)
+		}
+		if len(pods.Items) == 0 {
+			t.Fatalf("%s's namespace %s has no ectobase pods", c.Name, c.Namespace)
+		}
+		for _, p := range pods.Items {
+			if p.Spec.AutomountServiceAccountToken == nil || *p.Spec.AutomountServiceAccountToken {
+				t.Errorf("the pod %s/%s of %s may mount a ServiceAccount token (automountServiceAccountToken %v)", c.Namespace, p.Metadata.Name, c.Name, p.Spec.AutomountServiceAccountToken)
+			}
+		}
 	}
 }

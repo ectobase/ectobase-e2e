@@ -18,20 +18,6 @@ func TestIPv4Subnet(t *testing.T) {
 	}
 }
 
-func TestTaintAlreadyGone(t *testing.T) {
-	for stderr, want := range map[string]bool{
-		`error: taint "node-role.kubernetes.io/control-plane:NoSchedule" not found`:      true,
-		`error: taint "node-role.kubernetes.io/control-plane" not found`:                 true,
-		`Error from server (NotFound): nodes "ectobase-central-control-plane" not found`: false,
-		`error: taint "other" not found`:                                                 false,
-		``:                                                                               false,
-	} {
-		if got := taintAlreadyGone(stderr); got != want {
-			t.Errorf("taintAlreadyGone(%q) = %v, want %v", stderr, got, want)
-		}
-	}
-}
-
 // The kind network's subnet must leave room for the Ceph container's
 // fixed address, checked before anything is made in it.
 func TestKindSubnet(t *testing.T) {
@@ -46,8 +32,23 @@ func TestKindSubnet(t *testing.T) {
 }
 
 func TestSysRemountArgs(t *testing.T) {
-	want := []string{"exec", "ectobase-pool-a-worker", "mount", "-o", "remount,rw", "/sys"}
-	if got := sysRemountArgs("ectobase-pool-a-worker"); !reflect.DeepEqual(got, want) {
+	want := []string{"exec", "ectobase-e2e-worker2", "mount", "-o", "remount,rw", "/sys"}
+	if got := sysRemountArgs("ectobase-e2e-worker2"); !reflect.DeepEqual(got, want) {
 		t.Errorf("sysRemountArgs = %v, want %v", got, want)
+	}
+}
+
+// Central's external endpoint is labelled (Down removes it), answers at
+// central.e2e on the kind network, and relays to the control plane's
+// kube-apiserver.
+func TestCentralEndpointArgs(t *testing.T) {
+	want := []string{"run", "-d", "--name", "ectobase-e2e-central", "--label", "dev.ectobase.e2e=1",
+		"--network", "kind", "--network-alias", "central.e2e", "hostkit:x",
+		"-c", "exec busybox tcpsvd -c 200 0.0.0.0 6443 busybox nc 172.18.0.2 6443"}
+	if got := centralEndpointArgs("hostkit:x", "172.18.0.2"); !reflect.DeepEqual(got, want) {
+		t.Errorf("centralEndpointArgs = %v, want %v", got, want)
+	}
+	if CentralServer != "https://central.e2e:6443" {
+		t.Errorf("CentralServer = %s", CentralServer)
 	}
 }

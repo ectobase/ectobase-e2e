@@ -13,15 +13,16 @@ import (
 
 // CollectLogs writes what explains a failure into dir. Every part is best
 // effort: an error goes into its file, and the rest goes on.
-//   - Per cluster: the pods, the events, ectobase's objects (YAML; a
-//     pool's runtime objects, its CellConfiguration, Leases, /readyz and
-//     /metrics from its cell) and every pod's log in ectobase-system and
-//     ectobase-evpn-system (the previous container's too): in a pool, the
-//     broker's, the cell scheduler's and the cell controller manager's.
+//   - The cluster's pods and events; ectobase's objects (YAML) where they
+//     live, central and each cell (a cell's runtime objects, its
+//     CellConfiguration, Leases, /readyz and /metrics); the cells' egress
+//     NetworkPolicies; every pod's log in the suite's namespaces (the
+//     previous container's too): in a cell's, its broker's, cell
+//     scheduler's and cell controller manager's.
 //   - Per host: the VM and relay units' journal and list, the network
 //     devices, iptables (the partition).
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's
-//     log; the host's krbd mappings.
+//     and central's external endpoint's logs; the host's krbd mappings.
 func CollectLogs(ctx context.Context, e *Env, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -32,49 +33,57 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		}
 		_ = os.WriteFile(filepath.Join(dir, name), []byte(out), 0o644)
 	}
-	for _, c := range Clusters {
-		if !exists(e.Kubeconfig(c)) || !containerRunning(ctx, ControlPlane(c)) {
-			continue
-		}
-		out, err := e.Kubectl(ctx, c, "get", "pods", "-A", "-o", "wide")
-		save(c+"-pods.txt", out, err)
-		out, err = e.Kubectl(ctx, c, "get", "events", "-A", "--sort-by=.lastTimestamp")
-		save(c+"-events.txt", out, err)
-		for _, res := range []string{ResMachine, ResMachinePool, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
-			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
-			// A pool's runtime objects are its cell's.
-			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
-			if IsNotFound(err) {
-				continue
-			}
-			save(c+"-"+res+".yaml", out, err)
-		}
-		if IsPool(c) {
-			out, err := e.CellKubectl(ctx, c, "get", ResCellConfiguration, "-o", "yaml")
-			save(c+"-cellconfiguration.yaml", out, err)
-			out, err = e.CellKubectl(ctx, c, "get", ResLease, "-A", "-o", "yaml")
-			save(c+"-cell-leases.yaml", out, err)
-			out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
-			save(c+"-cell-readyz.txt", out, err)
-			out, err = e.CellKubectl(ctx, c, "get", "--raw", "/metrics")
-			save(c+"-cell-metrics.txt", out, err)
-		}
-		for _, ns := range []string{SystemNamespace, EvpnNamespace} {
-			pods, err := e.Kubectl(ctx, c, "-n", ns, "get", "pods", "-o", "name")
+	if exists(e.Kubeconfig()) && containerRunning(ctx, ControlPlane) {
+		out, err := e.Kubectl(ctx, "get", "pods", "-A", "-o", "wide")
+		save("pods.txt", out, err)
+		out, err = e.Kubectl(ctx, "get", "events", "-A", "--sort-by=.lastTimestamp")
+		save("events.txt", out, err)
+		out, err = e.Kubectl(ctx, "get", "networkpolicies", "-A", "-o", "yaml")
+		save("networkpolicies.yaml", out, err)
+		for _, ns := range SuiteNamespaces() {
+			pods, err := e.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "name")
 			if err != nil {
 				continue
 			}
 			for _, p := range strings.Fields(pods) {
-				name := strings.TrimPrefix(p, "pod/")
-				out, err := e.Kubectl(ctx, c, "-n", ns, "logs", p, "--all-containers", "--prefix", "--timestamps")
-				save(c+"-"+name+".log", out, err)
-				if prev, err := e.Kubectl(ctx, c, "-n", ns, "logs", p, "--all-containers", "--prefix", "--timestamps", "--previous"); err == nil {
-					save(c+"-"+name+".previous.log", prev, nil)
+				name := ns + "-" + strings.TrimPrefix(p, "pod/")
+				out, err := e.Kubectl(ctx, "-n", ns, "logs", p, "--all-containers", "--prefix", "--timestamps")
+				save(name+".log", out, err)
+				if prev, err := e.Kubectl(ctx, "-n", ns, "logs", p, "--all-containers", "--prefix", "--timestamps", "--previous"); err == nil {
+					save(name+".previous.log", prev, nil)
 				}
 			}
 		}
 	}
-	for _, node := range AllWorkers() {
+	// A cell answers without the control plane; central's objects need it.
+	for _, c := range RuntimeScopes() {
+		if c == nil && (!exists(e.Kubeconfig()) || !containerRunning(ctx, ControlPlane)) {
+			continue
+		}
+		if c != nil && !exists(e.CellAdminKubeconfig(c)) {
+			continue
+		}
+		for _, res := range []string{ResMachine, ResMachinePool, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
+			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
+			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
+			if IsNotFound(err) {
+				continue
+			}
+			save(c.String()+"-"+res+".yaml", out, err)
+		}
+		if c == nil {
+			continue
+		}
+		out, err := e.CellKubectl(ctx, c, "get", ResCellConfiguration, "-o", "yaml")
+		save(c.Name+"-cellconfiguration.yaml", out, err)
+		out, err = e.CellKubectl(ctx, c, "get", ResLease, "-A", "-o", "yaml")
+		save(c.Name+"-cell-leases.yaml", out, err)
+		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
+		save(c.Name+"-cell-readyz.txt", out, err)
+		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/metrics")
+		save(c.Name+"-cell-metrics.txt", out, err)
+	}
+	for _, node := range AllHosts() {
 		if !containerRunning(ctx, node) {
 			continue
 		}
@@ -102,6 +111,10 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 	if containerRunning(ctx, RegistryContainer) {
 		out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, RegistryContainer)
 		save("registry.log", out, err)
+	}
+	if containerRunning(ctx, CentralContainer) {
+		out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, CentralContainer)
+		save("central-endpoint.log", out, err)
 	}
 	ms, err := ListRBDMappings("/sys")
 	save("host-rbd.txt", fmt.Sprintf("%+v\n", ms), err)

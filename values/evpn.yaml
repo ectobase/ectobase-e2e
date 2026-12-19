@@ -1,0 +1,45 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-evpn, one release in ectobase-evpn-system for every cell: the
+# controller and one reflector on the infra worker (hostNetwork), the
+# agent on every host. The harness sets controller.flags.rr,
+# rr.flags.originator and node.flags.rr to the infra worker's IP and
+# rr.flags.clients to the kind subnet. The reflector needs a router id of
+# its own (BGP refuses a peer with its own: the controller's is the node
+# IP), and the recommended 9 s / 3 s timers (docs/operations.md). The
+# passwords are the harness's Secrets; the agents mount only the clients'
+# one (evpn's trust model: the agents never get the originators'
+# password). The controller serves the network plugin evpn.ectobase.dev on
+# the fabric the agents advertise, the pools' label
+# (internal/harness/cells.go) and the class's selector
+# (manifests/central.yaml), and renews its provider Lease in the core
+# controller manager's --provider-lease-namespace, which core's release
+# creates first. The agents' init container finds the modules loaded (D2)
+# and skips.
+bgpPasswords:
+  existingSecrets:
+    clients: e2e-bgp-clients
+    originators: e2e-bgp-originators
+controller:
+  nodeSelector:
+    ectobase.dev/infra: "true"
+  flags:
+    fabric: default
+    provider-lease-namespace: ectobase-system
+rr:
+  nodeSelector:
+    ectobase.dev/infra: "true"
+  flags:
+    router-id: 10.255.255.1
+    hold-time: 9
+    keepalive: 3
+node:
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule
+  flags:
+    fabric: default
