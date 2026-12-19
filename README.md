@@ -61,8 +61,8 @@ central was down) are written to `artifacts/record/`.
 - Nix with flakes. `nix develop` provides go, kind, kubectl, helm, oras
   and cloud-hypervisor.
 - About 15 GiB free on the filesystems of Docker's root and `/nix/store`
-  (`E2E_MIN_FREE_GIB` changes the check). About 9 GiB of RAM while it
-  runs (three clusters took about 10).
+  (`E2E_MIN_FREE_GIB` changes the check). Its containers peak at about
+  4.5 GiB of RAM (`docker stats`, VMs included); keep 9 GiB free.
 - No other ectobase kind cluster (`ectobase-*`) on the host.
 
 ## What it does to the host
@@ -71,6 +71,8 @@ central was down) are written to `artifacts/record/`.
   `sch_ingress`, `cls_bpf`, `act_gact`, `nf_tables`, `nft_ct` and
   `nft_meta_bridge` into the host's kernel from a privileged container (on
   NixOS, from the booted system's module tree), and leaves them loaded.
+  Calico's ipsets may make the kernel load `ip_set` and `xt_set`
+  modules on demand.
 - **krbd mappings.** It maps Ceph volumes with the host's kernel (krbd).
   The mappings are global: Down unmaps them (forced if need be). The
   preflight refuses to start while one of the suite's pool exists.
@@ -78,8 +80,9 @@ central was down) are written to `artifacts/record/`.
   namespaces; they go with the nodes.
 - **Images.** It loads `localhost/ectobase-e2e/{hostkit,registry}` (and
   provider-ceph's `localhost/ectobase/ceph-test:20.2.4` when absent) into
-  Docker, and removes what it loaded. The component images (and the
-  hostkit, for the egress probe) go straight into the kind nodes.
+  Docker, and removes what it loaded. The component images, Calico's
+  (the CNI) and the hostkit (for the egress probe) go straight into the
+  kind nodes.
 - **Lock.** One run per host, through `${XDG_RUNTIME_DIR:-/tmp}/ectobase-e2e.lock`.
 
 ## Running
@@ -128,6 +131,67 @@ docker exec -it ectobase-e2e-worker2 bash               # a host: systemctl list
 | cell-b | `ectobase-cell-b` | pool-b | `ectobase-e2e-worker4` | `https://<infra node IP>:30444` |
 
 The infra node is `ectobase-e2e-worker` (`.e2e/env.json` has every node's IP).
+
+#### A Machine of your own
+
+The scenarios clean up after themselves; `make e2e-up` leaves no Machine.
+A Network, a boot Volume imported from the guest artifact, and a Machine
+(cell placement is the scheduler's; it was cell-a's `ectobase-e2e-worker2`
+on 2026-12-19):
+
+```
+kubectl apply -f - <<'YAML'
+apiVersion: evpn.ectobase.dev/v1alpha1
+kind: Network
+metadata: {namespace: e2e, name: demo-net}
+spec: {cidr: 10.30.0.0/24}
+---
+apiVersion: storage.ectobase.dev/v1alpha1
+kind: Volume
+metadata: {namespace: e2e, name: demo-root}
+spec:
+  volumeClassRef: {name: ceph}
+  size: 1Gi
+  source:
+    image:
+      reference: registry.e2e:5000/e2e/guest:v1
+      pullSecretRef: {name: e2e-registry}
+---
+apiVersion: compute.ectobase.dev/v1alpha1
+kind: Machine
+metadata: {namespace: e2e, name: demo}
+spec:
+  power: "On"
+  machineClassRef: {name: e2e-small}
+  interfaces:
+    - name: net0
+      attachment:
+        className: evpn
+        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: demo-net}
+  volumes:
+    - name: root
+      volumeRef: {name: demo-root}
+YAML
+kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status}'   # state Running, host, epoch
+```
+
+Its serial console, through the host's MachineRuntime (`e2e-console`, one
+command per call):
+
+```
+m=machines.compute.ectobase.dev
+host=$(kubectl -n e2e get $m demo -o jsonpath='{.status.host}')
+epoch=$(kubectl -n e2e get $m demo -o jsonpath='{.status.epoch}')
+mid=$(kubectl -n e2e get $m demo -o jsonpath='{.metadata.uid}')
+iid=$(kubectl -n e2e get machineinstances.runtime.ectobase.dev demo.e$epoch -o jsonpath='{.metadata.uid}')
+docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/machine.sock \
+  --id $iid --machine-id $mid --epoch $epoch --timeout 60s -- 'ip -4 addr show dev eth0'
+```
+
+Power it off with `kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec":{"power":"Off"}}'`;
+delete the Machine, then the Volume and the Network, to remove it. A live
+migration is the scenarios' business (`e2e/live_test.go` shows the
+request).
 
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
 brokers' tokens to central and the hosts' migration certificates expire
