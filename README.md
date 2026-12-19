@@ -26,8 +26,10 @@ Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
 `central.e2e:6443`, their cell-apiserver's NodePort and their hosts: not
 the hosting kube-apiserver (`kubernetes.default.svc`) and not central's
-in-cluster Services. kind's kindnet enforces it, and the Environment
-scenario checks it from a pod in each cell's namespace. This stands in
+in-cluster Services. Calico, the cluster's CNI in place of kindnet,
+enforces it from a pod's first packet (kindnet's policy engine lets a
+new pod's first connections through), and the Environment scenario checks
+it from a fresh pod in each cell's namespace. This stands in
 for separate clusters: a cell must need nothing from the Kubernetes that
 hosts it.
 

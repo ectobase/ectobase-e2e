@@ -26,7 +26,7 @@ func CreateCluster(ctx context.Context, e *Env, _ *Nix) error {
 		}
 	}
 	cfg := filepath.Join(e.Repo, "kind", "e2e.yaml")
-	if _, err := Run(ctx, "kind", "create", "cluster", "--name", Cluster, "--config", cfg, "--kubeconfig", e.Kubeconfig(), "--wait", "3m"); err != nil {
+	if _, err := Run(ctx, "kind", kindCreateArgs(cfg, e.Kubeconfig())...); err != nil {
 		return err
 	}
 	out, err := inspectKindNetwork(ctx)
@@ -56,6 +56,13 @@ func CreateCluster(ctx context.Context, e *Env, _ *Nix) error {
 		}
 	}
 	return nil
+}
+
+// kindCreateArgs are kind's arguments that create the cluster from cfg with
+// its kubeconfig at kubeconfig. They do not wait for Ready nodes: none is
+// before InstallNetwork.
+func kindCreateArgs(cfg, kubeconfig string) []string {
+	return []string{"create", "cluster", "--name", Cluster, "--config", cfg, "--kubeconfig", kubeconfig}
 }
 
 // containerIP is the IPv4 address of the container name on the kind

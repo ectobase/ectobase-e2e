@@ -34,6 +34,7 @@ var UpSteps = []Step{
 	{"build", BuildAll},
 	{"modules", LoadModules},
 	{"cluster", CreateCluster},
+	{"network", InstallNetwork},
 	{"central endpoint", StartCentralEndpoint},
 	{"ceph", StartCeph},
 	{"registry", StartRegistry},

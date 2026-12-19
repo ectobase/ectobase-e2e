@@ -28,11 +28,11 @@ import (
 //
 // Everything else is denied: the hosting kube-apiserver (the control
 // plane's address, which kubernetes.default.svc translates to), central's
-// in-cluster Services and pods, other cells. kindnet enforces it (kind
-// 0.33's kindnetd runs kube-network-policies), after Service translation:
-// a ClusterIP is judged by the endpoint it translates to, which is why
-// central's external endpoint is a relay of its own address and not the
-// control plane's. The hostNetwork pods of the namespace (the computelets,
+// in-cluster Services and pods, other cells. Calico enforces it
+// (InstallNetwork), from a pod's first packet on, and after Service
+// translation: a ClusterIP is judged by the endpoint it translates to,
+// which is why central's external endpoint is a relay of its own address
+// and not the control plane's. The hostNetwork pods of the namespace (the computelets,
 // cloud-hypervisor) are the hosts' and not subject to it. CheckCellEgress
 // verifies it.
 const CellEgressPolicy = "ectobase-e2e-cell-egress"
@@ -141,7 +141,9 @@ func parseEgressProbes(out string) map[string]bool {
 // under its egress policy as every cell pod is (the hostkit image, without
 // a ServiceAccount token, on the infra worker like the cell's control
 // plane), and returns an error listing every probe that came out other
-// than it must.
+// than it must. The probes run as soon as the pod starts, as a cell
+// component dials at its start: a policy that holds only once the pod has
+// been running a while fails it.
 func (e *Env) CheckCellEgress(ctx context.Context, c *Cell) error {
 	probes := e.CellEgressProbes(c)
 	pod := "ectobase-e2e-egress-probe"

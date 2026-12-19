@@ -31,6 +31,8 @@
           inherit pkgs;
           rev = self.shortRev or self.dirtyShortRev or "unknown";
         };
+        # The CNI (nix/calico.nix).
+        calico = import ./nix/calico.nix { inherit pkgs; };
       in
       {
         packages = {
@@ -47,6 +49,7 @@
           # it into docker load).
           inherit (ceph) ceph-test-image;
           inherit (e2eImages) image-e2e-hostkit image-e2e-registry;
+          inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
           # The guest disk (nix/guest.nix): $out/disk.raw.
           guest = pkgs.callPackage ./nix/guest.nix { };
           # The four charts, from the same revisions as the images.

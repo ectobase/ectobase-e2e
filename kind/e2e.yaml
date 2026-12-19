@@ -13,8 +13,15 @@
 #   DaemonSets and the computelets tolerate it) and labelled with their
 #   cell: worker2 and worker3 are cell-a's (pool-a), worker4 is cell-b's
 #   (pool-b). kind names the workers in this order.
+#
+# No kindnet: the cluster's CNI is Calico (nix/calico.nix,
+# harness.InstallNetwork), which enforces the cells' egress policy from a
+# pod's first packet.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+networking:
+  disableDefaultCNI: true
+  podSubnet: 10.244.0.0/16
 nodes:
   - role: control-plane
     image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4

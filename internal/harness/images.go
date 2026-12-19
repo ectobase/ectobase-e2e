@@ -11,6 +11,8 @@ const (
 	Infra Placement = iota + 1
 	// Hosts are every cell's hosts.
 	Hosts
+	// AllNodes are every node of the cluster: the CNI.
+	AllNodes
 )
 
 // Image is an image the suite loads into the kind nodes that run it
@@ -49,8 +51,11 @@ var Images = []Image{
 
 // Targets are the nodes the image goes to.
 func (img Image) Targets() []string {
-	if img.Where == Hosts {
+	switch img.Where {
+	case Hosts:
 		return AllHosts()
+	case AllNodes:
+		return Nodes()
 	}
 	return []string{InfraNode}
 }
