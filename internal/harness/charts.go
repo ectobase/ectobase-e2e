@@ -25,11 +25,13 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // operator's objects, the pools' ComputeCells and MachinePools), evpn's
 // controller and reflector, ceph's volumeprovider. In each pool cluster:
 // core as a cell (cell-apiserver, a computelet per host, the cell's broker
-// with its credential agent; cellSecrets issues its certificates,
-// cellCentralSecrets its way to central),
-// evpn's agent, ceph's volumeplugin, cloud-hypervisor. The pool releases are
-// not awaited: their pods become ready once the hosts' providers answer
-// one another (WaitReady).
+// with its credential agent, the cell scheduler and the cell controller
+// manager, each under its own certificate; cellSecrets issues them,
+// cellCentralSecrets gives the broker its way to central), evpn's agent,
+// ceph's volumeplugin, cloud-hypervisor. The pool releases are not
+// awaited: their pods become ready once the hosts' providers answer one
+// another (WaitReady). Last, each cell gets its CellConfiguration
+// (configureCell) once its cell-apiserver is ready.
 func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	central := e.NodeIPs[ControlPlane(CentralCluster)]
 	clients, originators := RandomPassword(), RandomPassword()
@@ -175,7 +177,9 @@ func installPool(ctx context.Context, e *Env, c, central, centralServer, clients
 // certificate for the control-plane node's IP, the cell's endpoint; each
 // worker's certificate for its node IP, its storage address) and makes the
 // Secrets the chart's cell mode mounts: ectobase-cell-tls (serving),
-// ectobase-cell-broker and one ectobase-hypervisor-<worker> per worker,
+// ectobase-cell-broker, ectobase-cell-scheduler,
+// ectobase-cell-controller-manager and one ectobase-hypervisor-<worker> per
+// worker,
 // each with ca.crt. It writes the cell-admin's and every host's kubeconfig
 // into the state directory, and returns the chart's cell.hosts as JSON:
 // each worker is a host on its own node, with its node IP as its only
@@ -191,7 +195,8 @@ func cellSecrets(ctx context.Context, e *Env, c string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-broker": "broker"}
+	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-broker": "broker",
+		"ectobase-cell-scheduler": "scheduler", "ectobase-cell-controller-manager": "controller-manager"}
 	for _, w := range Workers(c) {
 		secrets["ectobase-hypervisor-"+w] = "hypervisor-" + w
 	}
@@ -241,12 +246,15 @@ func bgpSecrets(ctx context.Context, e *Env, c string, secrets map[string]string
 }
 
 // The cell's CellConfiguration local, which its installer creates as the
-// cell admin: without it the broker binds nothing. Core reads the host
-// grace period and the lost-host quarantine from it, no longer from broker
-// flags.
+// cell admin (cell-controllers spec §5.5; core docs/deployment.md): without
+// it the broker binds nothing and reports no health, and the cell
+// controller manager marks no host Lost. hostGracePeriod is how long a
+// Host's Lease may lapse before the hostwatch marks it Lost: HostLoss waits
+// 5 minutes for that (the Lease's 40 s plus this). The quarantine keeps the
+// lost host from placement for the rest of the run.
 const (
 	CellConfigurationName  = "local"
-	cellHostGracePeriod    = 45 * time.Second // the broker's --host-grace before
+	cellHostGracePeriod    = 2 * time.Minute
 	cellLostHostQuarantine = 3 * time.Hour
 	cellMaxClockSkew       = 2 * time.Second
 	cellActivationMargin   = 10 * time.Second
@@ -267,7 +275,8 @@ spec:
 }
 
 // configureCell creates pool cluster c's CellConfiguration through its
-// cell-apiserver as the cell admin, once it answers /readyz.
+// cell-apiserver as the cell admin, once the cell-apiserver answers its
+// authenticated /readyz.
 func configureCell(ctx context.Context, e *Env, c string) error {
 	start := time.Now()
 	if err := Wait(ctx, 5*time.Minute, 3*time.Second, c+" cell-apiserver /readyz", func(ctx context.Context) (bool, error) {

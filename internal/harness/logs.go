@@ -14,9 +14,10 @@ import (
 // CollectLogs writes what explains a failure into dir. Every part is best
 // effort: an error goes into its file, and the rest goes on.
 //   - Per cluster: the pods, the events, ectobase's objects (YAML; a
-//     pool's runtime objects, Leases, /readyz and /metrics from its cell) and
-//     every pod's log in ectobase-system and ectobase-evpn-system (the
-//     previous container's too).
+//     pool's runtime objects, its CellConfiguration, Leases, /readyz and
+//     /metrics from its cell) and every pod's log in ectobase-system and
+//     ectobase-evpn-system (the previous container's too): in a pool, the
+//     broker's, the cell scheduler's and the cell controller manager's.
 //   - Per host: the VM and relay units' journal and list, the network
 //     devices, iptables (the partition).
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's
@@ -49,7 +50,9 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 			save(c+"-"+res+".yaml", out, err)
 		}
 		if IsPool(c) {
-			out, err := e.CellKubectl(ctx, c, "get", "leases.coordination.k8s.io", "-A", "-o", "yaml")
+			out, err := e.CellKubectl(ctx, c, "get", ResCellConfiguration, "-o", "yaml")
+			save(c+"-cellconfiguration.yaml", out, err)
+			out, err = e.CellKubectl(ctx, c, "get", ResLease, "-A", "-o", "yaml")
 			save(c+"-cell-leases.yaml", out, err)
 			out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
 			save(c+"-cell-readyz.txt", out, err)

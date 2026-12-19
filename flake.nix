@@ -38,6 +38,7 @@
           # (nix eval --raw .#<image>.imageTag).
           inherit (core) image-ectobase-etcd image-ectobase-apiserver
             image-ectobase-controller-manager image-ectobase-broker
+            image-ectobase-cell-scheduler image-ectobase-cell-controller-manager
             image-ectobase-credential-agent image-ectobase-computelet;
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;

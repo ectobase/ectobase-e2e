@@ -34,6 +34,8 @@ var Images = []Image{
 	{"image-ectobase-apiserver", "ectobase", CentralControlPlane | PoolControlPlanes},
 	{"image-ectobase-controller-manager", "ectobase", CentralControlPlane},
 	{"image-ectobase-broker", "ectobase", PoolControlPlanes},
+	{"image-ectobase-cell-scheduler", "ectobase", PoolControlPlanes},
+	{"image-ectobase-cell-controller-manager", "ectobase", PoolControlPlanes},
 	{"image-ectobase-credential-agent", "ectobase", PoolControlPlanes},
 	{"image-ectobase-computelet", "ectobase", Hosts},
 	{"image-ectobase-ceph-volumeprovider", "ceph", CentralControlPlane},

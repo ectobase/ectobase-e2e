@@ -89,19 +89,25 @@ func MigrationTLS(hosts map[string]string, now time.Time) (map[string][]byte, er
 	return files, nil
 }
 
-// The cell identities (cell-apiserver spec §4.1): user = CN, groups = O.
+// The cell identities (cell-apiserver spec §4.1, cell-controllers spec
+// §5.2): user = CN, groups = O. The three controller identities are each
+// CN = O (core policy.GroupCellBroker, GroupCellScheduler,
+// GroupCellControllerManager); the shared ectobase:cell-controllers of
+// before is refused.
 const (
-	hypervisorPrefix     = "system:hypervisor:"
-	groupHypervisors     = "ectobase:hypervisors"
-	brokerUser           = "ectobase:broker"
-	groupCellControllers = "ectobase:cell-controllers"
-	cellAdminUser        = "e2e-cell-admin"
-	groupCellAdmins      = "ectobase:cell-admins"
+	hypervisorPrefix           = "system:hypervisor:"
+	groupHypervisors           = "ectobase:hypervisors"
+	groupCellBroker            = "ectobase:cell-broker"
+	groupCellScheduler         = "ectobase:cell-scheduler"
+	groupCellControllerManager = "ectobase:cell-controller-manager"
+	cellAdminUser              = "e2e-cell-admin"
+	groupCellAdmins            = "ectobase:cell-admins"
 )
 
 // CellPKI issues one cell's certificates (cell-apiserver spec §5): a CA of
 // its own (ca.crt), the cell-apiserver's serving certificate for ips
-// (serving.crt/.key), the broker's (broker.*), a cell admin's (admin.*) and
+// (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
+// controller-manager.*), a cell admin's (admin.*) and
 // one hypervisor certificate per host (hypervisor-<host>.*). hosts maps each
 // host to its storage addresses, which its certificate names as IP SANs:
 // the only addresses the cell lets the host report on its Host (spec
@@ -174,8 +180,10 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 	if err := issue("serving", pkix.Name{CommonName: "ectobase-cell-apiserver"}, x509.ExtKeyUsageServerAuth, ips); err != nil {
 		return nil, err
 	}
-	if err := issue("broker", pkix.Name{CommonName: brokerUser, Organization: []string{groupCellControllers}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
-		return nil, err
+	for name, group := range map[string]string{"broker": groupCellBroker, "scheduler": groupCellScheduler, "controller-manager": groupCellControllerManager} {
+		if err := issue(name, pkix.Name{CommonName: group, Organization: []string{group}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
+			return nil, err
+		}
 	}
 	if err := issue("admin", pkix.Name{CommonName: cellAdminUser, Organization: []string{groupCellAdmins}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
 		return nil, err

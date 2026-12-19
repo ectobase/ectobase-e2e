@@ -15,6 +15,12 @@ E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
 	--override-input provider-ch git+file://$(WORKSPACE)/ectobase-provider-cloud-hypervisor \
 	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn
 endif
+# CORE_DIR=<path> builds core from that checkout (a linked worktree too)
+# instead of its pin; the providers keep theirs (or LOCAL=1's). For a core
+# revision that is on no remote branch yet.
+ifneq ($(CORE_DIR),)
+E2E_NIX_FLAGS += --override-input ectobase git+file://$(abspath $(CORE_DIR))
+endif
 export E2E_NIX_FLAGS
 
 # e2e-env is built into bin/ and exec'd, not go run: go run does not pass

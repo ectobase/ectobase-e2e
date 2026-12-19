@@ -8,7 +8,7 @@ real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric:
 | Cluster | Nodes | Runs |
 |---|---|---|
 | `ectobase-central` | 1 | core's apiserver (all groups) and controller manager, the ceph volumeprovider, the evpn controller and reflector |
-| `ectobase-pool-a` | control plane + 2 hosts | the pool's apiserver and broker; on each host the computelet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
+| `ectobase-pool-a` | control plane + 2 hosts | the cell: its cell-apiserver, broker, cell scheduler and cell controller manager; on each host the computelet, the krbd volumeplugin, the cloud-hypervisor runtime and the evpn agent |
 | `ectobase-pool-b` | control plane + 1 host | the same |
 
 Next to them on the kind network: the Ceph container (`ectobase-e2e-ceph`)
@@ -69,6 +69,7 @@ nix develop
 make e2e                # Up, the scenarios, Down; logs of a failure in artifacts/
 make e2e E2E_KEEP=1     # keep the environment afterwards (make e2e-down removes it)
 make e2e LOCAL=1        # build the sibling checkouts (../ectobase, ../ectobase-provider-*)
+make e2e CORE_DIR=DIR   # build core from DIR (a linked worktree too), the providers from their pins
 ```
 
 For iterating:

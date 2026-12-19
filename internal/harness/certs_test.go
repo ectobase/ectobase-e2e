@@ -20,7 +20,8 @@ func TestCellPKI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "admin.crt", "admin.key",
+	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "scheduler.crt", "scheduler.key",
+		"controller-manager.crt", "controller-manager.key", "admin.crt", "admin.key",
 		"hypervisor-ectobase-pool-a-worker.crt", "hypervisor-ectobase-pool-a-worker.key",
 		"hypervisor-ectobase-pool-a-worker2.crt", "hypervisor-ectobase-pool-a-worker2.key"} {
 		if len(files[name]) == 0 {
@@ -30,7 +31,11 @@ func TestCellPKI(t *testing.T) {
 	// CN/O as the cell authenticates them (cell-apiserver spec §4.1).
 	w := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker", "system:hypervisor:ectobase-pool-a-worker", "ectobase:hypervisors")
 	w2 := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker2", "system:hypervisor:ectobase-pool-a-worker2", "ectobase:hypervisors")
-	assertSubject(t, files, "broker", "ectobase:broker", "ectobase:cell-controllers")
+	// The three controller identities: CN = O, each its own (cell-controllers
+	// spec §5.2, D-B1).
+	assertSubject(t, files, "broker", "ectobase:cell-broker", "ectobase:cell-broker")
+	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler")
+	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager")
 	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins")
 	// A host's certificate names exactly its storage addresses (spec §4.2).
 	for _, c := range []struct {

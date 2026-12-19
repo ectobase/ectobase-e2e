@@ -19,6 +19,8 @@ const (
 	ResVolumeAttachment  = "volumeattachments.runtime.ectobase.dev"
 	ResFence             = "fences.runtime.ectobase.dev"
 	ResHost              = "hosts.runtime.ectobase.dev"
+	ResCellConfiguration = "cellconfigurations.runtime.ectobase.dev"
+	ResLease             = "leases.coordination.k8s.io"
 	ResVolume            = "volumes.storage.ectobase.dev"
 	ResVolumePool        = "volumepools.storage.ectobase.dev"
 	ResNetwork           = "networks.evpn.ectobase.dev"
@@ -167,6 +169,16 @@ func (p MachinePool) Allocatable(class string) int64 {
 		}
 	}
 	return 0
+}
+
+// Lease is coordination.k8s.io/v1 Lease, as far as the suite reads it.
+type Lease struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		HolderIdentity       string `json:"holderIdentity"`
+		LeaseDurationSeconds int32  `json:"leaseDurationSeconds"`
+		RenewTime            string `json:"renewTime"`
+	} `json:"spec"`
 }
 
 // ComputeCell is compute.ectobase.dev/v1alpha1 ComputeCell (central).
