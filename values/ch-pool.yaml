@@ -4,6 +4,8 @@
 # provider-cloud-hypervisor on the hosts: kind nodes have no D-Bus broker,
 # so the daemon uses systemd's private socket; the migration certificates
 # (ca.pem, <node>.pem, <node>-key.pem) come from the harness's Secret.
+# Live migration is off by default until it is qualified; the suite
+# qualifies it, so it turns it on and keeps the default min uptime.
 machineruntime:
   nodeSelector:
     ectobase.dev/host: "true"
@@ -13,3 +15,5 @@ machineruntime:
       effect: NoSchedule
   systemdBus: private
   migrationTLSSecret: ectobase-migration-tls
+  flags:
+    disable-live-migration: false
