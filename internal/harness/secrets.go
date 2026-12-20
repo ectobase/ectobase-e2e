@@ -93,3 +93,11 @@ contexts:
 current-context: cell
 `, server, b64(files["ca.crt"]), who, b64(files[who+".crt"]), b64(files[who+".key"]), who)
 }
+
+// CellApply applies manifest server-side through pool cluster c's
+// cell-apiserver as the cell admin.
+func (e *Env) CellApply(ctx context.Context, c string, manifest []byte) error {
+	_, err := Cmd{Name: "kubectl", Args: []string{"--kubeconfig", e.CellAdminKubeconfig(c),
+		"apply", "--server-side", "--force-conflicts", "--field-manager=ectobase-e2e", "-f", "-"}, Stdin: bytes.NewReader(manifest)}.Run(ctx)
+	return err
+}

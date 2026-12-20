@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -53,6 +54,11 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	}
 	for _, c := range PoolClusters {
 		if err := installPool(ctx, e, c, central, centralServer, clients, originators, pki); err != nil {
+			return fmt.Errorf("%s: %w", c, err)
+		}
+	}
+	for _, c := range PoolClusters {
+		if err := configureCell(ctx, e, c); err != nil {
 			return fmt.Errorf("%s: %w", c, err)
 		}
 	}
@@ -231,5 +237,48 @@ func bgpSecrets(ctx context.Context, e *Env, c string, secrets map[string]string
 			return err
 		}
 	}
+	return nil
+}
+
+// The cell's CellConfiguration local, which its installer creates as the
+// cell admin: without it the broker binds nothing. Core reads the host
+// grace period and the lost-host quarantine from it, no longer from broker
+// flags.
+const (
+	CellConfigurationName  = "local"
+	cellHostGracePeriod    = 45 * time.Second // the broker's --host-grace before
+	cellLostHostQuarantine = 3 * time.Hour
+	cellMaxClockSkew       = 2 * time.Second
+	cellActivationMargin   = 10 * time.Second
+)
+
+// cellConfigurationManifest is the CellConfiguration configureCell applies.
+func cellConfigurationManifest() []byte {
+	return fmt.Appendf(nil, `apiVersion: runtime.ectobase.dev/v1alpha1
+kind: CellConfiguration
+metadata:
+  name: %s
+spec:
+  lostHostQuarantine: %s
+  hostGracePeriod: %s
+  maxClockSkew: %s
+  activationMargin: %s
+`, CellConfigurationName, cellLostHostQuarantine, cellHostGracePeriod, cellMaxClockSkew, cellActivationMargin)
+}
+
+// configureCell creates pool cluster c's CellConfiguration through its
+// cell-apiserver as the cell admin, once it answers /readyz.
+func configureCell(ctx context.Context, e *Env, c string) error {
+	start := time.Now()
+	if err := Wait(ctx, 5*time.Minute, 3*time.Second, c+" cell-apiserver /readyz", func(ctx context.Context) (bool, error) {
+		_, err := e.CellKubectl(ctx, c, "get", "--raw", "/readyz")
+		return err == nil, err
+	}); err != nil {
+		return err
+	}
+	if err := e.CellApply(ctx, c, cellConfigurationManifest()); err != nil {
+		return fmt.Errorf("the CellConfiguration %s: %w", CellConfigurationName, err)
+	}
+	log.Printf("%s: CellConfiguration %s created (after %s)", c, CellConfigurationName, time.Since(start).Round(time.Second))
 	return nil
 }
