@@ -574,10 +574,17 @@ func grantGone(t *testing.T, vol, uid, pool string) {
 	})
 }
 
+// fenceRecordClaim is the Ceph provider's claim of its fence record's home:
+// a cephx entity with no key anyone uses and a cap that grants nothing. It
+// is cluster-wide and outlives every volume and pool by design, so it is no
+// leak.
+const fenceRecordClaim = "client.ectobase-fence-record"
+
 // ectoUsers are Ceph's client.ecto* users: one per published attachment
 // (client.ecto-<attachment id>), and the import users of volumes being
 // imported (client.ectoimport.<volume id>.<attempt>). The provider's own
-// user, client.ectobase (harness.CephUser), is not among them.
+// user, client.ectobase (harness.CephUser), is not among them, and neither
+// is client.ectobase-fence-record (fenceRecordClaim).
 func ectoUsers() ([]string, error) {
 	out, err := harness.Ceph(ctx, "auth", "ls", "--format", "json")
 	if err != nil {
@@ -593,7 +600,7 @@ func ectoUsers() ([]string, error) {
 	}
 	var users []string
 	for _, a := range auth.AuthDump {
-		if strings.HasPrefix(a.Entity, "client.ecto") && a.Entity != "client."+harness.CephUser {
+		if strings.HasPrefix(a.Entity, "client.ecto") && a.Entity != "client."+harness.CephUser && a.Entity != fenceRecordClaim {
 			users = append(users, a.Entity)
 		}
 	}
