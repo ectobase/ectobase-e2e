@@ -214,11 +214,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1797767837,
-        "narHash": "sha256-50G9qUEjo9v002Lvi55JTqDcx6m/ARs2CeSo7atnCrI=",
+        "lastModified": 1797778736,
+        "narHash": "sha256-0mr7weCalXY0Di5AV/9aLYEtqQqK3lwPUSp+4naeCMM=",
         "owner": "ectobase",
         "repo": "ectobase-provider-cloud-hypervisor",
-        "rev": "b343973a2d329430d6e7784d8b7b8040dc2502d9",
+        "rev": "4d69314be11df75f1fe0b91799ca42dbfa031358",
         "type": "github"
       },
       "original": {
