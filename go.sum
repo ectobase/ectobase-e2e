@@ -1,7 +1,7 @@
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-github.com/ectobase/ectobase/eri v0.0.0-20261216171117-fe27804c916d h1:vB6cz80F71r9VtvDp7X7Jq53waGFePcP1sH3znY/dUo=
-github.com/ectobase/ectobase/eri v0.0.0-20261216171117-fe27804c916d/go.mod h1:6oCETIgQvMn/8egurDtzNMvQJ04F5eRSn+SuhRA1G0c=
+github.com/ectobase/ectobase/eri v0.0.0-20261220091840-a9ceb77e1e26 h1:36IOAGSODs95K6W3ZOQFexSiav0EXnSm9CFsifqBkJE=
+github.com/ectobase/ectobase/eri v0.0.0-20261220091840-a9ceb77e1e26/go.mod h1:6oCETIgQvMn/8egurDtzNMvQJ04F5eRSn+SuhRA1G0c=
 github.com/go-logr/logr v1.4.3 h1:CjnDlHq8ikf6E492q6eKboGOC0T8CDaOvkHCIg8idEI=
 github.com/go-logr/logr v1.4.3/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=
 github.com/go-logr/stdr v1.2.2 h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag=
