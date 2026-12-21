@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # provider-ceph, one release in ectobase-system for every cell:
-# - the volumeprovider (on the infra worker): the VolumePool ceph-a on the
-#   Ceph container (Secrets ceph-conf and ceph-keyring, made by the
-#   harness), importing from the suite's plain-HTTP registry, and allowed
-#   to read the tenant's pull Secret (namespace e2e). The attachments'
+# - the volumeprovider (on the infra worker), in ectobase-providers as the
+#   ServiceAccount ceph-volumeprovider-ceph-a: the provider identity the
+#   harness registers on the VolumePool ceph-a before the release, since
+#   the provider never creates its pool (charts.go). The pool is on the
+#   Ceph container (Secrets ceph-conf and ceph-keyring in
+#   ectobase-providers, made by the harness), imports from the suite's
+#   plain-HTTP registry, and may read the tenant's pull Secret (namespace
+#   e2e). The attachments'
 #   users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
 #   (6.12) cannot map; the harness lets the monitors take aes
 #   (provider-ceph docs/operations.md, "Key types and the hosts' kernel");

@@ -42,16 +42,8 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	if err := installCentral(ctx, e, clients, originators); err != nil {
 		return fmt.Errorf("central: %w", err)
 	}
-	hosts := map[string]string{}
-	for _, h := range AllHosts() {
-		hosts[h] = e.NodeIPs[h]
-	}
-	pki, err := MigrationTLS(hosts, time.Now())
-	if err != nil {
-		return err
-	}
 	for _, c := range Cells {
-		if err := installCell(ctx, e, c, pki); err != nil {
+		if err := installCell(ctx, e, c); err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}
 	}
@@ -82,13 +74,24 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.CreateCells(ctx); err != nil {
 		return err
 	}
-	if err := e.EnsureNamespace(ctx, EvpnNamespace); err != nil {
-		return err
+	for _, ns := range []string{EvpnNamespace, ProvidersNamespace} {
+		if err := e.EnsureNamespace(ctx, ns); err != nil {
+			return err
+		}
 	}
 	for name, pw := range map[string]string{"e2e-bgp-clients": clients, "e2e-bgp-originators": originators} {
 		if err := e.ApplySecret(ctx, EvpnNamespace, name, "Opaque", map[string][]byte{"password": []byte(pw)}); err != nil {
 			return err
 		}
+	}
+	// The controller reads the originators' password in its own namespace.
+	if err := e.ApplySecret(ctx, ProvidersNamespace, "e2e-bgp-originators", "Opaque", map[string][]byte{"password": []byte(originators)}); err != nil {
+		return err
+	}
+	if err := e.registerProvider(ctx, EvpnIdentity, "evpn", EvpnNamespace, func(uid string) []byte {
+		return networkPluginManifest(NetworkPlugin, EvpnIdentity, uid)
+	}); err != nil {
+		return fmt.Errorf("the NetworkPlugin %s: %w", NetworkPlugin, err)
 	}
 	if _, err := e.Helm(ctx, "install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
 		"-f", e.values("evpn"), "--set", "image.tag="+e.Tags["evpn"],
@@ -107,11 +110,16 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err != nil {
 		return err
 	}
-	if err := e.ApplySecret(ctx, SystemNamespace, "ceph-conf", "Opaque", map[string][]byte{"ceph.conf": conf}); err != nil {
+	if err := e.ApplySecret(ctx, ProvidersNamespace, "ceph-conf", "Opaque", map[string][]byte{"ceph.conf": conf}); err != nil {
 		return err
 	}
-	if err := e.ApplySecret(ctx, SystemNamespace, "ceph-keyring", "Opaque", map[string][]byte{"keyring": keyring}); err != nil {
+	if err := e.ApplySecret(ctx, ProvidersNamespace, "ceph-keyring", "Opaque", map[string][]byte{"keyring": keyring}); err != nil {
 		return err
+	}
+	if err := e.registerProvider(ctx, CephIdentity, "ceph", SystemNamespace, func(uid string) []byte {
+		return volumePoolManifest(VolumePool, CephIdentity, uid)
+	}); err != nil {
+		return fmt.Errorf("the VolumePool %s: %w", VolumePool, err)
 	}
 	pull, err := DockerConfigJSON(RegistryAlias+":5000", RegistryUser, e.RegistryPassword)
 	if err != nil {
@@ -127,7 +135,7 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 
 // installCell installs cell c's releases into its namespace, behind its
 // egress NetworkPolicy.
-func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) error {
+func installCell(ctx context.Context, e *Env, c *Cell) error {
 	if err := e.EnsureNamespace(ctx, c.Namespace); err != nil {
 		return err
 	}
@@ -141,14 +149,6 @@ func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) er
 	if err := cellCentralSecrets(ctx, e, c); err != nil {
 		return err
 	}
-	migration := map[string][]byte{"ca.pem": pki["ca.pem"]}
-	for _, h := range c.Hosts {
-		migration[h+".pem"] = pki[h+".pem"]
-		migration[h+"-key.pem"] = pki[h+"-key.pem"]
-	}
-	if err := e.ApplySecret(ctx, c.Namespace, "ectobase-migration-tls", "Opaque", migration); err != nil {
-		return err
-	}
 	hosts, err := cellSecrets(ctx, e, c)
 	if err != nil {
 		return err
@@ -159,6 +159,66 @@ func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) er
 		}
 	}
 	return nil
+}
+
+// registerProvider registers a central provider's identity before its
+// release starts the provider, as an operator does (core
+// docs/deployment.md, "Provider identities"): it creates the provider's
+// ServiceAccount sa in ProvidersNamespace, marked as the release's
+// (release in namespace ns) so that the chart's install adopts it, then
+// applies manifest(its UID), the VolumePool or NetworkPlugin naming it by
+// name and UID. The provider exits while its registration is missing.
+func (e *Env) registerProvider(ctx context.Context, sa, release, ns string, manifest func(uid string) []byte) error {
+	if err := e.Apply(ctx, fmt.Appendf(nil, `apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    meta.helm.sh/release-name: %s
+    meta.helm.sh/release-namespace: %s
+`, sa, ProvidersNamespace, release, ns)); err != nil {
+		return fmt.Errorf("the ServiceAccount %s/%s: %w", ProvidersNamespace, sa, err)
+	}
+	var o Object
+	if err := e.Get(ctx, &o, "-n", ProvidersNamespace, "serviceaccount", sa); err != nil {
+		return err
+	}
+	if o.Metadata.UID == "" {
+		return fmt.Errorf("the ServiceAccount %s/%s has no UID", ProvidersNamespace, sa)
+	}
+	return e.Apply(ctx, manifest(o.Metadata.UID))
+}
+
+// volumePoolManifest is the VolumePool pool, which registers the
+// ServiceAccount sa of UID uid as its provider. It has no hostReadiness:
+// no provider implements AssessHosts yet.
+func volumePoolManifest(pool, sa, uid string) []byte {
+	return fmt.Appendf(nil, `apiVersion: storage.ectobase.dev/v1alpha1
+kind: VolumePool
+metadata:
+  name: %s
+spec:
+  identityRef:
+    name: %s
+    uid: %s
+`, pool, sa, uid)
+}
+
+// networkPluginManifest is the NetworkPlugin plugin, which registers the
+// ServiceAccount sa of UID uid as its provider.
+func networkPluginManifest(plugin, sa, uid string) []byte {
+	return fmt.Appendf(nil, `apiVersion: networking.ectobase.dev/v1alpha1
+kind: NetworkPlugin
+metadata:
+  name: %s
+spec:
+  identityRef:
+    name: %s
+    uid: %s
+`, plugin, sa, uid)
 }
 
 // cellReleases are helm's arguments for cell c's releases: core as the

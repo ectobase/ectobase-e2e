@@ -44,11 +44,19 @@ const (
 	RegistryAlias = "registry.e2e"
 	// ContainerLabel labels every container the harness starts.
 	ContainerLabel = "dev.ectobase.e2e"
-	// The namespaces: central's (core, provider-ceph), provider-evpn's, the
+	// The namespaces: central's (core, provider-ceph's release), provider-evpn's, the
 	// tenant's. Each cell has its own (Cell.Namespace).
 	SystemNamespace = "ectobase-system"
 	EvpnNamespace   = "ectobase-evpn-system"
 	TenantNamespace = "e2e"
+	// ProvidersNamespace holds central's provider identities: the
+	// ServiceAccounts a VolumePool or NetworkPlugin registers by name and
+	// UID, and the pods that run as them (the ceph volumeprovider, the evpn
+	// controller). CephIdentity and EvpnIdentity are their names, as the
+	// charts name them for the releases ceph (VolumePool's entry) and evpn.
+	ProvidersNamespace = "ectobase-providers"
+	CephIdentity       = "ceph-volumeprovider-" + VolumePool
+	EvpnIdentity       = "evpn-controller"
 	// CephPool is the RADOS pool of the suite's Volumes; no other test on
 	// this host uses it. CephUser is the provider's cephx user.
 	CephPool = "ectobase"

@@ -14,12 +14,12 @@ import (
 )
 
 // WaitReady waits until the environment can run Machines. Central: the
-// three APIServices are Available, every Deployment is Available and every
+// four APIServices are Available, every Deployment is Available and every
 // DaemonSet (the hosts' evpn agents and ceph volumeplugins) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
-// here, not in the first scenario), and the volumeprovider has made its
-// VolumePool. Each cell: the cell-apiserver answers its authenticated
+// here, not in the first scenario), and the VolumePool the harness registered
+// for it exists. Each cell: the cell-apiserver answers its authenticated
 // /readyz (cell-admin client), the Deployments of its namespace are
 // Available, its DaemonSets (cloud-hypervisor) rolled out, every host's
 // Host is Ready (read through the cell; its computelet reaches all three
@@ -32,12 +32,12 @@ import (
 // releases are not awaited, and their computelets and brokers crash-loop
 // until the cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
-	for _, g := range []string{"compute", "storage", "runtime"} {
+	for _, g := range []string{"compute", "storage", "networking", "runtime"} {
 		if _, err := e.Kubectl(ctx, "wait", "--for=condition=Available", "--timeout=5m", "apiservice/v1alpha1."+g+".ectobase.dev"); err != nil {
 			return err
 		}
 	}
-	for _, ns := range []string{SystemNamespace, EvpnNamespace} {
+	for _, ns := range []string{SystemNamespace, EvpnNamespace, ProvidersNamespace} {
 		if _, err := e.Kubectl(ctx, "-n", ns, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
 			return err
 		}
@@ -48,7 +48,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 	// provider-ceph pkg/rbdruntime/identity.go: Ready is an OSD operation
 	// (a blocklisted or unreachable cluster is not ready); the chart's
 	// readinessProbe is `ectobase-ceph-volumeprovider probe` (not --live).
-	if _, err := e.Kubectl(ctx, "-n", SystemNamespace, "wait", "--for=condition=Ready", "--timeout=5m", "pod",
+	if _, err := e.Kubectl(ctx, "-n", ProvidersNamespace, "wait", "--for=condition=Ready", "--timeout=5m", "pod",
 		"-l", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeprovider"); err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 // SuiteNamespaces are the namespaces of the suite's pods: central's and
 // every cell's.
 func SuiteNamespaces() []string {
-	ns := []string{SystemNamespace, EvpnNamespace}
+	ns := []string{SystemNamespace, EvpnNamespace, ProvidersNamespace}
 	for _, c := range Cells {
 		ns = append(ns, c.Namespace)
 	}

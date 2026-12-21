@@ -10,7 +10,10 @@
 # IP), and the recommended 9 s / 3 s timers (docs/operations.md). The
 # passwords are the harness's Secrets; the agents mount only the clients'
 # one (evpn's trust model: the agents never get the originators'
-# password). The controller serves the network plugin evpn.ectobase.dev on
+# password). The controller runs in ectobase-providers as the
+# ServiceAccount evpn-controller, the provider identity the harness
+# registers on the NetworkPlugin evpn.ectobase.dev before the release, and
+# reads the originators' Secret there (charts.go). It serves the plugin on
 # the fabric the agents advertise, the pools' label
 # (internal/harness/cells.go) and the class's selector
 # (manifests/central.yaml), and renews its provider Lease in the core
