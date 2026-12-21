@@ -33,7 +33,7 @@ import (
 // FabricSubjects of fenced Machines stay while their address fences last
 // (3 h; provider-evpn docs/operations.md), so they are not checked.
 func testCleanup(t *testing.T) {
-	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmA, vmB, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmA, vmB, vmD, "--ignore-not-found", "--wait=false")
 	gone(t, central, harness.ResMachine, 10*time.Minute)
 	for _, c := range harness.RuntimeScopes() {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
@@ -41,7 +41,7 @@ func testCleanup(t *testing.T) {
 		}
 	}
 	gone(t, central, harness.ResFence, 5*time.Minute)
-	kubectl(t, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", vmD+"-root", "--ignore-not-found", "--wait=false")
 	kubectl(t, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
 	gone(t, central, harness.ResVolume, 5*time.Minute)
 	gone(t, central, harness.ResNetwork, 5*time.Minute)

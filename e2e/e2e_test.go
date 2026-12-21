@@ -26,7 +26,7 @@ func TestE2E(t *testing.T) {
 		{"OfflineMigration", testOfflineMigration},
 		{"CentralLoss", testCentralLoss},
 		{"HostLoss", testHostLoss},
-		{"CellLoss", testCellLoss},
+		{"CellDisconnect", testCellDisconnect},
 		{"Cleanup", testCleanup},
 	} {
 		if !t.Run(sc.name, failOnPanic(sc.run)) {
@@ -104,7 +104,7 @@ func testEnvironment(t *testing.T) {
 func cellEgress(t *testing.T) {
 	t.Helper()
 	for _, c := range harness.Cells {
-		if err := env.CheckCellEgress(ctx, c); err != nil {
+		if err := env.CheckCellEgress(ctx, c, false); err != nil {
 			t.Error(err)
 		}
 		var pods harness.List[harness.Pod]

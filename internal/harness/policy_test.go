@@ -17,7 +17,7 @@ import (
 func TestCellEgressPolicy(t *testing.T) {
 	ips := map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3",
 		CellA.Hosts[0]: "172.18.0.4", CellA.Hosts[1]: "172.18.0.5", CellB.Hosts[0]: "172.18.0.6"}
-	b, err := cellEgressPolicy(CellA, "172.18.0.9", ips)
+	b, err := cellEgressPolicy(CellA, "172.18.0.9", ips, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestCellEgressPolicy(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("the policy allows\n  %v\nwant\n  %v", got, want)
 	}
-	if _, err := cellEgressPolicy(CellA, "", ips); err == nil {
+	if _, err := cellEgressPolicy(CellA, "", ips, false); err == nil {
 		t.Error("a policy without central's endpoint's address succeeded")
 	}
 }
@@ -74,7 +74,7 @@ func TestCellEgressPolicy(t *testing.T) {
 // The probes include both sides, and the script's lines parse back.
 func TestEgressProbes(t *testing.T) {
 	e := &Env{NodeIPs: map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3"}}
-	probes := e.CellEgressProbes(CellB)
+	probes := e.CellEgressProbes(CellB, false)
 	var open, closed int
 	for _, p := range probes {
 		if p.Open {
@@ -98,5 +98,65 @@ func TestEgressProbes(t *testing.T) {
 	got := parseEgressProbes("central.e2e:6443 open\nkubernetes.default.svc.cluster.local:443 closed\nnoise\n")
 	if len(got) != 2 || !got["central.e2e:6443"] || got["kubernetes.default.svc.cluster.local:443"] {
 		t.Errorf("parseEgressProbes = %v", got)
+	}
+}
+
+// A partitioned cell's policy is the full one without central's endpoint,
+// and its probes require central to be out of reach, the rest unchanged.
+func TestPartitionedCellEgress(t *testing.T) {
+	ips := map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3",
+		CellA.Hosts[0]: "172.18.0.4", CellA.Hosts[1]: "172.18.0.5", CellB.Hosts[0]: "172.18.0.6"}
+	full, err := cellEgressPolicy(CellB, "172.18.0.9", ips, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut, err := cellEgressPolicy(CellB, "172.18.0.9", ips, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := func(b []byte) []string {
+		var p struct {
+			Metadata struct{ Name, Namespace string }
+			Spec     struct {
+				Egress []json.RawMessage
+			}
+		}
+		if err := json.Unmarshal(b, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Metadata.Name != CellEgressPolicy || p.Metadata.Namespace != CellB.Namespace {
+			t.Errorf("the policy is %s/%s, want %s/%s", p.Metadata.Namespace, p.Metadata.Name, CellB.Namespace, CellEgressPolicy)
+		}
+		var out []string
+		for _, r := range p.Spec.Egress {
+			out = append(out, string(r))
+		}
+		return out
+	}
+	var kept []string
+	for _, r := range rules(full) {
+		if !strings.Contains(r, "172.18.0.9/32") {
+			kept = append(kept, r)
+		}
+	}
+	if got := rules(cut); len(kept) != len(rules(full))-1 || strings.Join(got, "|") != strings.Join(kept, "|") {
+		t.Errorf("the partitioned policy allows\n  %v\nwant the full one without central's endpoint\n  %v", got, kept)
+	}
+	e := &Env{NodeIPs: ips}
+	whole, partitioned := e.CellEgressProbes(CellB, false), e.CellEgressProbes(CellB, true)
+	if len(whole) != len(partitioned) {
+		t.Fatalf("%d probes, %d when partitioned", len(whole), len(partitioned))
+	}
+	for i := range whole {
+		want := whole[i].Open
+		if whole[i].Addr == "central.e2e:6443" {
+			if !want {
+				t.Errorf("unpartitioned, central must be reachable")
+			}
+			want = false
+		}
+		if partitioned[i].Open != want {
+			t.Errorf("partitioned, %s (%s) must be open %v, is %v", whole[i].What, whole[i].Addr, want, partitioned[i].Open)
+		}
 	}
 }

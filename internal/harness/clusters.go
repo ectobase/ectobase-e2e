@@ -112,6 +112,49 @@ func StartCentralEndpoint(ctx context.Context, e *Env, n *Nix) error {
 	})
 }
 
+// StopCentralEndpoint stops central's external endpoint (a total central
+// outage, as the cells see it): every cell's connection to central ends,
+// and no new one is answered. RestartCentralEndpoint brings it back.
+func StopCentralEndpoint(ctx context.Context) error {
+	_, err := Run(ctx, "docker", "stop", "-t", "1", CentralContainer)
+	return err
+}
+
+// RestartCentralEndpoint starts the stopped central endpoint again at its
+// address e.CentralIP, which the cells' egress policies allow: a stopped
+// container gives its address up, and docker start alone may hand it
+// another. It reattaches the container to the kind network at that
+// address and alias first, then waits until central answers through it.
+func RestartCentralEndpoint(ctx context.Context, e *Env) error {
+	for i, args := range restartCentralEndpointArgs(e.CentralIP) {
+		// The disconnect fails when an earlier attempt did it already; the
+		// connect after it says what is wrong.
+		if _, err := Run(ctx, "docker", args...); err != nil && i > 0 {
+			return err
+		}
+	}
+	if ip, err := containerIP(ctx, CentralContainer); err != nil {
+		return err
+	} else if ip != e.CentralIP {
+		return fmt.Errorf("central's endpoint came back at %s, not at %s", ip, e.CentralIP)
+	}
+	return Wait(ctx, time.Minute, time.Second, "central's kube-apiserver through "+CentralServer, func(ctx context.Context) (bool, error) {
+		_, err := Run(ctx, "docker", "exec", InfraNode, "curl", "-fsS", "--max-time", "5",
+			"--resolve", CentralAlias+":"+CentralPort+":"+e.CentralIP, "--cacert", "/etc/kubernetes/pki/ca.crt", CentralServer+"/livez")
+		return err == nil, err
+	})
+}
+
+// restartCentralEndpointArgs are the docker commands that start the
+// stopped central endpoint again at ip.
+func restartCentralEndpointArgs(ip string) [][]string {
+	return [][]string{
+		{"network", "disconnect", KindNetwork, CentralContainer},
+		{"network", "connect", "--ip", ip, "--alias", CentralAlias, KindNetwork, CentralContainer},
+		{"start", CentralContainer},
+	}
+}
+
 // centralEndpointArgs is docker run's command line for central's external
 // endpoint, relaying to the control plane at cp.
 func centralEndpointArgs(ref, cp string) []string {
@@ -151,4 +194,9 @@ func IPv4Subnet(subnets string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("no IPv4 subnet among %q", subnets)
+}
+
+// CentralEndpointRunning reports whether central's external endpoint runs.
+func CentralEndpointRunning(ctx context.Context) bool {
+	return containerRunning(ctx, CentralContainer)
 }

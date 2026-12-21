@@ -15,10 +15,12 @@ import (
 // effort: an error goes into its file, and the rest goes on.
 //   - The cluster's pods and events; ectobase's objects (YAML) where they
 //     live, central and each cell (a cell's runtime objects, its
-//     CellConfiguration, Leases, /readyz and /metrics); the cells' egress
-//     NetworkPolicies; every pod's log in the suite's namespaces (the
-//     previous container's too): in a cell's, its broker's, cell
-//     scheduler's and cell controller manager's.
+//     CellConfiguration, CellIdentity with its execution authority,
+//     Leases, /readyz and /metrics); the cells' heartbeat Leases in
+//     central, with their loss markers; the cells' egress
+//     NetworkPolicies (a partition); every pod's log in the suite's
+//     namespaces (the previous container's too): in a cell's, its
+//     broker's, cell scheduler's and cell controller manager's.
 //   - Per host: the VM and relay units' journal and list, the network
 //     devices, iptables (the partition).
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's
@@ -40,6 +42,10 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save("events.txt", out, err)
 		out, err = e.Kubectl(ctx, "get", "networkpolicies", "-A", "-o", "yaml")
 		save("networkpolicies.yaml", out, err)
+		// The cells' heartbeat Leases, with central's loss markers and
+		// readmissions on them.
+		out, err = e.Kubectl(ctx, "-n", CellNamespace, "get", ResLease, "-o", "yaml")
+		save("central-cell-leases.yaml", out, err)
 		for _, ns := range SuiteNamespaces() {
 			pods, err := e.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "name")
 			if err != nil {
@@ -78,6 +84,8 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save(c.Name+"-cellconfiguration.yaml", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", ResLease, "-A", "-o", "yaml")
 		save(c.Name+"-cell-leases.yaml", out, err)
+		out, err = e.CellKubectl(ctx, c, "get", ResCellIdentity, "-o", "yaml")
+		save(c.Name+"-cellidentity.yaml", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
 		save(c.Name+"-cell-readyz.txt", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/metrics")

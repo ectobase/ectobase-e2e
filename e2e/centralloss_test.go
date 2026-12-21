@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	// centralOutage is how long central's ectobase API is down at least:
-	// longer than the controller manager's cell-grace.
-	centralOutage = 3 * time.Minute
+	// centralOutage is how long central is down at least, its external
+	// endpoint and its ectobase API: longer than a heartbeat Lease and the
+	// controller manager's cell-grace together.
+	centralOutage = 5 * time.Minute
 	// cellGrace is the controller manager's cell-grace
 	// (values/ectobase-central.yaml).
 	cellGrace = 90 * time.Second
@@ -34,7 +35,7 @@ const (
 	centralAPI         = "deployment/ectobase-apiserver"
 	centralControllers = "deployment/ectobase-controller-manager"
 	// brokerPods and computeletPods select cell-a's broker and computelet pods.
-	brokerPods     = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
+	brokerPods     = harness.BrokerPods
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
 	// probeVolume is the Volume of the round trip after the restoration.
 	probeVolume = vmB + "-probe"
@@ -67,13 +68,28 @@ type centralLossRecord struct {
 	BrokerReadyAfterSeconds    float64 `json:"brokerReadyAfterSeconds"`
 	ProbeStagedSeconds         float64 `json:"probeStagedSeconds"`
 	ProbeReleasedSeconds       float64 `json:"probeReleasedSeconds"`
+	// AuthorityBefore, AuthorityInOutage and AuthorityAfter are each cell's
+	// execution authority (its CellIdentity's) before the outage, once it
+	// ran out in the outage, and once it was renewed after it;
+	// AuthorityExpiredSeconds and AuthorityBackSeconds are when, counted
+	// from the outage's start and from the restoration.
+	AuthorityBefore         map[string]*harness.CellAuthority `json:"authorityBefore"`
+	AuthorityInOutage       map[string]*harness.CellAuthority `json:"authorityInOutage"`
+	AuthorityAfter          map[string]*harness.CellAuthority `json:"authorityAfter"`
+	AuthorityExpiredSeconds float64                           `json:"authorityExpiredSeconds"`
+	AuthorityBackSeconds    float64                           `json:"authorityBackSeconds"`
 }
 
-// testCentralLoss (spec §8.2): central's ectobase apiserver and
-// controller manager are scaled to 0 for at least centralOutage.
-// Meanwhile vm-a and vm-b keep pinging each other, vm-a writes its disk,
-// and cell-a's broker and vm-a's computelet are restarted: the guests keep
-// their boot ids and their units (one execution each), no Host goes Lost.
+// testCentralLoss (spec §8.2; M2 plan §5): central is down as a whole for
+// at least centralOutage: its external endpoint, the cells' only way to
+// central, is stopped, and its ectobase apiserver and controller manager
+// are scaled to 0. Meanwhile vm-a and vm-b keep pinging each other, vm-a
+// writes its disk, and cell-a's broker and vm-a's computelet are
+// restarted: the guests keep their boot ids and their units (one
+// execution each), no Host goes Lost. Every cell's execution authority
+// runs out (no broker can renew it), and nothing revokes it. Whether an
+// activation is then refused is core's envtest (E1): central delivers
+// nothing during the outage.
 // The computelet's pod is deleted without waiting, so that its replacement
 // starts while it terminates; whether the replacement waited for the host
 // lock is recorded (cell-apiserver spec §5, §8.3).
@@ -81,16 +97,21 @@ type centralLossRecord struct {
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
 // units, epochs, instance and grant UIDs, no Fence beyond those before,
-// vm-a's write reads back. No cell is Lost once central's Frozen window
-// has passed: after it starts, the controller manager declares nothing
-// Lost until a whole Lease duration plus cell-grace has passed (core
+// vm-a's write reads back. Every cell's authority comes back without an
+// operator. No cell is Lost once central's Frozen window has passed: after
+// it starts, the controller manager declares nothing Lost until a whole
+// Lease duration plus cell-grace has passed (core
 // internal/controllers/cell: a cell is Lost when its heartbeat Lease
-// expires), so an earlier check would pass whatever the broker did.
+// expires), so an earlier check would pass whatever the broker did. Last,
+// vm-b's power cycle, a gated power-on, completes.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
 		OutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
 		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
+		AuthorityExpiredSeconds: -1, AuthorityBackSeconds: -1,
+		AuthorityBefore: map[string]*harness.CellAuthority{}, AuthorityInOutage: map[string]*harness.CellAuthority{},
+		AuthorityAfter: map[string]*harness.CellAuthority{},
 	}
 	t.Cleanup(func() { record(t, "central-loss.json", rec) })
 
@@ -115,6 +136,9 @@ func testCentralLoss(t *testing.T) {
 		t.Fatal("no Fence before the outage: the offline migration's should be there")
 	}
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
+	for _, c := range harness.Cells {
+		rec.AuthorityBefore[c.Name] = waitAuthority(t, c, time.Minute)
+	}
 
 	run(t, gB, "ping -i 1 "+s.ipA+" >/tmp/central-loss.ping 2>&1 & echo $! >/tmp/central-loss.pid", time.Minute)
 	pinging := true
@@ -134,13 +158,16 @@ func testCentralLoss(t *testing.T) {
 			restoreCentral(t)
 		}
 	})
+	if err := harness.StopCentralEndpoint(ctx); err != nil {
+		t.Fatalf("stopping central's endpoint: %v", err)
+	}
 	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
 	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
 		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
 		return err != nil, fmt.Sprint(err), nil
 	})
 	down := time.Now()
-	t.Logf("central's ectobase API is down")
+	t.Logf("central is down: its endpoint stopped, its ectobase API and controllers scaled to 0")
 
 	// During the outage: no central reads; the console and the cell only.
 	_, err := env.Kubectl(ctx, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
@@ -149,6 +176,12 @@ func testCentralLoss(t *testing.T) {
 	}
 	rec.PowerEditError = strings.TrimSpace(harness.Stderr(err))
 	s.dataHash = writeData(t, gA)
+	// No broker renews its cell's authority: each runs out within a Lease
+	// duration, unrevoked (central declares no loss).
+	for _, c := range harness.Cells {
+		rec.AuthorityInOutage[c.Name] = authorityExpired(t, c, 2*time.Minute)
+	}
+	rec.AuthorityExpiredSeconds = time.Since(down).Seconds()
 
 	// The computelet's readiness is mandatory: whether it adopted vm-a's
 	// running VM (no second unit, the same boot id) can only be judged
@@ -176,6 +209,11 @@ func testCentralLoss(t *testing.T) {
 		rec.BrokerReadyInOutageSeconds = time.Since(brokerDeleted).Seconds()
 	}
 	sleepUntil(t, down.Add(centralOutage), "the outage to last "+centralOutage.String())
+	for _, c := range harness.Cells {
+		if a := authority(t, c); a.Valid(time.Now()) || a.RevokedLoss != "" {
+			t.Errorf("%s's authority at the end of the outage: %s; want it run out, unrevoked", c.Name, a)
+		}
+	}
 
 	sameRun := func(when string) {
 		t.Helper()
@@ -214,10 +252,14 @@ func testCentralLoss(t *testing.T) {
 	leaseDuration := cellLeaseDuration(t)
 	rec.OutageSeconds = time.Since(down).Seconds()
 
-	// The restoration.
+	// The restoration: the endpoint first, so that the brokers renew their
+	// heartbeats before the controller manager's Frozen window ends.
+	back := time.Now()
+	if err := harness.RestartCentralEndpoint(ctx, env); err != nil {
+		t.Fatalf("restarting central's endpoint: %v", err)
+	}
 	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1")
 	restored = true
-	back := time.Now()
 	for _, d := range []string{centralAPI, centralControllers} {
 		kubectl(t, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m")
 	}
@@ -235,6 +277,12 @@ func testCentralLoss(t *testing.T) {
 	rec.BrokerReadyAfterSeconds = time.Since(back).Seconds()
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to be Running on "+hostA, running(hostA))
 	waitMachine(t, vmB, 5*time.Minute, "vm-b to be Running on "+hostB, running(hostB))
+	// Every cell's authority comes back on its own once its broker renews
+	// its heartbeat after a central synchronization: no operator acts.
+	for _, c := range harness.Cells {
+		rec.AuthorityAfter[c.Name] = waitAuthority(t, c, 5*time.Minute)
+	}
+	rec.AuthorityBackSeconds = time.Since(back).Seconds()
 	if got := identities(t); !maps.Equal(got, ids) {
 		t.Errorf("the instances' and grants' identities changed across the outage:\nbefore %v\nafter  %v", ids, got)
 	}
@@ -272,20 +320,35 @@ func testCentralLoss(t *testing.T) {
 		if harness.IsTrue(cc.Status.Conditions, "Lost") {
 			t.Errorf("the ComputeCell %s is Lost after the outage: %+v", c.Name, cc.Status.Conditions)
 		}
+		if l := cellHeartbeat(t, c); l.Metadata.Annotations[harness.CellLostMarker] != "" {
+			t.Errorf("%s's heartbeat Lease carries a loss marker after the outage: %v", c.Name, l.Metadata.Annotations)
+		}
+		if a := authority(t, c); !a.Valid(time.Now()) {
+			t.Errorf("%s's authority after central's Frozen window: %s", c.Name, a)
+		}
 	}
 	noHostLost(t)
 	if got := fenceNames(t); !slices.Equal(got, fences) {
 		t.Errorf("the Fences went from %v to %v after central's Frozen window", fences, got)
 	}
 	sameRun("after central's Frozen window")
+
+	// A gated operation works again: vm-b's power-on after its stop.
+	powerCycle(t, vmB, hostB)
 }
 
-// restoreCentral scales central's ectobase API and controllers back up and
-// waits for them, under a context of its own: it runs as a cleanup, also
-// after the suite's context ended. It never stops the test.
+// restoreCentral restarts central's endpoint when it is stopped, scales
+// central's ectobase API and controllers back up and waits for them, under
+// a context of its own: it runs as a cleanup, also after the suite's
+// context ended. It never stops the test.
 func restoreCentral(t *testing.T) {
 	c, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	if !harness.CentralEndpointRunning(c) {
+		if err := harness.RestartCentralEndpoint(c, env); err != nil {
+			t.Errorf("restarting central's endpoint: %v", err)
+		}
+	}
 	if _, err := env.Kubectl(c, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1"); err != nil {
 		t.Errorf("scaling central's ectobase API back up: %v", err)
 		return

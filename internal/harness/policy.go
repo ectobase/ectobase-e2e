@@ -38,8 +38,9 @@ import (
 const CellEgressPolicy = "ectobase-e2e-cell-egress"
 
 // cellEgressPolicy is CellEgressPolicy for cell c, central's external
-// endpoint at centralIP and the nodes at nodeIPs.
-func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string) ([]byte, error) {
+// endpoint at centralIP and the nodes at nodeIPs. A partitioned cell's
+// policy leaves central out (PartitionCell).
+func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string, partitioned bool) ([]byte, error) {
 	ip := func(addr string) (map[string]any, error) {
 		if net.ParseIP(addr).To4() == nil {
 			return nil, fmt.Errorf("the egress policy of %s: %q is no IPv4 address", c.Name, addr)
@@ -65,9 +66,11 @@ func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string) ([]b
 			}},
 			"ports": []any{map[string]any{"protocol": "UDP", "port": 53}, map[string]any{"protocol": "TCP", "port": 53}},
 		},
-		map[string]any{"to": []any{central}, "ports": tcp(centralPort)},
-		map[string]any{"to": []any{infra}, "ports": tcp(c.NodePort)},
 	}
+	if !partitioned {
+		rules = append(rules, map[string]any{"to": []any{central}, "ports": tcp(centralPort)})
+	}
+	rules = append(rules, map[string]any{"to": []any{infra}, "ports": tcp(c.NodePort)})
 	var hosts []any
 	for _, h := range c.Hosts {
 		p, err := ip(nodeIPs[h])
@@ -104,12 +107,13 @@ type EgressProbe struct {
 // cell.central.server, but not the hosting kube-apiserver
 // (kubernetes.default.svc, or the control plane's address), central's
 // in-cluster Service, nor another cell's cell-apiserver (its Service or
-// its NodePort).
-func (e *Env) CellEgressProbes(c *Cell) []EgressProbe {
+// its NodePort). A partitioned cell (PartitionCell) must not reach central
+// either.
+func (e *Env) CellEgressProbes(c *Cell, partitioned bool) []EgressProbe {
 	probes := []EgressProbe{
 		{"its own cell-apiserver's Service", "ectobase-apiserver." + c.Namespace + ".svc.cluster.local:443", true},
 		{"its own cell-apiserver's NodePort", net.JoinHostPort(e.NodeIPs[InfraNode], strconv.Itoa(c.NodePort)), true},
-		{"central at cell.central.server", net.JoinHostPort(CentralAlias, CentralPort), true},
+		{"central at cell.central.server", net.JoinHostPort(CentralAlias, CentralPort), !partitioned},
 		{"the hosting kube-apiserver at kubernetes.default.svc", "kubernetes.default.svc.cluster.local:443", false},
 		{"the hosting kube-apiserver at the control plane's address", net.JoinHostPort(e.NodeIPs[ControlPlane], CentralPort), false},
 		{"central's in-cluster apiserver Service", "ectobase-apiserver." + SystemNamespace + ".svc.cluster.local:443", false},
@@ -148,15 +152,15 @@ func parseEgressProbes(out string) map[string]bool {
 	return got
 }
 
-// CheckCellEgress runs CellEgressProbes from a pod in cell c's namespace,
+// CheckCellEgress runs CellEgressProbes(c, partitioned) from a pod in cell c's namespace,
 // under its egress policy as every cell pod is (the hostkit image, without
 // a ServiceAccount token, on the infra worker like the cell's control
 // plane), and returns an error listing every probe that came out other
 // than it must. The probes run as soon as the pod starts, as a cell
 // component dials at its start: a policy that holds only once the pod has
 // been running a while fails it.
-func (e *Env) CheckCellEgress(ctx context.Context, c *Cell) error {
-	probes := e.CellEgressProbes(c)
+func (e *Env) CheckCellEgress(ctx context.Context, c *Cell, partitioned bool) error {
+	probes := e.CellEgressProbes(c, partitioned)
 	pod := "ectobase-e2e-egress-probe"
 	_, _ = e.Kubectl(ctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
 	overrides := `{"spec":{"automountServiceAccountToken":false}}`
@@ -189,6 +193,48 @@ func (e *Env) CheckCellEgress(ctx context.Context, c *Cell) error {
 	}
 	if len(wrong) > 0 {
 		return fmt.Errorf("%s's egress: %s\nthe probe's output:\n%s", c.Name, strings.Join(wrong, "; "), out)
+	}
+	return nil
+}
+
+// BrokerPods selects a cell's broker pods in its namespace: of a cell's
+// pods only they reach central (the broker, with its credential agent
+// beside it).
+const BrokerPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
+
+// PartitionCell cuts cell c off central and nothing else: its egress
+// policy loses central's external endpoint, so that its broker (and its
+// credential agent) reach neither central's kube-apiserver nor its
+// ectobase API, while the cell's control plane, its hosts and its guests'
+// network and storage go on. Calico keeps admitting a connection that was
+// established before a policy change, so the broker's pod is then
+// replaced: no connection opened before the partition outlives it, and the
+// new broker runs inside the partition. HealCell undoes it; Down removes
+// the cluster, the policy with it.
+func (e *Env) PartitionCell(ctx context.Context, c *Cell) error {
+	policy, err := cellEgressPolicy(c, e.CentralIP, e.NodeIPs, true)
+	if err != nil {
+		return err
+	}
+	if err := e.Apply(ctx, policy); err != nil {
+		return fmt.Errorf("partitioning %s: %w", c.Name, err)
+	}
+	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "delete", "pod", "-l", BrokerPods, "--wait=true"); err != nil {
+		return fmt.Errorf("replacing %s's broker: %w", c.Name, err)
+	}
+	return nil
+}
+
+// HealCell gives cell c its egress policy back: central's external
+// endpoint is allowed again, and the broker's next connection gets
+// through.
+func (e *Env) HealCell(ctx context.Context, c *Cell) error {
+	policy, err := cellEgressPolicy(c, e.CentralIP, e.NodeIPs, false)
+	if err != nil {
+		return err
+	}
+	if err := e.Apply(ctx, policy); err != nil {
+		return fmt.Errorf("healing %s's partition: %w", c.Name, err)
 	}
 	return nil
 }

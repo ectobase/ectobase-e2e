@@ -52,3 +52,16 @@ func TestCentralEndpointArgs(t *testing.T) {
 		t.Errorf("CentralServer = %s", CentralServer)
 	}
 }
+
+// The endpoint comes back at the address the cells' egress policies allow,
+// and under its alias: it is reattached at both before it starts.
+func TestRestartCentralEndpointArgs(t *testing.T) {
+	want := [][]string{
+		{"network", "disconnect", "kind", "ectobase-e2e-central"},
+		{"network", "connect", "--ip", "172.18.0.9", "--alias", "central.e2e", "kind", "ectobase-e2e-central"},
+		{"start", "ectobase-e2e-central"},
+	}
+	if got := restartCentralEndpointArgs("172.18.0.9"); !reflect.DeepEqual(got, want) {
+		t.Errorf("restartCentralEndpointArgs = %v, want %v", got, want)
+	}
+}

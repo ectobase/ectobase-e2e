@@ -29,16 +29,22 @@ const (
 // renews (core computev1alpha1.CellLeaseName).
 func CellLease(cell string) string { return "cell-" + cell }
 
+// CellNameLabel labels each ComputeCell with its name, so that a Machine
+// can select one cell (spec.cellSelector).
+const CellNameLabel = "e2e.ectobase.dev/cell"
+
 // cellManifest is the operator's ComputeCell cell, labelled for the evpn
-// fabric (provider-evpn docs/operations.md, Step 6).
+// fabric (provider-evpn docs/operations.md, Step 6) and with its name
+// (CellNameLabel).
 func cellManifest(cell string) []byte {
 	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: ComputeCell
 metadata:
-  name: %s
+  name: %[1]s
   labels:
     evpn.ectobase.dev/fabric: default
-`, cell)
+    %[2]s: %[1]s
+`, cell, CellNameLabel)
 }
 
 // CreateCells registers the cells in central as an operator does: a

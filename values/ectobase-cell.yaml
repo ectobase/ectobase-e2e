@@ -15,6 +15,10 @@
 # cell.service.nodePort, cell.server, cell.central.server and cell.hosts,
 # adds ectobase.dev/cell=<cell> to the computelets' nodeSelector, and
 # issues the certificates (charts.go).
+# The broker renews the heartbeat Lease for 30s, central's
+# cell-lease-duration-max, and records the cell's execution authority for as
+# long; the cell scheduler and the computelets assume the same 2s clock
+# skew as central (values/ectobase-central.yaml).
 apiserver:
   mode: cell
 etcd:
@@ -36,3 +40,10 @@ computelet:
     machine-runtime-endpoint: unix:///run/ectobase/eri/machine.sock
     network-plugin-endpoint: [unix:///run/ectobase/evpn-node.sock]
     volume-plugin-endpoint: unix:///run/ectobase/ceph-volume-plugin.sock
+    max-clock-skew: 2s
+broker:
+  flags:
+    heartbeat-duration: 30s
+cellScheduler:
+  flags:
+    max-clock-skew: 2s

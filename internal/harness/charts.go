@@ -139,7 +139,7 @@ func installCell(ctx context.Context, e *Env, c *Cell) error {
 	if err := e.EnsureNamespace(ctx, c.Namespace); err != nil {
 		return err
 	}
-	policy, err := cellEgressPolicy(c, e.CentralIP, e.NodeIPs)
+	policy, err := cellEgressPolicy(c, e.CentralIP, e.NodeIPs, false)
 	if err != nil {
 		return err
 	}

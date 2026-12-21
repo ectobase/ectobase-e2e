@@ -16,6 +16,8 @@ func TestCellManifest(t *testing.T) {
 		"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a",
 		// The evpn fabric's label (provider-evpn docs/operations.md).
 		"evpn.ectobase.dev/fabric: default",
+		// A Machine selects the cell by its name.
+		"e2e.ectobase.dev/cell: cell-a",
 	} {
 		if !strings.Contains(m, want) {
 			t.Errorf("the ComputeCell lacks %q:\n%s", want, m)
