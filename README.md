@@ -9,7 +9,7 @@ Central and each cell have a namespace of their own:
 | Node (`kind/e2e.yaml`) | Runs |
 |---|---|
 | `ectobase-e2e-control-plane` | Kubernetes only (it keeps its control-plane taint) |
-| `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd and the ceph volumeprovider in `ectobase-system`, the evpn controller and reflector in `ectobase-evpn-system`; each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
+| `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd in `ectobase-system`, the evpn reflector in `ectobase-evpn-system`, the providers' identities in `ectobase-providers` (the ceph volumeprovider, the evpn controller); each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
 | `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts (pool-a): the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin and the evpn agent |
 | `ectobase-e2e-worker4` | cell-b's host (pool-b): the same |
 
@@ -33,21 +33,34 @@ it from a fresh pod in each cell's namespace. This stands in
 for separate clusters: a cell must need nothing from the Kubernetes that
 hosts it.
 
-The suite is the baseline (Stage 0) of ectobase's cell architecture: it
-records how the system behaves today. The scenarios run in order on one
-environment:
-1. the golden path: Network, imported boot volumes, DHCP, ping, data across a power cycle;
-2. live migration within pool-a;
-3. offline migration, with a data volume added while the VM runs (staged, not
-   plugged: there is no hot-plug yet), present after the move, then
+The suite is the cell PoC's acceptance test (milestone M1): two cells,
+cell-a and cell-b, under one central, in one cluster. Live migration is
+off (provider-cloud-hypervisor's default, until it is qualified): every
+move is offline. The scenarios run in order on one environment (`TestE2E`
+in `e2e/e2e_test.go`):
+1. Environment: every host Ready through its cell, each cell's egress
+   policy holds (it reaches its own cell-apiserver and central's external
+   endpoint, not the hosting kube-apiserver, central's in-cluster Service
+   or the other cell's cell-apiserver);
+2. GoldenPath: Network, imported boot volumes (persistent storage), DHCP,
+   host binding, ping, data across a power cycle;
+3. CellIsolation: a cell-apiserver authenticates only its own cell's
+   certificates, and in central each cell's principal reads and writes
+   nothing of the other cell's or central's but its own pool's objects;
+4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
+   a Machine offline;
+5. OfflineMigration, with a data volume added while the VM runs (staged,
+   not plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
-4. central loss: central's ectobase apiserver and controller manager
-   are down for three minutes while the VMs run on and pool-a's broker and
-   a computelet restart; reconciliation resumes afterwards and nothing moved;
-5. host loss by partition (the host loses its cell-apiserver's endpoint and
+6. CentralLoss: central's ectobase apiserver and controller manager are
+   down for three minutes while the VMs run on and pool-a's broker and a
+   computelet restart; reconciliation resumes afterwards and nothing moved;
+7. HostLoss by partition (the host loses its cell-apiserver's endpoint and
    nothing else): the Fence and recovery, and a leftover VM that is cut off;
-6. cross-pool live migration, then pool loss (cell-b's broker scaled to 0);
-7. the no-leaked-holders check.
+8. PoolLoss: an offline move across cells to pool-b, then pool loss
+   (cell-b's broker scaled to 0) and recovery into pool-a;
+9. Cleanup: no leaked holders, in central, the cells' allocation records,
+   Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.
@@ -113,7 +126,7 @@ Everything is in the state directory `.e2e/`:
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
 kubectl get computecells,machinepools                  # the cells and their pools, as central sees them
-kubectl -n ectobase-system get pods                    # central; ectobase-evpn-system: evpn
+kubectl -n ectobase-system get pods                    # central; ectobase-providers: ceph, evpn controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
 # a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:
@@ -189,22 +202,18 @@ docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/m
 ```
 
 Power it off with `kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec":{"power":"Off"}}'`;
-delete the Machine, then the Volume and the Network, to remove it. A live
-migration is the scenarios' business (`e2e/live_test.go` shows the
-request).
+delete the Machine, then the Volume and the Network, to remove it. To move
+it (offline: live migration is off), annotate it with its current epoch:
+`kubectl -n e2e annotate machines.compute.ectobase.dev demo
+compute.ectobase.dev/migrate=$epoch compute.ectobase.dev/migrate-mode=Offline`
+(`compute.ectobase.dev/migrate-host` or `-pool` pick the target).
 
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
-brokers' tokens to central and the hosts' migration certificates expire
-then. Remove it with `make e2e-down` and make a new one.
+brokers' tokens to central and the cells' certificates expire then.
+Remove it with `make e2e-down` and make a new one.
 
 `make e2e-down` succeeds only when the host is clean. If it cannot run,
 `hack/cleanup-host.sh` removes the leftovers with docker and kind alone.
-
-An environment made before 2026-12-19 has three clusters
-(`ectobase-central`, `ectobase-pool-a`, `ectobase-pool-b`), which this
-revision neither knows nor removes; the preflight refuses to start while
-they exist. Remove one with `make e2e-down` from a checkout of that time
-(`feat/cell-split`), or with that checkout's `hack/cleanup-host.sh`.
 
 ## Later stages
 
