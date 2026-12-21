@@ -20,6 +20,7 @@ const (
 	ResFence             = "fences.runtime.ectobase.dev"
 	ResHost              = "hosts.runtime.ectobase.dev"
 	ResCellConfiguration = "cellconfigurations.runtime.ectobase.dev"
+	ResHostAllocation    = "hostallocations.runtime.ectobase.dev"
 	ResLease             = "leases.coordination.k8s.io"
 	ResVolume            = "volumes.storage.ectobase.dev"
 	ResVolumePool        = "volumepools.storage.ectobase.dev"

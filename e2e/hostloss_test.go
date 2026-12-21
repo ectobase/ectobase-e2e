@@ -36,7 +36,9 @@ import (
 // artifacts/record/host-loss.json records it, so that the gap is stated
 // rather than exclusion inferred from a failed round trip (cell spec §5,
 // "no inferred exclusion"). evpn ingress filtering is a provider
-// follow-up. Once the partition heals, the computelet removes the leftover.
+// follow-up. Once the partition heals, a cell admin returns the host (returnHost:
+// the declaration ended its computelet's session), and its computelet removes
+// the leftover.
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
@@ -81,6 +83,7 @@ func testHostLoss(t *testing.T) {
 		out, err := cellLivez(lost)
 		return err == nil, out, err
 	})
+	returnHost(t, lost)
 	instanceGone(t, lost, old.ID, 10*time.Minute)
 	waitMappings(t, 2)
 }
@@ -350,4 +353,69 @@ func leftoverWrite(t *testing.T, old, g harness.Guest, lost string, rec *hostLos
 	if rec.NonceOnRecovered = strings.Contains(got, "LEFTOVER-"+nonce); rec.NonceOnRecovered {
 		t.Fatalf("the fenced leftover on %s wrote vm-a's disk: %q", lost, got)
 	}
+}
+
+// hostLeaseNamespace holds the hosts' Leases in a cell (the computelets'
+// --lease-namespace); lostMarker is the hostwatch's decision on a Lease
+// (core runtimev1alpha1.AnnotationLost).
+const (
+	hostLeaseNamespace = "ectobase-system"
+	lostMarker         = "runtime.ectobase.dev/lost"
+)
+
+// returnHost puts the Lost host back in service as a cell admin does
+// (core docs/deployment.md, "the same incarnation back in service"): the
+// declaration ended its computelet's session, and the cell refuses every
+// renewal while the Lease carries the lost marker. It removes the marker,
+// restarts the computelet (sparing it its crash-loop back-off), waits
+// until the computelet renews the Lease again, then clears Lost on the
+// Host. The host keeps its lost-host quarantine (lostAt plus the cell's
+// lostHostQuarantine): it takes no new work for the rest of the run.
+func returnHost(t *testing.T, host string) {
+	t.Helper()
+	c := cellOf(t, host)
+	var before harness.Lease
+	if err := env.CellGet(ctx, c, &before, "-n", hostLeaseNamespace, harness.ResLease, host); err != nil {
+		t.Fatal(err)
+	}
+	if before.Metadata.Annotations[lostMarker] == "" {
+		t.Fatalf("the Lost host %s's Lease carries no %s marker: %v", host, lostMarker, before.Metadata.Annotations)
+	}
+	if out, err := env.CellKubectl(ctx, c, "-n", hostLeaseNamespace, "annotate", harness.ResLease, host, lostMarker+"-"); err != nil {
+		t.Fatalf("removing %s's lost marker: %v\n%s", host, err, out)
+	}
+	kubectl(t, "-n", c.Namespace, "delete", "pod", "-l", computeletPods, "--field-selector", "spec.nodeName="+host, "--wait=false")
+	eventually(t, 5*time.Minute, host+"'s computelet to renew its Lease again", func() (bool, string, error) {
+		var l harness.Lease
+		if err := env.CellGet(ctx, c, &l, "-n", hostLeaseNamespace, harness.ResLease, host); err != nil {
+			return false, "", err
+		}
+		return l.Spec.RenewTime != before.Spec.RenewTime && l.Metadata.Annotations[lostMarker] == "",
+			fmt.Sprintf("renewTime %s (before %s), marker %q", l.Spec.RenewTime, before.Spec.RenewTime, l.Metadata.Annotations[lostMarker]), nil
+	})
+	clear := fmt.Sprintf(`apiVersion: runtime.ectobase.dev/v1alpha1
+kind: Host
+metadata:
+  name: %s
+status:
+  conditions:
+    - type: Lost
+      status: "False"
+      reason: Returned
+      message: the partition healed; back in service (e2e HostLoss)
+      lastTransitionTime: %q
+`, host, time.Now().UTC().Format(time.RFC3339))
+	apply := harness.Cmd{Name: "kubectl", Args: []string{"--kubeconfig", env.CellAdminKubeconfig(c),
+		"apply", "--server-side", "--force-conflicts", "--field-manager=e2e-operator", "--subresource=status", "-f", "-"},
+		Stdin: strings.NewReader(clear)}
+	if out, err := apply.Run(ctx); err != nil {
+		t.Fatalf("clearing Lost on %s: %v\n%s", host, err, out)
+	}
+	eventually(t, 5*time.Minute, "the Host "+host+" back: Ready and not Lost", func() (bool, string, error) {
+		var h harness.Host
+		if err := env.CellGet(ctx, c, &h, harness.ResHost, host); err != nil {
+			return false, "", err
+		}
+		return harness.IsTrue(h.Status.Conditions, "Ready") && !harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
+	})
 }

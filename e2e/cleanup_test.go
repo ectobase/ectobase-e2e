@@ -17,7 +17,8 @@ import (
 
 // testCleanup (spec §4.6, §8.3): no leaked holders. Deleting every Machine,
 // the boot Volumes and the Network releases everything on every backend:
-//   - no Machine, MachineInstance, grant or Fence is left, in central or a cell
+//   - no Machine, MachineInstance, grant or Fence is left, in central or a cell,
+//     and no HostAllocation of a cell holds an entry
 //     (a Fence is its Machine's: it goes with it);
 //   - no Volume, Network or NetworkLease is left;
 //   - no krbd mapping of the suite's pool is left;
@@ -46,6 +47,26 @@ func testCleanup(t *testing.T) {
 	gone(t, central, harness.ResNetwork, 5*time.Minute)
 	gone(t, central, harness.ResNetworkLease, 5*time.Minute)
 
+	for _, c := range harness.Cells {
+		eventually(t, 5*time.Minute, c.Name+"'s HostAllocations to hold no entry", func() (bool, string, error) {
+			var records harness.List[struct {
+				Metadata harness.Meta `json:"metadata"`
+				Spec     struct {
+					Entries []json.RawMessage `json:"entries"`
+				} `json:"spec"`
+			}]
+			if err := env.CellGet(ctx, c, &records, harness.ResHostAllocation); err != nil {
+				return false, "", err
+			}
+			var held []string
+			for _, r := range records.Items {
+				if n := len(r.Spec.Entries); n > 0 {
+					held = append(held, fmt.Sprintf("%s: %d", r.Metadata.Name, n))
+				}
+			}
+			return len(held) == 0, fmt.Sprint(held), nil
+		})
+	}
 	waitMappings(t, 0)
 	for _, w := range harness.AllHosts() {
 		hostIsEmpty(t, w)
