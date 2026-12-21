@@ -126,14 +126,14 @@ Everything is in the state directory `.e2e/`:
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
 kubectl get computecells,machinepools                  # the cells and their pools, as central sees them
-kubectl -n ectobase-system get pods                    # central; ectobase-providers: ceph, evpn controller
+kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins; ectobase-providers: ceph, evpn controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
 # a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:
 kubectl --kubeconfig .e2e/cell-a-admin.kubeconfig get hosts.runtime.ectobase.dev
 kubectl --kubeconfig .e2e/cell-b-admin.kubeconfig -n e2e get machineinstances.runtime.ectobase.dev
 # as a host's computelet sees it:
-kubectl --kubeconfig .e2e/hypervisor-ectobase-e2e-worker2.kubeconfig get hosts.runtime.ectobase.dev
+kubectl --kubeconfig .e2e/hypervisor-ectobase-e2e-worker2.kubeconfig get hosts.runtime.ectobase.dev ectobase-e2e-worker2   # its own Host only: it may not list
 
 docker exec -it ectobase-e2e-worker2 bash               # a host: systemctl list-units 'ectobase-vm*'
 ```
@@ -201,12 +201,22 @@ docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/m
   --id $iid --machine-id $mid --epoch $epoch --timeout 60s -- 'ip -4 addr show dev eth0'
 ```
 
-Power it off with `kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec":{"power":"Off"}}'`;
-delete the Machine, then the Volume and the Network, to remove it. To move
-it (offline: live migration is off), annotate it with its current epoch:
-`kubectl -n e2e annotate machines.compute.ectobase.dev demo
-compute.ectobase.dev/migrate=$epoch compute.ectobase.dev/migrate-mode=Offline`
-(`compute.ectobase.dev/migrate-host` or `-pool` pick the target).
+To move it (offline: live migration is off), annotate it with its current
+epoch (`compute.ectobase.dev/migrate-host` or `-pool` pick the target):
+
+```
+kubectl -n e2e annotate machines.compute.ectobase.dev demo \
+  compute.ectobase.dev/migrate=$(kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.epoch}') \
+  compute.ectobase.dev/migrate-mode=Offline
+```
+
+Power it off with:
+
+```
+kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec":{"power":"Off"}}'
+```
+
+Delete the Machine, then the Volume and the Network, to remove it.
 
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
 brokers' tokens to central and the cells' certificates expire then.
