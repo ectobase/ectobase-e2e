@@ -73,7 +73,7 @@ func TestCellEgressPolicy(t *testing.T) {
 
 // The probes include both sides, and the script's lines parse back.
 func TestEgressProbes(t *testing.T) {
-	e := &Env{NodeIPs: map[string]string{ControlPlane: "172.18.0.2"}}
+	e := &Env{NodeIPs: map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3"}}
 	probes := e.CellEgressProbes(CellB)
 	var open, closed int
 	for _, p := range probes {
@@ -89,7 +89,8 @@ func TestEgressProbes(t *testing.T) {
 	script := egressProbeScript(probes)
 	for _, want := range []string{"busybox nc -z -w 5 central.e2e 6443", "busybox nc -z -w 5 kubernetes.default.svc.cluster.local 443",
 		"busybox nc -z -w 5 172.18.0.2 6443", "busybox nc -z -w 5 ectobase-apiserver.ectobase-system.svc.cluster.local 443",
-		"ectobase-apiserver.ectobase-cell-b.svc.cluster.local 443"} {
+		"ectobase-apiserver.ectobase-cell-b.svc.cluster.local 443", "172.18.0.3 30444",
+		"ectobase-apiserver.ectobase-cell-a.svc.cluster.local 443", "172.18.0.3 30443"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the probe script lacks %q:\n%s", want, script)
 		}

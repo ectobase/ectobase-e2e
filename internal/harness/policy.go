@@ -100,17 +100,28 @@ type EgressProbe struct {
 }
 
 // CellEgressProbes are what cell c's namespace must and must not reach: its
-// own cell-apiserver's Service and central at cell.central.server, but
-// not the hosting kube-apiserver (kubernetes.default.svc, or the control
-// plane's address) nor central's in-cluster Service.
+// own cell-apiserver (its Service and its NodePort) and central at
+// cell.central.server, but not the hosting kube-apiserver
+// (kubernetes.default.svc, or the control plane's address), central's
+// in-cluster Service, nor another cell's cell-apiserver (its Service or
+// its NodePort).
 func (e *Env) CellEgressProbes(c *Cell) []EgressProbe {
-	return []EgressProbe{
+	probes := []EgressProbe{
 		{"its own cell-apiserver's Service", "ectobase-apiserver." + c.Namespace + ".svc.cluster.local:443", true},
+		{"its own cell-apiserver's NodePort", net.JoinHostPort(e.NodeIPs[InfraNode], strconv.Itoa(c.NodePort)), true},
 		{"central at cell.central.server", net.JoinHostPort(CentralAlias, CentralPort), true},
 		{"the hosting kube-apiserver at kubernetes.default.svc", "kubernetes.default.svc.cluster.local:443", false},
 		{"the hosting kube-apiserver at the control plane's address", net.JoinHostPort(e.NodeIPs[ControlPlane], CentralPort), false},
 		{"central's in-cluster apiserver Service", "ectobase-apiserver." + SystemNamespace + ".svc.cluster.local:443", false},
 	}
+	for _, o := range Cells {
+		if o != c {
+			probes = append(probes,
+				EgressProbe{o.Name + "'s cell-apiserver Service", "ectobase-apiserver." + o.Namespace + ".svc.cluster.local:443", false},
+				EgressProbe{o.Name + "'s cell-apiserver NodePort", net.JoinHostPort(e.NodeIPs[InfraNode], strconv.Itoa(o.NodePort)), false})
+		}
+	}
+	return probes
 }
 
 // egressProbeScript is the probe pod's sh script: for each probe, a line
