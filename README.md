@@ -33,11 +33,11 @@ it from a fresh pod in each cell's namespace. This stands in
 for separate clusters: a cell must need nothing from the Kubernetes that
 hosts it.
 
-The suite is the cell PoC's acceptance test (milestone M1): two cells,
-cell-a and cell-b, under one central, in one cluster. Live migration is
-off (provider-cloud-hypervisor's default, until it is qualified): every
-move is offline. The scenarios run in order on one environment (`TestE2E`
-in `e2e/e2e_test.go`):
+The suite is the cell PoC's acceptance test (milestones M1 and M2,
+minimal disconnected operation): two cells, cell-a and cell-b, under one
+central, in one cluster. Live migration is off (provider-cloud-hypervisor's
+default, until it is qualified): every move is offline. The scenarios run
+in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
 1. Environment: every host Ready through its cell, each cell's egress
    policy holds (it reaches its own cell-apiserver and central's external
    endpoint, not the hosting kube-apiserver, central's in-cluster Service
@@ -52,18 +52,36 @@ in `e2e/e2e_test.go`):
 5. OfflineMigration, with a data volume added while the VM runs (staged,
    not plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
-6. CentralLoss: central's ectobase apiserver and controller manager are
-   down for three minutes while the VMs run on and cell-a's broker and a
-   computelet restart; reconciliation resumes afterwards and nothing moved;
+6. CentralLoss: central is down as a whole for five minutes (its external
+   endpoint stopped, its ectobase apiserver and controller manager scaled
+   to 0) while the VMs run on and cell-a's broker and a computelet
+   restart; every cell's execution authority runs out, and comes back on
+   its own afterwards; reconciliation resumes, no cell is Lost, nothing
+   moved, and a power cycle (a gated power-on) completes;
 7. HostLoss by partition (the host loses its cell-apiserver's endpoint and
    nothing else): the Fence and recovery, and a leftover VM that is cut off;
-8. CellLoss: an offline move across cells to cell-b, then cell loss
-   (cell-b's broker scaled to 0) and recovery into cell-a;
+8. CellDisconnect: an offline move across cells to cell-b, then cell-b
+   is partitioned from central (its egress policy loses `central.e2e`)
+   past its grace: its VM runs on, the cell is Lost, nothing fences or
+   recovers, and a Machine selecting cell-b is not placed. After the heal
+   the cell stays without authority (a power-on there is refused) until
+   the operator acts: a confirmation naming another loss does nothing,
+   the current loss's confirmation fences and recovers the VM into cell-a,
+   and after the storage blocklist's release a readmission gives cell-b
+   its authority back and the pinned Machine runs there;
 9. Cleanup: no leaked holders, in central, the cells' allocation records,
    Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.
+
+The timing the outage and the disconnection rely on (core
+`docs/deployment.md`, "Execution authority and a cell's loss"): a
+heartbeat Lease of 30s (the broker's `heartbeat-duration`, central's
+`cell-lease-duration-max`), a cell grace of 90s and an assumed clock
+skew of 2s (`values/`). A cell's authority runs out at most 30s after
+its broker last renewed it; central declares the cell Lost about two
+minutes after the last heartbeat.
 
 ## Requirements
 
@@ -217,6 +235,17 @@ kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec"
 ```
 
 Delete the Machine, then the Volume and the Network, to remove it.
+
+A cell's execution authority, through its cell-apiserver (its cell-admin
+kubeconfig, `.e2e/cell-b-admin.kubeconfig` for cell-b), and a Lost cell's
+loss ID in central (core `docs/operations.md`, "A Lost cell"):
+
+```
+kubectl --kubeconfig .e2e/cell-b-admin.kubeconfig get cellidentities.runtime.ectobase.dev local -o jsonpath='{.status.authority}'
+kubectl -n ectobase-cells get lease cell-cell-b -o jsonpath='{.metadata.annotations.compute\.ectobase\.dev/lost}'
+kubectl annotate computecells.compute.ectobase.dev cell-b compute.ectobase.dev/exclusion-confirmed=<ID>   # recover its Machines elsewhere
+kubectl annotate computecells.compute.ectobase.dev cell-b compute.ectobase.dev/readmit=<ID>                # readmit it
+```
 
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
 brokers' tokens to central and the cells' certificates expire then.
