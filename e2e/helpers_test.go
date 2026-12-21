@@ -42,7 +42,7 @@ var s struct {
 	// dataHash is the SHA-256 of what the latest write put into vm-a's
 	// data area.
 	dataHash string
-	// lostHost is the pool-a host the host loss partitioned; it stays
+	// lostHost is the cell-a host the host loss partitioned; it stays
 	// quarantined for the rest of the run.
 	lostHost string
 }
@@ -226,21 +226,21 @@ func waitRecovered(t *testing.T, name string, from int64, hosts ...string) harne
 }
 
 // requestMigration asks for Machine name's migration away from epoch,
-// with mode and the optional host and pool hints (a hint left empty is
+// with mode and the optional host and cell hints (a hint left empty is
 // removed).
-func requestMigration(t *testing.T, name string, epoch int64, mode, host, pool string) {
+func requestMigration(t *testing.T, name string, epoch int64, mode, host, cell string) {
 	t.Helper()
 	ann := map[string]any{
 		"compute.ectobase.dev/migrate":      strconv.FormatInt(epoch, 10),
 		"compute.ectobase.dev/migrate-mode": mode,
 		"compute.ectobase.dev/migrate-host": nil,
-		"compute.ectobase.dev/migrate-pool": nil,
+		"compute.ectobase.dev/migrate-cell": nil,
 	}
 	if host != "" {
 		ann["compute.ectobase.dev/migrate-host"] = host
 	}
-	if pool != "" {
-		ann["compute.ectobase.dev/migrate-pool"] = pool
+	if cell != "" {
+		ann["compute.ectobase.dev/migrate-cell"] = cell
 	}
 	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": ann}})
 }
@@ -349,27 +349,27 @@ func bootID(t *testing.T, g harness.Guest) string {
 	return out
 }
 
-// poolHosts are the hosts of pool ("pool-a"); none fails the test, so that
-// a misspelt pool cannot make a placement check vacuous (running with no
+// cellHosts are the hosts of cell ("cell-a"); none fails the test, so that
+// a misspelt cell cannot make a placement check vacuous (running with no
 // hosts accepts any).
-func poolHosts(t *testing.T, pool string) []string {
+func cellHosts(t *testing.T, cell string) []string {
 	t.Helper()
-	c := harness.CellOfPool(pool)
+	c := harness.CellNamed(cell)
 	if c == nil || len(c.Hosts) == 0 {
-		t.Fatalf("pool %q has no hosts", pool)
+		t.Fatalf("cell %q has no hosts", cell)
 	}
 	return c.Hosts
 }
 
-// otherPoolAHost is pool-a's host that is not h.
-func otherPoolAHost(t *testing.T, h string) string {
+// otherCellAHost is cell-a's host that is not h.
+func otherCellAHost(t *testing.T, h string) string {
 	t.Helper()
-	for _, w := range poolHosts(t, "pool-a") {
+	for _, w := range cellHosts(t, "cell-a") {
 		if w != h {
 			return w
 		}
 	}
-	t.Fatalf("pool-a has no host but %s", h)
+	t.Fatalf("cell-a has no host but %s", h)
 	return ""
 }
 
@@ -781,7 +781,7 @@ func instanceGone(t *testing.T, node, id string, timeout time.Duration) {
 }
 
 // colocate moves vm-a offline onto vm-b's host, unless it already runs
-// there: the drain and the offline migration start from both on one pool-a
+// there: the drain and the offline migration start from both on one cell-a
 // host. vm-a keeps its IP, MAC and data.
 func colocate(t *testing.T) {
 	t.Helper()

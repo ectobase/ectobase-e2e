@@ -42,15 +42,15 @@ func TestFenceEnforced(t *testing.T) {
 	}
 }
 
-func TestMachinePoolAllocatable(t *testing.T) {
-	var p MachinePool
-	if err := json.Unmarshal([]byte(`{"metadata": {"name": "pool-a"}, "status": {"classes": [{"name": "e2e-small", "allocatable": 8, "allocated": 1}]}}`), &p); err != nil {
+func TestComputeCellAllocatable(t *testing.T) {
+	var cc ComputeCell
+	if err := json.Unmarshal([]byte(`{"metadata": {"name": "cell-a"}, "status": {"classes": [{"name": "e2e-small", "allocatable": 8, "allocated": 1}]}}`), &cc); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.Allocatable("e2e-small"); got != 8 {
+	if got := cc.Allocatable("e2e-small"); got != 8 {
 		t.Errorf("Allocatable = %d, want 8", got)
 	}
-	if got := p.Allocatable("other"); got != 0 {
+	if got := cc.Allocatable("other"); got != 0 {
 		t.Errorf("Allocatable of an unoffered class = %d, want 0", got)
 	}
 }
@@ -60,7 +60,7 @@ func TestMachineDecodes(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{
 	  "metadata": {"name": "vm-a", "namespace": "e2e", "uid": "mu", "annotations": {"compute.ectobase.dev/migrate": "2"}},
 	  "spec": {"power": "On"},
-	  "status": {"state": "Running", "host": "ectobase-pool-a-worker", "epoch": 2,
+	  "status": {"state": "Running", "host": "ectobase-cell-a-worker", "epoch": 2,
 	             "migration": {"phase": "", "mode": "Live", "targetEpoch": 2},
 	             "conditions": [{"type": "Migration", "status": "True", "reason": "Succeeded"}]}
 	}`), &m); err != nil {

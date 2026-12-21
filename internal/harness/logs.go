@@ -63,7 +63,7 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		if c != nil && !exists(e.CellAdminKubeconfig(c)) {
 			continue
 		}
-		for _, res := range []string{ResMachine, ResMachinePool, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
+		for _, res := range []string{ResMachine, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
 			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
 			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
 			if IsNotFound(err) {

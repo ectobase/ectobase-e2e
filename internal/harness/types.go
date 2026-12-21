@@ -12,7 +12,6 @@ import (
 // volumeattachments).
 const (
 	ResMachine           = "machines.compute.ectobase.dev"
-	ResMachinePool       = "machinepools.compute.ectobase.dev"
 	ResComputeCell       = "computecells.compute.ectobase.dev"
 	ResMachineInstance   = "machineinstances.runtime.ectobase.dev"
 	ResNetworkAttachment = "networkattachments.runtime.ectobase.dev"
@@ -149,30 +148,6 @@ type Host struct {
 	} `json:"status"`
 }
 
-// MachinePool is compute.ectobase.dev/v1alpha1 MachinePool.
-type MachinePool struct {
-	Metadata Meta `json:"metadata"`
-	Status   struct {
-		Classes []struct {
-			Name        string `json:"name"`
-			Allocatable int64  `json:"allocatable"`
-			Allocated   int64  `json:"allocated"`
-		} `json:"classes"`
-		Conditions []Condition `json:"conditions"`
-	} `json:"status"`
-}
-
-// Allocatable is how many more Machines of class the pool reports it can
-// place.
-func (p MachinePool) Allocatable(class string) int64 {
-	for _, c := range p.Status.Classes {
-		if c.Name == class {
-			return c.Allocatable
-		}
-	}
-	return 0
-}
-
 // Lease is coordination.k8s.io/v1 Lease, as far as the suite reads it.
 type Lease struct {
 	Metadata Meta `json:"metadata"`
@@ -186,12 +161,25 @@ type Lease struct {
 // ComputeCell is compute.ectobase.dev/v1alpha1 ComputeCell (central).
 type ComputeCell struct {
 	Metadata Meta `json:"metadata"`
-	Spec     struct {
-		Pool string `json:"pool"`
-	} `json:"spec"`
-	Status struct {
+	Status   struct {
+		Classes []struct {
+			Name        string `json:"name"`
+			Allocatable int64  `json:"allocatable"`
+			Allocated   int64  `json:"allocated"`
+		} `json:"classes"`
 		Conditions []Condition `json:"conditions"`
 	} `json:"status"`
+}
+
+// Allocatable is how many more Machines of class the cell reports it can
+// place.
+func (cc ComputeCell) Allocatable(class string) int64 {
+	for _, c := range cc.Status.Classes {
+		if c.Name == class {
+			return c.Allocatable
+		}
+	}
+	return 0
 }
 
 // Fence is runtime.ectobase.dev/v1alpha1 Fence (central).

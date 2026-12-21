@@ -15,22 +15,22 @@ import (
 
 func TestCellPKI(t *testing.T) {
 	now := time.Now()
-	hosts := map[string][]string{"ectobase-pool-a-worker": {"172.18.0.3"}, "ectobase-pool-a-worker2": {"172.18.0.4"}}
+	hosts := map[string][]string{"ectobase-cell-a-worker": {"172.18.0.3"}, "ectobase-cell-a-worker2": {"172.18.0.4"}}
 	files, err := CellPKI(hosts, []string{"172.18.0.2"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "scheduler.crt", "scheduler.key",
 		"controller-manager.crt", "controller-manager.key", "admin.crt", "admin.key",
-		"hypervisor-ectobase-pool-a-worker.crt", "hypervisor-ectobase-pool-a-worker.key",
-		"hypervisor-ectobase-pool-a-worker2.crt", "hypervisor-ectobase-pool-a-worker2.key"} {
+		"hypervisor-ectobase-cell-a-worker.crt", "hypervisor-ectobase-cell-a-worker.key",
+		"hypervisor-ectobase-cell-a-worker2.crt", "hypervisor-ectobase-cell-a-worker2.key"} {
 		if len(files[name]) == 0 {
 			t.Errorf("missing %s", name)
 		}
 	}
 	// CN/O as the cell authenticates them (cell-apiserver spec §4.1).
-	w := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker", "system:hypervisor:ectobase-pool-a-worker", "ectobase:hypervisors")
-	w2 := assertSubject(t, files, "hypervisor-ectobase-pool-a-worker2", "system:hypervisor:ectobase-pool-a-worker2", "ectobase:hypervisors")
+	w := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker", "system:hypervisor:ectobase-cell-a-worker", "ectobase:hypervisors")
+	w2 := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker2", "system:hypervisor:ectobase-cell-a-worker2", "ectobase:hypervisors")
 	// The three controller identities: CN = O, each its own (cell-controllers
 	// spec §5.2, D-B1).
 	assertSubject(t, files, "broker", "ectobase:cell-broker", "ectobase:cell-broker")

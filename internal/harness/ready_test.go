@@ -169,22 +169,22 @@ func TestHostNotReady(t *testing.T) {
 	}
 }
 
-func TestPoolRoom(t *testing.T) {
-	var p MachinePool
-	if err := json.Unmarshal([]byte(`{"status": {"classes": [{"name": "e2e-small", "allocatable": 8, "allocated": 0}]}}`), &p); err != nil {
+func TestCellRoom(t *testing.T) {
+	var cc ComputeCell
+	if err := json.Unmarshal([]byte(`{"status": {"classes": [{"name": "e2e-small", "allocatable": 8, "allocated": 0}]}}`), &cc); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := poolRoom(p, "e2e-small"); n != 8 || err != nil {
-		t.Errorf("poolRoom = %d, %v; want 8, nil", n, err)
+	if n, err := cellRoom(cc, "e2e-small"); n != 8 || err != nil {
+		t.Errorf("cellRoom = %d, %v; want 8, nil", n, err)
 	}
-	if err := json.Unmarshal([]byte(`{"status": {"classes": [{"name": "e2e-small", "allocatable": 0, "allocated": 4}, {"name": "big", "allocatable": 1, "allocated": 0}]}}`), &p); err != nil {
+	if err := json.Unmarshal([]byte(`{"status": {"classes": [{"name": "e2e-small", "allocatable": 0, "allocated": 4}, {"name": "big", "allocatable": 1, "allocated": 0}]}}`), &cc); err != nil {
 		t.Fatal(err)
 	}
-	n, err := poolRoom(p, "e2e-small")
+	n, err := cellRoom(cc, "e2e-small")
 	if n != 0 || err == nil || !strings.Contains(err.Error(), "e2e-small 0/4") || !strings.Contains(err.Error(), "big 1/0") {
-		t.Errorf("poolRoom of a full pool = %d, %v", n, err)
+		t.Errorf("cellRoom of a full cell = %d, %v", n, err)
 	}
-	if _, err := poolRoom(MachinePool{}, "e2e-small"); err == nil || !strings.Contains(err.Error(), "no classes") {
-		t.Errorf("poolRoom of a pool without classes: %v", err)
+	if _, err := cellRoom(ComputeCell{}, "e2e-small"); err == nil || !strings.Contains(err.Error(), "no classes") {
+		t.Errorf("cellRoom of a cell without classes: %v", err)
 	}
 }

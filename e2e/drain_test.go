@@ -21,18 +21,18 @@ import (
 const vmC = "vm-c"
 
 // machineUIDLabel labels every runtime object of a Machine with its UID,
-// in central and in the pools.
+// in central and in the cells.
 const machineUIDLabel = "runtime.ectobase.dev/machine-uid"
 
 // testDrainOffline (spec §8.4): a host drain moves a Machine that cannot
 // migrate live offline. First vm-a moves offline onto vm-b's host
-// (colocate), so that vm-a and vm-b share one pool-a host and the other
+// (colocate), so that vm-a and vm-b share one cell-a host and the other
 // is empty. vm-c, whose interface is of the class evpn-pinned
 // (liveMigration: false), runs alone on the empty host and writes its
-// data area. That host's spec.drain is set in pool-a: the hostwatch asks
+// data area. That host's spec.drain is set in cell-a: the hostwatch asks
 // for vm-c's migration (Auto), core's mode table refuses Live (the
 // grant's pinned policy, and no provider qualified for live migration)
-// and goes Offline. vm-c runs at the next epoch on the other pool-a host
+// and goes Offline. vm-c runs at the next epoch on the other cell-a host
 // with its IP, MAC and data; the old epoch is fenced (Migration); no
 // attempt ran live; the grant at the new epoch still pins liveMigration
 // false; the host reports Drained=True. The host is then undrained and
@@ -45,7 +45,7 @@ func testDrainOffline(t *testing.T) {
 	if b.Status.Host != shared {
 		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", shared, b.Status.Host)
 	}
-	drained := otherPoolAHost(t, shared)
+	drained := otherCellAHost(t, shared)
 	hostIsEmpty(t, drained)
 	usersBefore, err := ectoUsers()
 	if err != nil {
@@ -55,7 +55,7 @@ func testDrainOffline(t *testing.T) {
 	apply(t, volumeYAML(vmC))
 	waitVolume(t, vmC+"-root")
 	apply(t, machineYAMLWith(vmC, harness.PinnedNetworkClass))
-	c := waitMachine(t, vmC, 10*time.Minute, "vm-c to run on pool-a", running(poolHosts(t, "pool-a")...))
+	c := waitMachine(t, vmC, 10*time.Minute, "vm-c to run on cell-a", running(cellHosts(t, "cell-a")...))
 	if c.Status.Host != drained {
 		// The pinned class keeps it from moving live; only the drain is
 		// to find it alone on its host.
@@ -82,7 +82,7 @@ func testDrainOffline(t *testing.T) {
 	t.Cleanup(func() { record(t, "drain-offline.json", rec) })
 	t.Cleanup(func() {
 		// Undrained however the scenario ends: a draining host binds
-		// nothing, and the later scenarios need both pool-a hosts.
+		// nothing, and the later scenarios need both cell-a hosts.
 		if _, err := setDrain(drained, false); err != nil {
 			t.Errorf("undraining %s: %v", drained, err)
 		}
@@ -252,8 +252,8 @@ func grantName(machine string, epoch int64) string {
 }
 
 // pinnedGrant checks Machine m's network grant at its epoch, in central and
-// in its pool: of the pinned class, and pinning liveMigration false. It
-// waits for the pool's copy (a new epoch's may still be on its way).
+// in its cell: of the pinned class, and pinning liveMigration false. It
+// waits for the cell's copy (a new epoch's may still be on its way).
 func pinnedGrant(t *testing.T, m harness.Machine) {
 	t.Helper()
 	name := grantName(m.Metadata.Name, m.Status.Epoch)
@@ -264,14 +264,14 @@ func pinnedGrant(t *testing.T, m harness.Machine) {
 	if g.Spec.ClassName != harness.PinnedNetworkClass || g.Spec.LiveMigration {
 		t.Errorf("the grant %s is of class %q with liveMigration %v, want %q and false", name, g.Spec.ClassName, g.Spec.LiveMigration, harness.PinnedNetworkClass)
 	}
-	pool := cellOf(t, m.Status.Host)
+	cell := cellOf(t, m.Status.Host)
 	var copies harness.List[netGrant]
-	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, pool), func() (bool, string, error) {
-		err := env.CellGet(ctx, pool, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
+	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, cell), func() (bool, string, error) {
+		err := env.CellGet(ctx, cell, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
 		return err == nil && len(copies.Items) == 1, fmt.Sprintf("%+v", copies.Items), err
 	})
 	if p := copies.Items[0]; p.Spec.ClassName != harness.PinnedNetworkClass || p.Spec.LiveMigration {
-		t.Errorf("%s's copy of the grant %s is of class %q with liveMigration %v, want %q and false", pool, name, p.Spec.ClassName, p.Spec.LiveMigration, harness.PinnedNetworkClass)
+		t.Errorf("%s's copy of the grant %s is of class %q with liveMigration %v, want %q and false", cell, name, p.Spec.ClassName, p.Spec.LiveMigration, harness.PinnedNetworkClass)
 	}
 }
 

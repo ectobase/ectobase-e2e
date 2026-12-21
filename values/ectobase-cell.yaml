@@ -12,9 +12,9 @@
 # flag any more: it is the cell's CellConfiguration local, which the
 # harness creates as the cell admin (charts.go). Each host offers 4 CPUs
 # and 4 GiB: four e2e-small Machines. The harness sets cell.name,
-# cell.pool, cell.service.nodePort, cell.server, cell.central.server and
-# cell.hosts, adds ectobase.dev/cell=<cell> to the computelets'
-# nodeSelector, and issues the certificates (charts.go).
+# cell.service.nodePort, cell.server, cell.central.server and cell.hosts,
+# adds ectobase.dev/cell=<cell> to the computelets' nodeSelector, and
+# issues the certificates (charts.go).
 apiserver:
   mode: cell
 etcd:

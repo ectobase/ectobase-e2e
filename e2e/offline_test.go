@@ -14,12 +14,12 @@ import (
 // dataVolume is the empty Volume this scenario adds to vm-a.
 const dataVolume = vmA + "-data"
 
-// testOfflineMigration (spec §4.3 and §8.1). vm-a and vm-b share a pool-a
+// testOfflineMigration (spec §4.3 and §8.1). vm-a and vm-b share a cell-a
 // host (colocate, at the start of the drain).
 //  1. An empty data Volume is added to the running vm-a. Its grant is
 //     Ready and it is staged on vm-a's host (a third mapping there), but
 //     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
-//  2. vm-a migrates in Offline mode to the other pool-a host. It boots
+//  2. vm-a migrates in Offline mode to the other cell-a host. It boots
 //     again at the next epoch with the same IP, MAC and boot disk, now
 //     with the data disk, which takes a write; vm-b reaches it; the source
 //     runs none of the old instance's units.
@@ -35,7 +35,7 @@ func testOfflineMigration(t *testing.T) {
 	if b.Status.Host != from {
 		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", from, b.Status.Host)
 	}
-	to := otherPoolAHost(t, from)
+	to := otherCellAHost(t, from)
 	old := guest(t, vmA)
 	before := disks(t, old)
 

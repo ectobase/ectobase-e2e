@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Core in central (ectobase-system, on the infra worker): etcd without
-# persistence (tests only, docs/deployment.md) and a short pool grace for
-# the pool-loss scenario. The cells' brokers reach central as their cells'
+# persistence (tests only, docs/deployment.md) and a short cell grace for
+# the cell-loss scenario. The cells' brokers reach central as their cells'
 # principals (ectobase-cells/<cell>) through its external endpoint
 # (harness.CentralServer).
 etcd:
@@ -11,4 +11,4 @@ etcd:
     enabled: false
 controllerManager:
   flags:
-    pool-grace: 90s
+    cell-grace: 90s

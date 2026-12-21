@@ -26,7 +26,7 @@ import (
 // providers), central's ComputeCell is Registered, Connected,
 // HealthReported, SchedulingReady and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
-// Leases fresh (cellProcessesNotReady), and central's MachinePool reports
+// Leases fresh (cellProcessesNotReady), and central's ComputeCell reports
 // room for the class. Last, every pod of the suite's namespaces is Ready
 // and none restarts for stableFor, and every Host stays Ready: the cell
 // releases are not awaited, and their computelets and brokers crash-loop
@@ -100,8 +100,8 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 		}
 	}
 	// The cell: registered by its broker, its heartbeat renewed, its
-	// health reported, and schedulable; central places nothing on its
-	// pool before.
+	// health reported, and schedulable; central places nothing on it
+	// before.
 	start = time.Now()
 	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the ComputeCell "+c.Name+" placeable", func(ctx context.Context) (bool, error) {
 		var cc ComputeCell
@@ -130,18 +130,18 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 	}
 	log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", c.Name, time.Since(start).Round(time.Second))
 	var room int64
-	if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the MachinePool %s to offer %s", c.Pool, MachineClass), func(ctx context.Context) (bool, error) {
-		var p MachinePool
-		if err := e.Get(ctx, &p, ResMachinePool, c.Pool); err != nil {
+	if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the ComputeCell %s to offer %s", c.Name, MachineClass), func(ctx context.Context) (bool, error) {
+		var cc ComputeCell
+		if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
 			return false, err
 		}
 		var err error
-		room, err = poolRoom(p, MachineClass)
+		room, err = cellRoom(cc, MachineClass)
 		return err == nil, err
 	}); err != nil {
 		return err
 	}
-	log.Printf("ready: %s offers %d × %s", c.Pool, room, MachineClass)
+	log.Printf("ready: %s offers %d × %s", c.Name, room, MachineClass)
 	return nil
 }
 
@@ -213,20 +213,20 @@ func hostNotReady(h Host) error {
 	return nil
 }
 
-// poolRoom is how many Machines of class p can still place; when it is
-// none, the error lists the pool's classes as allocatable/allocated.
-func poolRoom(p MachinePool, class string) (int64, error) {
-	if n := p.Allocatable(class); n > 0 {
+// cellRoom is how many Machines of class cc can still place; when it is
+// none, the error lists the cell's classes as allocatable/allocated.
+func cellRoom(cc ComputeCell, class string) (int64, error) {
+	if n := cc.Allocatable(class); n > 0 {
 		return n, nil
 	}
-	if len(p.Status.Classes) == 0 {
-		return 0, fmt.Errorf("the MachinePool %s reports no classes", p.Metadata.Name)
+	if len(cc.Status.Classes) == 0 {
+		return 0, fmt.Errorf("the ComputeCell %s reports no classes", cc.Metadata.Name)
 	}
 	var cs []string
-	for _, c := range p.Status.Classes {
+	for _, c := range cc.Status.Classes {
 		cs = append(cs, fmt.Sprintf("%s %d/%d", c.Name, c.Allocatable, c.Allocated))
 	}
-	return 0, fmt.Errorf("the MachinePool %s has no room for %s; classes (allocatable/allocated): %s", p.Metadata.Name, class, strings.Join(cs, ", "))
+	return 0, fmt.Errorf("the ComputeCell %s has no room for %s; classes (allocatable/allocated): %s", cc.Metadata.Name, class, strings.Join(cs, ", "))
 }
 
 // readiness reads every pod of the suite's namespaces and every Host: the

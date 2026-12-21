@@ -29,53 +29,25 @@ const (
 // renews (core computev1alpha1.CellLeaseName).
 func CellLease(cell string) string { return "cell-" + cell }
 
-// cellManifest is the operator's ComputeCell cell, designated to pool.
-func cellManifest(cell, pool string) []byte {
+// cellManifest is the operator's ComputeCell cell, labelled for the evpn
+// fabric (provider-evpn docs/operations.md, Step 6).
+func cellManifest(cell string) []byte {
 	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: ComputeCell
 metadata:
   name: %s
-spec:
-  pool: %s
-`, cell, pool)
-}
-
-// poolManifest is the operator's MachinePool pool, bound to the
-// ComputeCell cell of UID uid (spec.cellRef is set once), and labelled for
-// the evpn fabric (provider-evpn docs/operations.md, Step 6).
-func poolManifest(pool, cell, uid string) []byte {
-	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
-kind: MachinePool
-metadata:
-  name: %s
   labels:
     evpn.ectobase.dev/fabric: default
-spec:
-  cellRef:
-    name: %s
-    uid: %s
-`, pool, cell, uid)
+`, cell)
 }
 
-// CreateCells registers the cells in central as an operator does: for
-// each cell, its ComputeCell designated to its pool, then the MachinePool
-// bound back to the cell's UID. Central's controller manager then makes
-// each cell's principal, credential agent ServiceAccount and heartbeat
-// Lease.
+// CreateCells registers the cells in central as an operator does: a
+// ComputeCell for each. Central's controller manager then makes each
+// cell's principal, credential agent ServiceAccount and heartbeat Lease.
 func (e *Env) CreateCells(ctx context.Context) error {
 	for _, c := range Cells {
-		if err := e.Apply(ctx, cellManifest(c.Name, c.Pool)); err != nil {
+		if err := e.Apply(ctx, cellManifest(c.Name)); err != nil {
 			return fmt.Errorf("the ComputeCell %s: %w", c.Name, err)
-		}
-		var o Object
-		if err := e.Get(ctx, &o, ResComputeCell, c.Name); err != nil {
-			return err
-		}
-		if o.Metadata.UID == "" {
-			return fmt.Errorf("the ComputeCell %s has no UID", c.Name)
-		}
-		if err := e.Apply(ctx, poolManifest(c.Pool, c.Name, o.Metadata.UID)); err != nil {
-			return fmt.Errorf("the MachinePool %s: %w", c.Pool, err)
 		}
 	}
 	return nil
@@ -122,7 +94,7 @@ func cellBootstrapTokenArgs(c *Cell) []string {
 }
 
 // cellConditions are the conditions central requires of a cell to place
-// on its pool (core cell.PlaceableConditions), and RecoveryControllerReady:
+// on it (core cell.PlaceableConditions), and RecoveryControllerReady:
 // the broker derives it from the cell controller manager's progress Lease,
 // and without it no lost host is recovered (cell-controllers spec §5.3).
 var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady", "RecoveryControllerReady"}

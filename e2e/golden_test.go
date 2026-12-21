@@ -16,8 +16,8 @@ import (
 
 // testGoldenPath (spec §4.1): the tenant makes an evpn Network and two Ceph
 // Volumes imported from the guest artifact (with its pull Secret), then
-// vm-a, which runs on a pool-a host with the DHCP address its NetworkLease
-// holds; vm-b runs on the other pool-a host and pings vm-a; data written
+// vm-a, which runs on a cell-a host with the DHCP address its NetworkLease
+// holds; vm-b runs on the other cell-a host and pings vm-a; data written
 // to vm-a's disk survives a power-off and power-on (a new boot id proves
 // that the guest rebooted). Last, each host's certificate reads its own
 // VM's grant copy in the cell and not the other host's.
@@ -46,7 +46,7 @@ func testGoldenPath(t *testing.T) {
 	}
 
 	apply(t, machineYAML(vmA))
-	a := waitMachine(t, vmA, 10*time.Minute, "vm-a to run on pool-a", running(poolHosts(t, "pool-a")...))
+	a := waitMachine(t, vmA, 10*time.Minute, "vm-a to run on cell-a", running(cellHosts(t, "cell-a")...))
 	gA := guest(t, vmA)
 	s.ipA, s.macA = address(t, gA)
 	lease := leaseOf(t, a.Metadata.UID)
@@ -56,9 +56,9 @@ func testGoldenPath(t *testing.T) {
 	t.Logf("vm-a runs on %s at epoch %d with %s (%s)", a.Status.Host, a.Status.Epoch, s.ipA, s.macA)
 
 	apply(t, machineYAML(vmB))
-	b := waitMachine(t, vmB, 10*time.Minute, "vm-b to run on pool-a", running(poolHosts(t, "pool-a")...))
+	b := waitMachine(t, vmB, 10*time.Minute, "vm-b to run on cell-a", running(cellHosts(t, "cell-a")...))
 	if b.Status.Host == a.Status.Host {
-		to := otherPoolAHost(t, a.Status.Host)
+		to := otherCellAHost(t, a.Status.Host)
 		t.Logf("vm-b landed on vm-a's host %s; moving it to %s", b.Status.Host, to)
 		requestMigration(t, vmB, b.Status.Epoch, "Offline", to, "")
 		b = waitMigrated(t, vmB, b.Status.Epoch, to)
@@ -96,7 +96,7 @@ func testGoldenPath(t *testing.T) {
 	hostA, hostB := a.Status.Host, machine(t, vmB).Status.Host
 	grantA, grantB := grantName(vmA, machine(t, vmA).Status.Epoch), grantName(vmB, machine(t, vmB).Status.Epoch)
 	for grant, host := range map[string]string{grantA: hostA, grantB: hostB} {
-		eventually(t, 2*time.Minute, fmt.Sprintf("pool-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
+		eventually(t, 2*time.Minute, fmt.Sprintf("cell-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
 			var g harness.Object
 			if err := env.CellGet(ctx, harness.CellA, &g, "-n", ns, harness.ResNetworkAttachment, grant); err != nil {
 				return false, "", err

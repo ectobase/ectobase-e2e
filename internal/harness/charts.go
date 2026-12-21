@@ -24,9 +24,9 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 
 // InstallCharts installs the four charts. Central, in ectobase-system and
 // ectobase-evpn-system: core (and the operator's objects, the cells'
-// ComputeCells and MachinePools), evpn (its controller and reflector on
-// the infra worker, its agent on every host), ceph (its volumeprovider,
-// and its volumeplugin on every host). Each cell, in its namespace (Cells):
+// ComputeCells), evpn (its controller and reflector on the infra worker,
+// its agent on every host), ceph (its volumeprovider, and its
+// volumeplugin on every host). Each cell, in its namespace (Cells):
 // its egress NetworkPolicy first (cellEgressPolicy), then core as a cell
 // (cell-apiserver, a computelet per host, the cell's broker with its
 // credential agent, the cell scheduler and the cell controller manager,
@@ -229,7 +229,7 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 	return [][]string{
 		{"install", "ectobase", e.chart("ectobase"), "-n", c.Namespace,
 			"-f", e.values("ectobase-cell"), "--set", "image.tag=" + e.Tags["ectobase"],
-			"--set", "cell.name=" + c.Name, "--set", "cell.pool=" + c.Pool,
+			"--set", "cell.name=" + c.Name,
 			"--set", "cell.service.nodePort=" + strconv.Itoa(c.NodePort),
 			"--set", "cell.server=" + e.CellServer(c), "--set", "cell.central.server=" + CentralServer,
 			"--set-json", "cell.hosts=" + hosts, "--set-json", "computelet.nodeSelector=" + onCell},

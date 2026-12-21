@@ -26,7 +26,7 @@ func TestE2E(t *testing.T) {
 		{"OfflineMigration", testOfflineMigration},
 		{"CentralLoss", testCentralLoss},
 		{"HostLoss", testHostLoss},
-		{"PoolLoss", testPoolLoss},
+		{"CellLoss", testCellLoss},
 		{"Cleanup", testCleanup},
 	} {
 		if !t.Run(sc.name, failOnPanic(sc.run)) {
@@ -53,8 +53,8 @@ func failOnPanic(run func(*testing.T)) func(*testing.T) {
 // address a Fence cuts off), a host's certificate refused an unselected or
 // another host's list of grant copies (cell-apiserver spec §8.3),
 // each cell kept from its hosting Kubernetes by its egress policy
-// (cellEgress), and pool-a offering more room than pool-b, so that the
-// scheduler puts the Machines on pool-a (D19).
+// (cellEgress), and cell-a offering more room than cell-b, so that the
+// scheduler puts the Machines on cell-a (D19).
 func testEnvironment(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, w := range c.Hosts {
@@ -75,21 +75,21 @@ func testEnvironment(t *testing.T) {
 	w := harness.CellA.Hosts[0]
 	_, err := asHost(w, "get", harness.ResNetworkAttachment, "-A")
 	refused(t, err, "Forbidden", "host "+w+" listing every grant copy of its cell")
-	_, err = asHost(w, "get", harness.ResVolumeAttachment, "-A", "-l", "runtime.ectobase.dev/host="+otherPoolAHost(t, w))
+	_, err = asHost(w, "get", harness.ResVolumeAttachment, "-A", "-l", "runtime.ectobase.dev/host="+otherCellAHost(t, w))
 	refused(t, err, "Forbidden", "host "+w+" listing another host's grant copies")
 	if out, err := asHost(w, "get", harness.ResNetworkAttachment, "-A", "-l", "runtime.ectobase.dev/host="+w); err != nil {
 		t.Fatalf("host %s listing its own grant copies: %v\n%s", w, err, out)
 	}
 	cellEgress(t)
-	var a, b harness.MachinePool
-	if err := env.Get(ctx, &a, harness.ResMachinePool, "pool-a"); err != nil {
+	var a, b harness.ComputeCell
+	if err := env.Get(ctx, &a, harness.ResComputeCell, "cell-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.Get(ctx, &b, harness.ResMachinePool, "pool-b"); err != nil {
+	if err := env.Get(ctx, &b, harness.ResComputeCell, "cell-b"); err != nil {
 		t.Fatal(err)
 	}
 	if ra, rb := a.Allocatable(harness.MachineClass), b.Allocatable(harness.MachineClass); ra <= rb {
-		t.Fatalf("pool-a offers %d, pool-b %d; the scenarios need the Machines on pool-a", ra, rb)
+		t.Fatalf("cell-a offers %d, cell-b %d; the scenarios need the Machines on cell-a", ra, rb)
 	}
 }
 

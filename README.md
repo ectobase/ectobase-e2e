@@ -10,8 +10,8 @@ Central and each cell have a namespace of their own:
 |---|---|
 | `ectobase-e2e-control-plane` | Kubernetes only (it keeps its control-plane taint) |
 | `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd in `ectobase-system`, the evpn reflector in `ectobase-evpn-system`, the providers' identities in `ectobase-providers` (the ceph volumeprovider, the evpn controller); each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
-| `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts (pool-a): the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin and the evpn agent |
-| `ectobase-e2e-worker4` | cell-b's host (pool-b): the same |
+| `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts: the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin and the evpn agent |
+| `ectobase-e2e-worker4` | cell-b's host: the same |
 
 The hosts are tainted `ectobase.dev/host` and labelled `ectobase.dev/cell`;
 no cell control plane runs on one. `internal/harness/names.go`'s `Cells`
@@ -46,19 +46,19 @@ in `e2e/e2e_test.go`):
    host binding, ping, data across a power cycle;
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
    certificates, and in central each cell's principal reads and writes
-   nothing of the other cell's or central's but its own pool's objects;
+   nothing of the other cell's or central's but its own cell's objects;
 4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
    a Machine offline;
 5. OfflineMigration, with a data volume added while the VM runs (staged,
    not plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
 6. CentralLoss: central's ectobase apiserver and controller manager are
-   down for three minutes while the VMs run on and pool-a's broker and a
+   down for three minutes while the VMs run on and cell-a's broker and a
    computelet restart; reconciliation resumes afterwards and nothing moved;
 7. HostLoss by partition (the host loses its cell-apiserver's endpoint and
    nothing else): the Fence and recovery, and a leftover VM that is cut off;
-8. PoolLoss: an offline move across cells to pool-b, then pool loss
-   (cell-b's broker scaled to 0) and recovery into pool-a;
+8. CellLoss: an offline move across cells to cell-b, then cell loss
+   (cell-b's broker scaled to 0) and recovery into cell-a;
 9. Cleanup: no leaked holders, in central, the cells' allocation records,
    Ceph and the hosts.
 
@@ -125,7 +125,7 @@ Everything is in the state directory `.e2e/`:
 ```
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
-kubectl get computecells,machinepools                  # the cells and their pools, as central sees them
+kubectl get computecells                               # the cells, as central sees them
 kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins; ectobase-providers: ceph, evpn controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
@@ -138,10 +138,10 @@ kubectl --kubeconfig .e2e/hypervisor-ectobase-e2e-worker2.kubeconfig get hosts.r
 docker exec -it ectobase-e2e-worker2 bash               # a host: systemctl list-units 'ectobase-vm*'
 ```
 
-| Cell | Namespace | Pool | Hosts | cell-apiserver |
-|---|---|---|---|---|
-| cell-a | `ectobase-cell-a` | pool-a | `ectobase-e2e-worker2`, `-worker3` | `https://<infra node IP>:30443` |
-| cell-b | `ectobase-cell-b` | pool-b | `ectobase-e2e-worker4` | `https://<infra node IP>:30444` |
+| Cell | Namespace | Hosts | cell-apiserver |
+|---|---|---|---|
+| cell-a | `ectobase-cell-a` | `ectobase-e2e-worker2`, `-worker3` | `https://<infra node IP>:30443` |
+| cell-b | `ectobase-cell-b` | `ectobase-e2e-worker4` | `https://<infra node IP>:30444` |
 
 The infra node is `ectobase-e2e-worker` (`.e2e/env.json` has every node's IP).
 
@@ -202,7 +202,7 @@ docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/m
 ```
 
 To move it (offline: live migration is off), annotate it with its current
-epoch (`compute.ectobase.dev/migrate-host` or `-pool` pick the target):
+epoch (`compute.ectobase.dev/migrate-host` or `-cell` pick the target):
 
 ```
 kubectl -n e2e annotate machines.compute.ectobase.dev demo \

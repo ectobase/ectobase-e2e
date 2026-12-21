@@ -17,9 +17,9 @@ import (
 )
 
 // testCellIsolation: a cell cannot read or write the other cell's or
-// central's private objects. vm-a and vm-b run on pool-a (cell-a); cell-b
-// runs nothing. The network part, that a cell's pods reach neither the
-// other cell's cell-apiserver nor central's in-cluster endpoints, is the
+// central's private objects. vm-a and vm-b run on cell-a; cell-b runs
+// nothing. The network part, that a cell's pods reach neither the other
+// cell's cell-apiserver nor central's in-cluster endpoints, is the
 // Environment scenario's (cellEgress).
 //   - A cell-apiserver authenticates only its own cell's certificates:
 //     cell-a's admin and host certificates, presented to cell-b's
@@ -27,13 +27,13 @@ import (
 //     and the other way round.
 //   - In central, each cell's principal (the ServiceAccount
 //     ectobase-cells/<cell>, with a token of its own, as its broker's
-//     credential agent gets) reads its own ComputeCell and MachinePool and
-//     the instance copies of its own pool, and nothing else: the other
-//     cell's ComputeCell, MachinePool and heartbeat Lease, the tenant's
-//     Machines, Volumes and Fences, central's Secrets and the other pool's
-//     instances are denied; vm-a's instance does not exist for cell-b. It
-//     can neither change the other cell's ComputeCell nor delete or
-//     create instances.
+//     credential agent gets) reads its own ComputeCell and the instance
+//     copies of its own cell, and nothing else: the other cell's
+//     ComputeCell and heartbeat Lease, the tenant's Machines, Volumes and
+//     Fences, central's Secrets and the other cell's instances are
+//     denied; vm-a's instance does not exist for cell-b. It can neither
+//     change the other cell's ComputeCell nor delete or create
+//     instances.
 func testCellIsolation(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, o := range harness.Cells {
@@ -54,30 +54,26 @@ func testCellIsolation(t *testing.T) {
 	a := machine(t, vmA)
 	inst := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
 	if _, err := asCell(t, harness.CellA, "-n", ns, "get", harness.ResMachineInstance, inst); err != nil {
-		t.Fatalf("cell-a's principal reading its own pool's instance %s: %v", inst, err)
+		t.Fatalf("cell-a's principal reading its own cell's instance %s: %v", inst, err)
 	}
 	for _, c := range harness.Cells {
 		o := otherCell(c)
 		if out, err := asCell(t, c, "get", harness.ResComputeCell, c.Name); err != nil {
 			t.Fatalf("%s's principal reading its own ComputeCell: %v\n%s", c.Name, err, out)
 		}
-		if out, err := asCell(t, c, "get", harness.ResMachinePool, c.Pool); err != nil {
-			t.Fatalf("%s's principal reading its own MachinePool: %v\n%s", c.Name, err, out)
-		}
-		if out, err := asCell(t, c, "-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/pool="+c.Pool); err != nil {
-			t.Fatalf("%s's principal listing its own pool's instances: %v\n%s", c.Name, err, out)
+		if out, err := asCell(t, c, "-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/cell="+c.Name); err != nil {
+			t.Fatalf("%s's principal listing its own cell's instances: %v\n%s", c.Name, err, out)
 		}
 		for what, args := range map[string][]string{
 			"the other ComputeCell " + o.Name:         {"get", harness.ResComputeCell, o.Name},
 			"every ComputeCell":                       {"get", harness.ResComputeCell},
-			"the other MachinePool " + o.Pool:         {"get", harness.ResMachinePool, o.Pool},
 			"the other cell's heartbeat Lease":        {"-n", harness.CellNamespace, "get", harness.ResLease, harness.CellLease(o.Name)},
 			"the tenant's Machines":                   {"-n", ns, "get", harness.ResMachine},
 			"the tenant's Volumes":                    {"-n", ns, "get", harness.ResVolume},
 			"the tenant's Fences":                     {"-n", ns, "get", harness.ResFence},
 			"central's Secrets":                       {"-n", harness.SystemNamespace, "get", "secrets"},
 			"every instance, unselected":              {"-n", ns, "get", harness.ResMachineInstance},
-			"the other pool's instances":              {"-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/pool=" + o.Pool},
+			"the other cell's instances":              {"-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/cell=" + o.Name},
 			"the other ComputeCell's labels, patched": {"label", harness.ResComputeCell, o.Name, "e2e.ectobase.dev/isolation=breach"},
 		} {
 			_, err := asCell(t, c, args...)
@@ -85,7 +81,7 @@ func testCellIsolation(t *testing.T) {
 		}
 	}
 	_, err := asCell(t, harness.CellA, "-n", ns, "delete", harness.ResMachineInstance, inst, "--wait=false")
-	refused(t, err, "Forbidden", "cell-a's principal deleting its own pool's instance "+inst)
+	refused(t, err, "Forbidden", "cell-a's principal deleting its own cell's instance "+inst)
 	_, err = asCell(t, harness.CellB, "-n", ns, "get", harness.ResMachineInstance, inst)
 	refused(t, err, "NotFound", "cell-b's principal reading cell-a's instance "+inst)
 	_, err = asCell(t, harness.CellB, "-n", ns, "delete", harness.ResMachineInstance, inst, "--wait=false")

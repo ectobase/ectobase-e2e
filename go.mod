@@ -3,7 +3,7 @@ module github.com/ectobase/ectobase-e2e
 go 1.27.4
 
 require (
-	github.com/ectobase/ectobase/eri v0.0.0-20261221084523-4953fa3d721f
+	github.com/ectobase/ectobase/eri v0.0.0-20261221143618-e2f1821fcf3c
 	golang.org/x/crypto v0.59.0
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12

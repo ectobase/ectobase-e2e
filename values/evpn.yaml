@@ -14,7 +14,7 @@
 # ServiceAccount evpn-controller, the provider identity the harness
 # registers on the NetworkPlugin evpn.ectobase.dev before the release, and
 # reads the originators' Secret there (charts.go). It serves the plugin on
-# the fabric the agents advertise, the pools' label
+# the fabric the agents advertise, the cells' label
 # (internal/harness/cells.go) and the class's selector
 # (manifests/central.yaml), and renews its provider Lease in the core
 # controller manager's --provider-lease-namespace, which core's release

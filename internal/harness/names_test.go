@@ -28,8 +28,8 @@ func TestNames(t *testing.T) {
 			t.Errorf("CellOf(%s) = %v, want %v", node, got, want)
 		}
 	}
-	if CellOfPool("pool-b") != CellB || CellOfPool("pool-c") != nil {
-		t.Errorf("CellOfPool(pool-b) = %v, CellOfPool(pool-c) = %v", CellOfPool("pool-b"), CellOfPool("pool-c"))
+	if CellNamed("cell-b") != CellB || CellNamed("cell-c") != nil {
+		t.Errorf("CellNamed(cell-b) = %v, CellNamed(cell-c) = %v", CellNamed("cell-b"), CellNamed("cell-c"))
 	}
 	if got := RuntimeScopes(); len(got) != 3 || got[0] != nil || got[1] != CellA || got[2] != CellB {
 		t.Errorf("RuntimeScopes() = %v, want central, cell-a, cell-b", got)

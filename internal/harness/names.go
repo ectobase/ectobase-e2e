@@ -95,27 +95,26 @@ const (
 const CentralServer = "https://" + CentralAlias + ":" + CentralPort
 
 // Cell is one cell of the suite: its ComputeCell Name in central, the
-// MachinePool Pool it runs, the Namespace that holds its control plane
-// (cell-apiserver, etcd, broker, cell scheduler, cell controller manager),
-// its computelets and its cloud-hypervisor release, its Hosts (kind
+// Namespace that holds its control plane (cell-apiserver, etcd, broker,
+// cell scheduler, cell controller manager), its computelets and its cloud-hypervisor release, its Hosts (kind
 // workers, labelled CellLabel=Name in kind/e2e.yaml), and the NodePort of
 // its cell-apiserver (cell.service.nodePort: one per cell, the cluster's
 // NodePorts are cluster-wide).
 type Cell struct {
-	Name, Pool, Namespace string
-	Hosts                 []string
-	NodePort              int
+	Name, Namespace string
+	Hosts           []string
+	NodePort        int
 }
 
 // Cells are the suite's cells: the table every cell-scoped name derives
 // from. kind/e2e.yaml lists the hosts in this order (TestKindConfig).
 var Cells = []*Cell{
-	{Name: "cell-a", Pool: "pool-a", Namespace: "ectobase-cell-a", Hosts: []string{Cluster + "-worker2", Cluster + "-worker3"}, NodePort: 30443},
-	{Name: "cell-b", Pool: "pool-b", Namespace: "ectobase-cell-b", Hosts: []string{Cluster + "-worker4"}, NodePort: 30444},
+	{Name: "cell-a", Namespace: "ectobase-cell-a", Hosts: []string{Cluster + "-worker2", Cluster + "-worker3"}, NodePort: 30443},
+	{Name: "cell-b", Namespace: "ectobase-cell-b", Hosts: []string{Cluster + "-worker4"}, NodePort: 30444},
 }
 
 // CellA is the cell the Machines start in; CellB the target of the
-// cross-pool migration, then the lost pool.
+// cross-cell migration, then the lost cell.
 var CellA, CellB = Cells[0], Cells[1]
 
 // String is the cell's name; a nil Cell is central (RuntimeKubectl).
@@ -149,10 +148,10 @@ func CellOf(host string) *Cell {
 	return nil
 }
 
-// CellOfPool is the cell that runs pool, or nil.
-func CellOfPool(pool string) *Cell {
+// CellNamed is the cell named name, or nil.
+func CellNamed(name string) *Cell {
 	for _, c := range Cells {
-		if c.Pool == pool {
+		if c.Name == name {
 			return c
 		}
 	}

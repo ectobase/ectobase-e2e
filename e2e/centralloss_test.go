@@ -21,19 +21,19 @@ import (
 
 const (
 	// centralOutage is how long central's ectobase API is down at least:
-	// longer than the controller manager's pool-grace.
+	// longer than the controller manager's cell-grace.
 	centralOutage = 3 * time.Minute
-	// poolGrace is the controller manager's pool-grace
+	// cellGrace is the controller manager's cell-grace
 	// (values/ectobase-central.yaml).
-	poolGrace = 90 * time.Second
+	cellGrace = 90 * time.Second
 	// frozenMargin is the time past central's Frozen window (see
-	// testCentralLoss) before the scenario checks that no pool is Lost.
+	// testCentralLoss) before the scenario checks that no cell is Lost.
 	frozenMargin = 20 * time.Second
 	// centralAPI and centralControllers are central's ectobase API and its
 	// controllers.
 	centralAPI         = "deployment/ectobase-apiserver"
 	centralControllers = "deployment/ectobase-controller-manager"
-	// brokerPods and computeletPods select pool-a's broker and computelet pods.
+	// brokerPods and computeletPods select cell-a's broker and computelet pods.
 	brokerPods     = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
 	// probeVolume is the Volume of the round trip after the restoration.
@@ -41,7 +41,7 @@ const (
 )
 
 // cellALease is cell-a's heartbeat Lease in central's harness.CellNamespace,
-// which pool-a's broker renews as the cell's principal.
+// which cell-a's broker renews as the cell's principal.
 var cellALease = harness.CellLease(harness.CellA.Name)
 
 // centralLossRecord is what the scenario records (spec §8.2): observations,
@@ -72,7 +72,7 @@ type centralLossRecord struct {
 // testCentralLoss (spec §8.2): central's ectobase apiserver and
 // controller manager are scaled to 0 for at least centralOutage.
 // Meanwhile vm-a and vm-b keep pinging each other, vm-a writes its disk,
-// and pool-a's broker and vm-a's computelet are restarted: the guests keep
+// and cell-a's broker and vm-a's computelet are restarted: the guests keep
 // their boot ids and their units (one execution each), no Host goes Lost.
 // The computelet's pod is deleted without waiting, so that its replacement
 // starts while it terminates; whether the replacement waited for the host
@@ -81,12 +81,11 @@ type centralLossRecord struct {
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
 // units, epochs, instance and grant UIDs, no Fence beyond those before,
-// vm-a's write reads back. No pool is Lost once central's Frozen window
+// vm-a's write reads back. No cell is Lost once central's Frozen window
 // has passed: after it starts, the controller manager declares nothing
-// Lost until a whole Lease duration plus pool-grace has passed (core
-// internal/controllers/cell: a pool is Lost when its cell's heartbeat
-// Lease expires), so an earlier check would pass
-// whatever the broker did.
+// Lost until a whole Lease duration plus cell-grace has passed (core
+// internal/controllers/cell: a cell is Lost when its heartbeat Lease
+// expires), so an earlier check would pass whatever the broker did.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
 		OutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
@@ -143,7 +142,7 @@ func testCentralLoss(t *testing.T) {
 	down := time.Now()
 	t.Logf("central's ectobase API is down")
 
-	// During the outage: no central reads; the console and the pool only.
+	// During the outage: no central reads; the console and the cell only.
 	_, err := env.Kubectl(ctx, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
 	if err == nil {
 		t.Fatal("central accepted a Machine edit while its ectobase API is down")
@@ -231,7 +230,7 @@ func testCentralLoss(t *testing.T) {
 	})
 	rec.APIBackSeconds = time.Since(back).Seconds()
 	if err := waitPodReady(brokerPods, "", 5*time.Minute); err != nil {
-		t.Fatalf("pool-a's broker after the restoration: %v", err)
+		t.Fatalf("cell-a's broker after the restoration: %v", err)
 	}
 	rec.BrokerReadyAfterSeconds = time.Since(back).Seconds()
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to be Running on "+hostA, running(hostA))
@@ -262,16 +261,16 @@ func testCentralLoss(t *testing.T) {
 	}
 	ping(t, gB, s.ipA)
 
-	// No pool Lost, judged only once central's Frozen window has passed.
-	sleepUntil(t, controllersUp.Add(leaseDuration+poolGrace+frozenMargin), "central's Frozen window to pass")
+	// No cell Lost, judged only once central's Frozen window has passed.
+	sleepUntil(t, controllersUp.Add(leaseDuration+cellGrace+frozenMargin), "central's Frozen window to pass")
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
-	for _, pool := range []string{"pool-a", "pool-b"} {
-		var p harness.MachinePool
-		if err := env.Get(ctx, &p, harness.ResMachinePool, pool); err != nil {
+	for _, c := range harness.Cells {
+		var cc harness.ComputeCell
+		if err := env.Get(ctx, &cc, harness.ResComputeCell, c.Name); err != nil {
 			t.Fatal(err)
 		}
-		if harness.IsTrue(p.Status.Conditions, "Lost") {
-			t.Errorf("the MachinePool %s is Lost after the outage: %+v", pool, p.Status.Conditions)
+		if harness.IsTrue(cc.Status.Conditions, "Lost") {
+			t.Errorf("the ComputeCell %s is Lost after the outage: %+v", c.Name, cc.Status.Conditions)
 		}
 	}
 	noHostLost(t)
@@ -303,7 +302,7 @@ func restoreCentral(t *testing.T) {
 func vmUnit(id string) string { return "ectobase-vm-" + id + ".service" }
 
 // oneExecution fails the test unless units, Machine name's instance g's
-// units on its host, hold its VM unit, and no other pool-a host runs a
+// units on its host, hold its VM unit, and no other cell-a host runs a
 // unit of it.
 func oneExecution(t *testing.T, name string, g harness.Guest, units []string) {
 	t.Helper()
@@ -313,7 +312,7 @@ func oneExecution(t *testing.T, name string, g harness.Guest, units []string) {
 	noUnitsElsewhere(t, name, g)
 }
 
-// noUnitsElsewhere fails unless no pool-a host but g's runs a unit of
+// noUnitsElsewhere fails unless no cell-a host but g's runs a unit of
 // Machine name's instance g.
 func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 	t.Helper()
@@ -328,7 +327,7 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 }
 
 // centralProbe adds an empty Volume to vm-b and removes it again: the
-// central's controllers make its grant, ceph publishes it, pool-a's broker
+// central's controllers make its grant, ceph publishes it, cell-a's broker
 // brings it down, vm-b's computelet stages it on host (one more mapping
 // there); on removal the computelet unstages it, the broker reflects the
 // dropped hold, and the grant and its cephx user go. It returns that
@@ -528,7 +527,7 @@ func hostLock(t *testing.T, host, predecessor, replacement string) {
 	rec.WaitLines = strings.Join(lines, "\n")
 }
 
-// noHostLost fails unless pool-a has a Host for each of its workers and
+// noHostLost fails unless cell-a has a Host for each of its workers and
 // none is Lost.
 func noHostLost(t *testing.T) {
 	t.Helper()
@@ -537,7 +536,7 @@ func noHostLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := len(harness.CellA.Hosts); len(hs.Items) != want {
-		t.Errorf("pool-a has %d Hosts, want %d", len(hs.Items), want)
+		t.Errorf("cell-a has %d Hosts, want %d", len(hs.Items), want)
 	}
 	for _, h := range hs.Items {
 		if harness.IsTrue(h.Status.Conditions, "Lost") {

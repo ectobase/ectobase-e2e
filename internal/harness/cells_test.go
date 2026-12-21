@@ -11,25 +11,18 @@ import (
 )
 
 func TestCellManifest(t *testing.T) {
-	m := string(cellManifest("cell-a", "pool-a"))
-	for _, want := range []string{"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a", "pool: pool-a"} {
+	m := string(cellManifest("cell-a"))
+	for _, want := range []string{
+		"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a",
+		// The evpn fabric's label (provider-evpn docs/operations.md).
+		"evpn.ectobase.dev/fabric: default",
+	} {
 		if !strings.Contains(m, want) {
 			t.Errorf("the ComputeCell lacks %q:\n%s", want, m)
 		}
 	}
-}
-
-func TestPoolManifest(t *testing.T) {
-	m := string(poolManifest("pool-a", "cell-a", "0b9a7c1e-uid"))
-	for _, want := range []string{
-		"kind: MachinePool", "apiVersion: compute.ectobase.dev/v1alpha1", "name: pool-a",
-		// The evpn fabric's label (provider-evpn docs/operations.md).
-		"evpn.ectobase.dev/fabric: default",
-		"cellRef:", "name: cell-a", "uid: 0b9a7c1e-uid",
-	} {
-		if !strings.Contains(m, want) {
-			t.Errorf("the MachinePool lacks %q:\n%s", want, m)
-		}
+	if strings.Contains(m, "spec:") {
+		t.Errorf("the ComputeCell sets a spec:\n%s", m)
 	}
 }
 

@@ -16,7 +16,7 @@ func TestNewEnvSaveLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Tags["ectobase"] = "fe27804"
-	e.NodeIPs["ectobase-pool-a-worker"] = "172.18.0.3"
+	e.NodeIPs["ectobase-cell-a-worker"] = "172.18.0.3"
 	e.RegistryPassword = "secret"
 	if err := e.AddLoadedImage("localhost/x:1"); err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ func TestNewEnvSaveLoad(t *testing.T) {
 	if got.Dir != StateDir(repo) || got.Repo != repo {
 		t.Errorf("Dir, Repo = %q, %q; want %q, %q", got.Dir, got.Repo, StateDir(repo), repo)
 	}
-	if got.Tags["ectobase"] != "fe27804" || got.NodeIPs["ectobase-pool-a-worker"] != "172.18.0.3" ||
+	if got.Tags["ectobase"] != "fe27804" || got.NodeIPs["ectobase-cell-a-worker"] != "172.18.0.3" ||
 		got.RegistryPassword != "secret" || len(got.LoadedImages) != 1 {
 		t.Errorf("loaded %+v, want what was saved", got)
 	}

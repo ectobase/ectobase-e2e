@@ -5,9 +5,8 @@
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
 # tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
 # must exist before any Machine names them) and the Ceph VolumeClass (live
-# migration: krbd attachments can be held from two hosts). The MachinePools
-# are bound to their ComputeCells by UID, so the harness makes both
-# (internal/harness/cells.go).
+# migration: krbd attachments can be held from two hosts). The harness
+# makes the ComputeCells (internal/harness/cells.go).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -24,7 +23,7 @@ spec:
 ---
 # The network class of the suite's interfaces: plugin evpn.ectobase.dev,
 # on the default fabric (the agents' and the controller's --fabric, the
-# pools' label), tap devices, live migration allowed.
+# cells' label), tap devices, live migration allowed.
 apiVersion: networking.ectobase.dev/v1alpha1
 kind: NetworkAttachmentClass
 metadata:

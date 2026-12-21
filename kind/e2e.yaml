@@ -11,8 +11,8 @@
 #   control plane shares a host's fate (HostLoss);
 # - the hosts, labelled and tainted ectobase.dev/host=true (only the host
 #   DaemonSets and the computelets tolerate it) and labelled with their
-#   cell: worker2 and worker3 are cell-a's (pool-a), worker4 is cell-b's
-#   (pool-b). kind names the workers in this order.
+#   cell: worker2 and worker3 are cell-a's, worker4 is cell-b's. kind
+#   names the workers in this order.
 #
 # No kindnet: the cluster's CNI is Calico (nix/calico.nix,
 # harness.InstallNetwork), which enforces the cells' egress policy from a
