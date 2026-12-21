@@ -15,7 +15,7 @@ import (
 const dataVolume = vmA + "-data"
 
 // testOfflineMigration (spec §4.3 and §8.1). vm-a and vm-b share a pool-a
-// host after the live migration.
+// host (colocate, at the start of the drain).
 //  1. An empty data Volume is added to the running vm-a. Its grant is
 //     Ready and it is staged on vm-a's host (a third mapping there), but
 //     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
@@ -33,7 +33,7 @@ func testOfflineMigration(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	from := a.Status.Host
 	if b.Status.Host != from {
-		t.Fatalf("vm-a runs on %s and vm-b on %s; the live migration put them together", from, b.Status.Host)
+		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", from, b.Status.Host)
 	}
 	to := otherPoolAHost(t, from)
 	old := guest(t, vmA)

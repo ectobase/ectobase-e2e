@@ -21,7 +21,7 @@ func TestE2E(t *testing.T) {
 	}{
 		{"Environment", testEnvironment},
 		{"GoldenPath", testGoldenPath},
-		{"LiveMigration", testLiveMigration},
+		{"CellIsolation", testCellIsolation},
 		{"DrainOffline", testDrainOffline},
 		{"OfflineMigration", testOfflineMigration},
 		{"CentralLoss", testCentralLoss},

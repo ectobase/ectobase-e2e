@@ -25,22 +25,25 @@ const vmC = "vm-c"
 const machineUIDLabel = "runtime.ectobase.dev/machine-uid"
 
 // testDrainOffline (spec §8.4): a host drain moves a Machine that cannot
-// migrate live offline. After the live migration vm-a and vm-b share one
-// pool-a host and the other is empty. vm-c, whose interface is of the
-// class evpn-pinned (liveMigration: false), runs alone on the empty host
-// and writes its data area. That host's spec.drain is set in pool-a: the
-// hostwatch asks for vm-c's migration (Auto), core's mode table refuses
-// Live for the grant's pinned policy and goes Offline. vm-c runs at the
-// next epoch on the other pool-a host with its IP, MAC and data; the old
-// epoch is fenced (Migration); no attempt ran live; the grant at the new
-// epoch still pins liveMigration false; the host reports Drained=True.
-// The host is then undrained and vm-c deleted with everything it held, so
-// that the later scenarios find what the live migration left.
+// migrate live offline. First vm-a moves offline onto vm-b's host
+// (colocate), so that vm-a and vm-b share one pool-a host and the other
+// is empty. vm-c, whose interface is of the class evpn-pinned
+// (liveMigration: false), runs alone on the empty host and writes its
+// data area. That host's spec.drain is set in pool-a: the hostwatch asks
+// for vm-c's migration (Auto), core's mode table refuses Live (the
+// grant's pinned policy, and no provider qualified for live migration)
+// and goes Offline. vm-c runs at the next epoch on the other pool-a host
+// with its IP, MAC and data; the old epoch is fenced (Migration); no
+// attempt ran live; the grant at the new epoch still pins liveMigration
+// false; the host reports Drained=True. The host is then undrained and
+// vm-c deleted with everything it held, so that the later scenarios find
+// vm-a and vm-b together on one host.
 func testDrainOffline(t *testing.T) {
+	colocate(t)
 	a, b := machine(t, vmA), machine(t, vmB)
 	shared := a.Status.Host
 	if b.Status.Host != shared {
-		t.Fatalf("vm-a runs on %s and vm-b on %s; the live migration put them together", shared, b.Status.Host)
+		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", shared, b.Status.Host)
 	}
 	drained := otherPoolAHost(t, shared)
 	hostIsEmpty(t, drained)
@@ -119,8 +122,11 @@ func testDrainOffline(t *testing.T) {
 		t.Errorf("vm-c went from epoch %d to %d; an offline migration takes one", c.Status.Epoch, m.Status.Epoch)
 	}
 	refusal := fmt.Sprintf("network attachment %s is of network class %s, which does not allow live migration", grantName(vmC, c.Status.Epoch), harness.PinnedNetworkClass)
-	if want := fmt.Sprintf("offline (live refused: %s): the Machine runs at epoch %d", refusal, m.Status.Epoch); cond.Message != want {
-		t.Errorf("vm-c's Migration condition says %q, want %q", cond.Message, want)
+	// Live is refused for every term that fails: the pinned class, and the
+	// providers that are not qualified for live migration.
+	prefix, suffix := "offline (live refused: ", fmt.Sprintf("): the Machine runs at epoch %d", m.Status.Epoch)
+	if !strings.HasPrefix(cond.Message, prefix) || !strings.HasSuffix(cond.Message, suffix) || !strings.Contains(cond.Message, refusal) {
+		t.Errorf("vm-c's Migration condition says %q, want %q…%q naming %q", cond.Message, prefix, suffix, refusal)
 	}
 	if st := m.Status.Migration; st == nil || st.SourceEpoch != c.Status.Epoch || st.LiveAttempts != 0 || st.OfflineReason != "" {
 		t.Errorf("vm-c's ended migration %+v; want it from epoch %d with no live attempt and no offlineReason", st, c.Status.Epoch)

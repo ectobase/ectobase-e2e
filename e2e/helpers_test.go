@@ -32,9 +32,6 @@ const (
 	// network is the tenant's evpn Network; iface every Machine's interface.
 	network = "e2e-net"
 	iface   = "net0"
-	// maxLostPings bounds the pings (one per 0.2 s) a live migration may
-	// lose: 5 s of traffic.
-	maxLostPings = 25
 )
 
 // s carries what one scenario leaves the next.
@@ -763,4 +760,49 @@ func cellOf(t *testing.T, host string) *harness.Cell {
 		t.Fatalf("%q is no cell's host", host)
 	}
 	return c
+}
+
+// hostIsEmpty waits until node runs no VM or relay unit and has no tap.
+func hostIsEmpty(t *testing.T, node string) {
+	t.Helper()
+	eventually(t, 5*time.Minute, node+" to have no VM, relay or tap left", func() (bool, string, error) {
+		units, ts := vmUnits(t, node, ""), taps(t, node)
+		return len(units) == 0 && len(ts) == 0, fmt.Sprintf("units %v, taps %v", units, ts), nil
+	})
+}
+
+// instanceGone waits until node runs no unit of instance id.
+func instanceGone(t *testing.T, node, id string, timeout time.Duration) {
+	t.Helper()
+	eventually(t, timeout, fmt.Sprintf("the units of instance %s on %s to go", id, node), func() (bool, string, error) {
+		units := vmUnits(t, node, id)
+		return len(units) == 0, fmt.Sprint(units), nil
+	})
+}
+
+// colocate moves vm-a offline onto vm-b's host, unless it already runs
+// there: the drain and the offline migration start from both on one pool-a
+// host. vm-a keeps its IP, MAC and data.
+func colocate(t *testing.T) {
+	t.Helper()
+	a, b := machine(t, vmA), machine(t, vmB)
+	if a.Status.Host == b.Status.Host {
+		return
+	}
+	old := guest(t, vmA)
+	requestMigration(t, vmA, a.Status.Epoch, "Offline", b.Status.Host, "")
+	m := waitMigrated(t, vmA, a.Status.Epoch, b.Status.Host)
+	if m.Status.Epoch != a.Status.Epoch+1 {
+		t.Errorf("vm-a went from epoch %d to %d; an offline migration takes one", a.Status.Epoch, m.Status.Epoch)
+	}
+	g := guest(t, vmA)
+	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
+		t.Errorf("on %s vm-a has %s and %s, want %s and %s", b.Status.Host, ip, mac, s.ipA, s.macA)
+	}
+	if got := readData(t, g); got != s.dataHash {
+		t.Errorf("on %s vm-a's data area hashes to %s, want %s", b.Status.Host, got, s.dataHash)
+	}
+	instanceGone(t, a.Status.Host, old.ID, 5*time.Minute)
+	hostIsEmpty(t, a.Status.Host)
+	noMappingsOf(t, a.Status.Host)
 }

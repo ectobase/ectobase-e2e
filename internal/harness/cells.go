@@ -113,7 +113,7 @@ func cellCentralSecrets(ctx context.Context, e *Env, c *Cell) error {
 
 // cellBootstrapTokenArgs are kubectl's arguments (in central) that request
 // the bootstrap token of cell c's credential agent: valid for
-// credentialLifetime, as the migration certificates, so that a kept
+// credentialLifetime, as the cells' certificates, so that a kept
 // environment (E2E_KEEP=1, make e2e-up) works for 7 days and then needs a
 // new Up. The agent renews the broker's own tokens from it.
 func cellBootstrapTokenArgs(c *Cell) []string {

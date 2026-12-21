@@ -60,7 +60,7 @@ func testGoldenPath(t *testing.T) {
 	if b.Status.Host == a.Status.Host {
 		to := otherPoolAHost(t, a.Status.Host)
 		t.Logf("vm-b landed on vm-a's host %s; moving it to %s", b.Status.Host, to)
-		requestMigration(t, vmB, b.Status.Epoch, "Live", to, "")
+		requestMigration(t, vmB, b.Status.Epoch, "Offline", to, "")
 		b = waitMigrated(t, vmB, b.Status.Epoch, to)
 	}
 	gB := guest(t, vmB)

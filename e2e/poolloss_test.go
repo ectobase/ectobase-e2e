@@ -14,8 +14,8 @@ import (
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
-// testPoolLoss (spec §4.5): vm-a live-migrates to pool-b (the class allows
-// Live; both pools' hosts share a migration group and a migration CA).
+// testPoolLoss (spec §4.5): vm-a migrates offline to pool-b, cell-b's pool
+// (a move across cells: the same disk and address, a new epoch there).
 // Then pool-b's broker stops (scaled to 0 in cell-b's namespace): after
 // the pool grace central marks pool-b Lost, a PoolLost Fence with pool-b's
 // host address is enforced, and vm-a recovers into pool-a, onto the host
@@ -28,7 +28,7 @@ func testPoolLoss(t *testing.T) {
 	}
 	a := machine(t, vmA)
 	target := poolHosts(t, "pool-b")[0]
-	requestMigration(t, vmA, a.Status.Epoch, "Live", "", "pool-b")
+	requestMigration(t, vmA, a.Status.Epoch, "Offline", "", "pool-b")
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
 	old := guest(t, vmA)
 	if ip, mac := address(t, old); ip != s.ipA || mac != s.macA {
