@@ -56,15 +56,20 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
 5. OfflineMigration, with a data volume added while the VM runs (staged,
    not plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
-6. CentralLoss: central is down as a whole for five minutes (its external
+6. SameHostRecovery: the VMM of a Machine on cell-b, whose one host is the
+   only place it can go, is killed; its epoch is fenced (Terminated) and it
+   recovers on the same host incarnation, while its old krbd mapping is
+   still there when the new epoch is granted. The data is intact, and the
+   volume never has two mappings, lock owners or epochs watching it;
+7. CentralLoss: central is down as a whole for five minutes (its external
    endpoint stopped, its ectobase apiserver and controller manager scaled
    to 0) while the VMs run on and cell-a's broker and a computelet
    restart; every cell's execution authority runs out, and comes back on
    its own afterwards; reconciliation resumes, no cell is Lost, nothing
    moved, and a power cycle (a gated power-on) completes;
-7. HostLoss by partition (the host loses its cell-apiserver's endpoint and
+8. HostLoss by partition (the host loses its cell-apiserver's endpoint and
    nothing else): the Fence and recovery, and a leftover VM that is cut off;
-8. CellDisconnect: an offline move across cells to cell-b, after which
+9. CellDisconnect: an offline move across cells to cell-b, after which
    the moved instance and its grants are cell-b's alone and the obsolete
    ones, once central retired them, are gone for cell-a too; then cell-b
    is partitioned from central (its egress policy loses `central.e2e`)
@@ -75,8 +80,8 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
    the current loss's confirmation fences and recovers the VM into cell-a,
    and after the storage blocklist's release a readmission gives cell-b
    its authority back and the pinned Machine runs there;
-9. Cleanup: no leaked holders, in central, the cells' allocation records,
-   Ceph and the hosts.
+10. Cleanup: no leaked holders, in central, the cells' allocation records,
+    Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.

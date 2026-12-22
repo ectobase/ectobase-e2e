@@ -24,6 +24,7 @@ func TestE2E(t *testing.T) {
 		{"CellIsolation", testCellIsolation},
 		{"DrainOffline", testDrainOffline},
 		{"OfflineMigration", testOfflineMigration},
+		{"SameHostRecovery", testSameHostRecovery},
 		{"CentralLoss", testCentralLoss},
 		{"HostLoss", testHostLoss},
 		{"CellDisconnect", testCellDisconnect},

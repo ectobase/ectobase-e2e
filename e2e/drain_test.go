@@ -136,7 +136,7 @@ func testDrainOffline(t *testing.T) {
 	if len(seen) > 0 && !seen["Drain/Offline"] {
 		t.Errorf("vm-c's attempts were %v; the drain's is Drain/Offline", rec.Attempts)
 	}
-	waitMigrationFence(t, fmt.Sprintf("%s.e%d", vmC, c.Status.Epoch))
+	waitEpochFence(t, fmt.Sprintf("%s.e%d", vmC, c.Status.Epoch), "Migration")
 
 	g := guest(t, vmC)
 	if g.Node != shared {
@@ -175,7 +175,7 @@ func testDrainOffline(t *testing.T) {
 	// vm-c goes with everything it held.
 	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmC, "--wait=false")
 	eventually(t, 10*time.Minute, "vm-c and its runtime objects to be gone", func() (bool, string, error) {
-		left, err := heldBy(m.Metadata.UID)
+		left, err := heldBy(vmC, m.Metadata.UID)
 		return err == nil && len(left) == 0, fmt.Sprint(left), err
 	})
 	instanceGone(t, shared, g.ID, 5*time.Minute)
@@ -275,25 +275,27 @@ func pinnedGrant(t *testing.T, m harness.Machine) {
 	}
 }
 
-// waitMigrationFence waits until the Fence name is a migration's, names
-// both providers as enforcers, and is Complete with both Enforced.
-func waitMigrationFence(t *testing.T, name string) {
+// waitEpochFence waits until the Fence name, of an epoch whose host is alive,
+// has reason, names both providers as enforcers and no host address, and is
+// Complete with both Enforced.
+func waitEpochFence(t *testing.T, name, reason string) {
 	t.Helper()
-	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (Migration) to be enforced", name), func() (bool, string, error) {
+	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (%s) to be enforced", name, reason), func() (bool, string, error) {
 		var f harness.Fence
 		if err := env.Get(ctx, &f, "-n", ns, harness.ResFence, name); err != nil {
 			return false, "", err
 		}
-		ok := f.Spec.Reason == "Migration" &&
+		ok := f.Spec.Reason == reason && len(f.Spec.HostAddresses) == 0 &&
 			slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
 			f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
 		return ok, fmt.Sprintf("spec %+v status %+v", f.Spec, f.Status), nil
 	})
 }
 
-// heldBy lists what is left of the Machine uid in central and every cell: the
-// Machine itself (central), and its instances, grants and Fences.
-func heldBy(uid string) ([]string, error) {
+// heldBy lists what is left of the Machine name with uid in central
+// and every cell: the Machine itself (central), and its instances, grants
+// and Fences.
+func heldBy(name, uid string) ([]string, error) {
 	var left []string
 	var ms harness.List[harness.Machine]
 	if err := env.Get(ctx, &ms, "-n", ns, harness.ResMachine); err != nil {
@@ -320,7 +322,7 @@ func heldBy(uid string) ([]string, error) {
 		return nil, err
 	}
 	for _, f := range fs.Items {
-		if strings.HasPrefix(f.Metadata.Name, vmC+".e") {
+		if strings.HasPrefix(f.Metadata.Name, name+".e") {
 			left = append(left, "fence "+f.Metadata.Name)
 		}
 	}
