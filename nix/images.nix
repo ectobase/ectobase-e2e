@@ -5,7 +5,8 @@
 # - hostkit: a static busybox and a static kmod (XZ, ZSTD) in /opt/e2e/bin,
 #   outside /nix/store, so that the host's store can be mounted over the
 #   image's (the NixOS module tree links into it). The harness runs it
-#   privileged to load modules and to force-unmap krbd mappings.
+#   privileged to load modules, to force-unmap krbd mappings and, after a
+#   run with live migration, to remove device-mapper devices (dmsetup).
 # - registry: CNCF distribution's registry, configured by the harness
 #   (/etc/registry/config.yml, mounted).
 { pkgs, rev }:
@@ -27,7 +28,7 @@ in
     '';
     config = {
       Entrypoint = [ "/opt/e2e/bin/sh" ];
-      Env = [ "PATH=/opt/e2e/bin" ];
+      Env = [ "PATH=/opt/e2e/bin:${pkgs.lib.getBin pkgs.lvm2}/bin" ];
     };
   };
 

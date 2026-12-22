@@ -41,6 +41,9 @@ type Env struct {
 	RegistryHostPort string `json:"registryHostPort,omitempty"`
 	// RegistryPassword is the registry user's password.
 	RegistryPassword string `json:"registryPassword,omitempty"`
+	// LiveMigration: Up turned the experimental live migration on
+	// (LiveMigrationEnv).
+	LiveMigration bool `json:"liveMigration,omitempty"`
 	// LoadedImages are the Docker images this run loaded; Down removes them.
 	LoadedImages []string `json:"loadedImages,omitempty"`
 }

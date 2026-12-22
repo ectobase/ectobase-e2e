@@ -92,7 +92,11 @@ type downStep struct {
 
 // downSteps are Down's steps, in order (see Down).
 func downSteps(e *Env, n *Nix) []downStep {
-	unmap := func(ctx context.Context) error { return UnmapSuiteRBD(ctx, e, n) }
+	// First the device-mapper devices over the mappings (a migration
+	// target's), if a run with live migration left any.
+	unmap := func(ctx context.Context) error {
+		return errors.Join(RemoveSuiteDM(ctx, e, n), UnmapSuiteRBD(ctx, e, n))
+	}
 	return []downStep{
 		{"partitions", false, 2 * time.Minute, removeSuiteRules},
 		{"machines", false, machineGrace + time.Minute, func(ctx context.Context) error { return deleteMachines(ctx, e) }},
@@ -277,6 +281,7 @@ func containerRunning(ctx context.Context, name string) bool {
 
 // VerifyClean checks that nothing of the suite is left: no cluster of the
 // suite, no labelled container, no krbd mapping of the suite's pool, no
+// device-mapper device of provider-ceph, no
 // evpn-named device in the host's network namespace, none of images.
 func VerifyClean(ctx context.Context, images []string) error {
 	var p []string
@@ -298,6 +303,11 @@ func VerifyClean(ctx context.Context, images []string) error {
 		for _, m := range SuiteMappings(ms) {
 			p = append(p, fmt.Sprintf("krbd mapping rbd%s (pool %s, image %s)", m.ID, m.Pool, m.Image))
 		}
+	}
+	if devs, err := ListDMDevices("/sys"); err != nil {
+		p = append(p, fmt.Sprintf("device-mapper devices: %v", err))
+	} else if len(devs) > 0 {
+		p = append(p, fmt.Sprintf("device-mapper devices of provider-ceph: %+v", devs))
 	}
 	if links, err := HostLinks("/sys"); err != nil {
 		p = append(p, fmt.Sprintf("network devices: %v", err))

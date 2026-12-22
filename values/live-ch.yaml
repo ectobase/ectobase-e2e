@@ -1,0 +1,14 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# EXPERIMENTAL, only with E2E_LIVE_MIGRATION=1, over ch.yaml: live
+# migration on. The harness issues the certificates (one CA, one
+# certificate per host; harness.MigrationTLS). The minimum uptime is the
+# chart's default, written out because it must stay: it makes a
+# cloud-hypervisor deadlock early in a guest's boot rarer
+# (cloud-hypervisor#9463).
+machineruntime:
+  migrationTLSSecret: ectobase-migration-tls
+  flags:
+    disable-live-migration: false
+    live-migration-min-uptime: 10s

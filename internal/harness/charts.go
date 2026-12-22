@@ -42,6 +42,11 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	if err := installCentral(ctx, e, clients, originators); err != nil {
 		return fmt.Errorf("central: %w", err)
 	}
+	if e.LiveMigration {
+		if err := applyMigrationTLS(ctx, e); err != nil {
+			return fmt.Errorf("the migration certificates: %w", err)
+		}
+	}
 	for _, c := range Cells {
 		if err := installCell(ctx, e, c); err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
@@ -128,8 +133,8 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.ApplySecret(ctx, TenantNamespace, "e2e-registry", "kubernetes.io/dockerconfigjson", map[string][]byte{".dockerconfigjson": pull}); err != nil {
 		return err
 	}
-	_, err = e.Helm(ctx, "install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
-		"-f", e.values("ceph"), "--set", "image.tag="+e.Tags["ceph"], "--wait", "--timeout", "5m")
+	_, err = e.Helm(ctx, append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
+		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"], "--wait", "--timeout", "5m"}, e.liveValues("ceph")...)...)
 	return err
 }
 
@@ -233,9 +238,9 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 			"--set", "cell.service.nodePort=" + strconv.Itoa(c.NodePort),
 			"--set", "cell.server=" + e.CellServer(c), "--set", "cell.central.server=" + CentralServer,
 			"--set-json", "cell.hosts=" + hosts, "--set-json", "computelet.nodeSelector=" + onCell},
-		{"install", "ch", e.chart("ch"), "-n", c.Namespace,
+		append([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],
-			"--set-json", "machineruntime.nodeSelector=" + onCell},
+			"--set-json", "machineruntime.nodeSelector=" + onCell}, e.liveValues("ch")...),
 	}
 }
 

@@ -146,6 +146,11 @@ func StaleState(ctx context.Context, repo string) []string {
 		}
 		p = append(p, fmt.Sprintf("krbd mappings of pool %s exist: %s (make e2e-down)", CephPool, strings.Join(ids, ", ")))
 	}
+	if devs, err := ListDMDevices("/sys"); err != nil {
+		p = append(p, fmt.Sprintf("listing device-mapper devices: %v", err))
+	} else if len(devs) > 0 {
+		p = append(p, fmt.Sprintf("device-mapper devices of provider-ceph exist: %+v (make e2e-down)", devs))
+	}
 	if links, err := HostLinks("/sys"); err != nil {
 		p = append(p, fmt.Sprintf("listing network devices: %v", err))
 	} else if len(links) > 0 {

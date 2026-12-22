@@ -51,9 +51,20 @@ func Up(ctx context.Context, repo string) (*Env, error) {
 	if err := Preflight(ctx, repo); err != nil {
 		return nil, preflightError{err}
 	}
+	live, err := LiveMigrationWanted()
+	if err != nil {
+		return nil, preflightError{err}
+	}
 	e, err := NewEnv(repo)
 	if err != nil {
 		return nil, err
+	}
+	if live {
+		log.Printf("up: %s=1: EXPERIMENTAL live migration on", LiveMigrationEnv)
+		e.LiveMigration = true
+		if err := e.Save(); err != nil {
+			return e, err
+		}
 	}
 	return e, runSteps(ctx, e, NewNix(repo), UpSteps)
 }

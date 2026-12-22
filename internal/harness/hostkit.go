@@ -136,7 +136,7 @@ func MissingModules(sysfs string, mods []string) []string {
 // never open a krbd device (systemd resolves DeviceAllow=block-* at unit
 // start; provider-cloud-hypervisor docs/operations.md).
 func LoadModules(ctx context.Context, e *Env, n *Nix) error {
-	missing := MissingModules("/sys", Modules)
+	missing := MissingModules("/sys", e.modules())
 	if len(missing) == 0 {
 		log.Printf("modules: all loaded")
 		return nil

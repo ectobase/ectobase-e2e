@@ -84,6 +84,9 @@ type RBDMapping struct {
 	// IP of the host whose network namespace mapped it (libceph uses the
 	// mapping process's).
 	ClientAddr string
+	// ReadOnly: the mapping takes no write (a migration target's until its
+	// promotion).
+	ReadOnly bool
 }
 
 // ClientIP is the IP of m's ClientAddr ("" when it has none).
@@ -118,7 +121,7 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 	var out []RBDMapping
 	for _, e := range entries {
 		id := e.Name()
-		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr")})
+		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr"), ReadOnly: readOnlyRBD(sysfs, id)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, _ := strconv.Atoi(out[i].ID)
@@ -126,6 +129,13 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 		return a < b
 	})
 	return out, nil
+}
+
+// readOnlyRBD reports whether the block device of the krbd mapping id is
+// read-only.
+func readOnlyRBD(sysfs, id string) bool {
+	b, err := os.ReadFile(filepath.Join(sysfs, "block", "rbd"+id, "ro"))
+	return err == nil && strings.TrimSpace(string(b)) == "1"
 }
 
 // SuiteMappings are the mappings of the suite's Ceph pool.

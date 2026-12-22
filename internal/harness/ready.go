@@ -65,6 +65,11 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 	}
+	if e.LiveMigration {
+		if err := e.waitLiveMigration(ctx); err != nil {
+			return err
+		}
+	}
 	return e.waitStable(ctx)
 }
 
