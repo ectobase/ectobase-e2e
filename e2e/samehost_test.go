@@ -267,8 +267,10 @@ func (s *diskStates) add(clients []string, err error) {
 // (every kind node's are the host's), and in Ceph the owners of its
 // exclusive lock and its watchers.
 type diskWatch struct {
-	volume                     string
-	mappings, owners, watchers diskStates
+	volume string
+	// mappings are every mapping's clients, writable those whose mapping
+	// takes writes.
+	mappings, writable, owners, watchers diskStates
 }
 
 // start samples until stop closes; the fields are read after wg.
@@ -276,11 +278,15 @@ func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 	image := harness.CephPool + "/" + d.volume + "/disk"
 	loop(wg, stop, 10*time.Millisecond, func() {
 		ms, err := mappingsOf(d.volume)
-		var clients []string
+		var clients, writable []string
 		for _, m := range ms {
 			clients = append(clients, m.ClientID)
+			if !m.ReadOnly {
+				writable = append(writable, m.ClientID)
+			}
 		}
 		d.mappings.add(clients, err)
+		d.writable.add(writable, err)
 	})
 	loop(wg, stop, 50*time.Millisecond, func() {
 		var locks []struct {

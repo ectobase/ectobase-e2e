@@ -78,6 +78,10 @@ func testMain(m *testing.M) int {
 			return 1
 		}
 		env = e
+		if err := env.CheckLiveMigration(); err != nil {
+			log.Printf("E2E_REUSE=1: %v", err)
+			return 1
+		}
 	} else {
 		env, err = harness.Up(ctx, repo)
 		if err != nil {

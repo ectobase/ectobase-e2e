@@ -32,8 +32,15 @@ import (
 //
 // FabricSubjects of fenced Machines stay while their address fences last
 // (3 h; provider-evpn docs/operations.md), so they are not checked.
-func testCleanup(t *testing.T) {
-	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmA, vmB, vmD, "--ignore-not-found", "--wait=false")
+func testCleanup(t *testing.T) { cleanup(t, vmA, vmB, vmD) }
+
+// cleanup is testCleanup for the given Machines and their boot Volumes.
+func cleanup(t *testing.T, machines ...string) {
+	t.Helper()
+	del := func(res string, names ...string) {
+		kubectl(t, append(append([]string{"-n", ns, "delete", res}, names...), "--ignore-not-found", "--wait=false")...)
+	}
+	del(harness.ResMachine, machines...)
 	gone(t, central, harness.ResMachine, 10*time.Minute)
 	for _, c := range harness.RuntimeScopes() {
 		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
@@ -41,7 +48,11 @@ func testCleanup(t *testing.T) {
 		}
 	}
 	gone(t, central, harness.ResFence, 5*time.Minute)
-	kubectl(t, "-n", ns, "delete", harness.ResVolume, vmA+"-root", vmB+"-root", vmD+"-root", "--ignore-not-found", "--wait=false")
+	var volumes []string
+	for _, m := range machines {
+		volumes = append(volumes, m+"-root")
+	}
+	del(harness.ResVolume, volumes...)
 	kubectl(t, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
 	gone(t, central, harness.ResVolume, 5*time.Minute)
 	gone(t, central, harness.ResNetwork, 5*time.Minute)
@@ -68,6 +79,9 @@ func testCleanup(t *testing.T) {
 		})
 	}
 	waitMappings(t, 0)
+	if devs, err := harness.ListDMDevices("/sys"); err != nil || len(devs) != 0 {
+		t.Errorf("device-mapper devices of provider-ceph are left: %+v (%v)", devs, err)
+	}
 	for _, w := range harness.AllHosts() {
 		hostIsEmpty(t, w)
 	}

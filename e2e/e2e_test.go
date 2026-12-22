@@ -15,10 +15,10 @@ import (
 // TestE2E runs the scenarios in order on one environment; each builds on
 // the state the one before leaves, so the first failure ends the run.
 func TestE2E(t *testing.T) {
-	for _, sc := range []struct {
-		name string
-		run  func(*testing.T)
-	}{
+	if env.LiveMigration {
+		t.Fatalf("the suite tests the supported configuration; this environment was made with %s=1", harness.LiveMigrationEnv)
+	}
+	runScenarios(t, []scenario{
 		{"Environment", testEnvironment},
 		{"GoldenPath", testGoldenPath},
 		{"CellIsolation", testCellIsolation},
@@ -29,7 +29,19 @@ func TestE2E(t *testing.T) {
 		{"HostLoss", testHostLoss},
 		{"CellDisconnect", testCellDisconnect},
 		{"Cleanup", testCleanup},
-	} {
+	})
+}
+
+// scenario is one named part of a run.
+type scenario struct {
+	name string
+	run  func(*testing.T)
+}
+
+// runScenarios runs scenarios in order, up to the first failure.
+func runScenarios(t *testing.T, scenarios []scenario) {
+	t.Helper()
+	for _, sc := range scenarios {
 		if !t.Run(sc.name, failOnPanic(sc.run)) {
 			t.Fatalf("%s failed; the later scenarios build on it", sc.name)
 		}

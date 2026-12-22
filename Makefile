@@ -86,20 +86,37 @@ e2e-down: ## Remove the environment and check that the host is clean
 E2E_TIMEOUT ?= 120m
 export E2E_TIMEOUT E2E_KEEP E2E_REUSE
 
+# E2E_LIVE_MIGRATION=1 makes an environment with the EXPERIMENTAL live
+# migration on (internal/harness/live.go, values/live-*.yaml). Off by
+# default; the default suite refuses such an environment, and
+# TestLiveMigration any other.
+E2E_LIVE_MIGRATION ?= 0
+export E2E_LIVE_MIGRATION
+# E2E_RUN picks the test: the default suite, or the live migration's.
+ifeq ($(E2E_LIVE_MIGRATION),1)
+E2E_RUN ?= ^TestLiveMigration$$
+else
+E2E_RUN ?= ^TestE2E$$
+endif
+
 .PHONY: e2e
 e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 keeps the environment
 	@$(E2E_ENV_BUILD) || exit 1; \
 	to=$$(bin/e2e-env go-timeout) || exit 1; \
 	if [ "$(E2E_REUSE)" != 1 ]; then bin/e2e-env preflight || exit 1; fi; \
-	rc=0; $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $$to $(testargs) || rc=$$?; \
+	rc=0; $(GO) test -tags e2e ./e2e -run '$(E2E_RUN)' -v -count=1 -timeout $$to $(testargs) || rc=$$?; \
 	if [ "$(E2E_KEEP)" != 1 ] && [ "$(E2E_REUSE)" != 1 ]; then bin/e2e-env down || rc=1; fi; \
 	exit $$rc
+
+.PHONY: e2e-live-migration
+e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on
+	$(MAKE) e2e E2E_LIVE_MIGRATION=1
 
 .PHONY: e2e-test
 e2e-test: ## The scenarios against the environment make e2e-up made (it stays; the scenarios expect a fresh one)
 	@$(E2E_ENV_BUILD) || exit 1; \
 	to=$$(bin/e2e-env go-timeout) || exit 1; \
-	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run TestE2E -v -count=1 -timeout $$to $(testargs)
+	E2E_REUSE=1 $(GO) test -tags e2e ./e2e -run '$(E2E_RUN)' -v -count=1 -timeout $$to $(testargs)
 
 .PHONY: e2e-logs
 e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts/<time>/
