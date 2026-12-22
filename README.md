@@ -45,8 +45,12 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
 2. GoldenPath: Network, imported boot volumes (persistent storage), DHCP,
    host binding, ping, data across a power cycle;
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
-   certificates, and in central each cell's principal reads and writes
-   nothing of the other cell's or central's but its own cell's objects;
+   certificates, and in central each cell's principal, with the very
+   token its broker uses (read from the broker's pod by an ephemeral
+   container), reads and writes nothing of the other cell's or central's
+   but its own cell's objects: not the other cell's grants or the
+   volume credentials in them, and no cell changes a committed
+   assignment;
 4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
    a Machine offline;
 5. OfflineMigration, with a data volume added while the VM runs (staged,
@@ -60,7 +64,9 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
    moved, and a power cycle (a gated power-on) completes;
 7. HostLoss by partition (the host loses its cell-apiserver's endpoint and
    nothing else): the Fence and recovery, and a leftover VM that is cut off;
-8. CellDisconnect: an offline move across cells to cell-b, then cell-b
+8. CellDisconnect: an offline move across cells to cell-b, after which
+   the moved instance and its grants are cell-b's alone and the obsolete
+   ones, once central retired them, are gone for cell-a too; then cell-b
    is partitioned from central (its egress policy loses `central.e2e`)
    past its grace: its VM runs on, the cell is Lost, nothing fences or
    recovers, and a Machine selecting cell-b is not placed. After the heal

@@ -82,8 +82,11 @@ func testCellDisconnect(t *testing.T) {
 
 	a := machine(t, vmA)
 	target := cellHosts(t, harness.CellB.Name)[0]
+	before := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
+	oldGrants := grantsOfInstance(t, before)
 	requestMigration(t, vmA, a.Status.Epoch, "Offline", "", harness.CellB.Name)
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
+	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
 	old := guest(t, vmA)
 	if ip, mac := address(t, old); ip != s.ipA || mac != s.macA {
 		t.Errorf("on cell-b vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)

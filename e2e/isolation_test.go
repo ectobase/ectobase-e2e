@@ -6,12 +6,13 @@
 package e2e
 
 import (
-	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
@@ -26,14 +27,18 @@ import (
 //     cell-apiserver (trusting its serving certificate), are Unauthorized,
 //     and the other way round.
 //   - In central, each cell's principal (the ServiceAccount
-//     ectobase-cells/<cell>, with a token of its own, as its broker's
-//     credential agent gets) reads its own ComputeCell and the instance
+//     ectobase-cells/<cell>, with the token its broker uses, read from the
+//     broker's pod) reads its own ComputeCell and the instance
 //     copies of its own cell, and nothing else: the other cell's
 //     ComputeCell and heartbeat Lease, the tenant's Machines, Volumes and
 //     Fences, central's Secrets and the other cell's instances are
 //     denied; vm-a's instance does not exist for cell-b. It can neither
 //     change the other cell's ComputeCell nor delete or create
 //     instances.
+//   - The assignment: vm-a's grants (its volume's credentials among
+//     them) do not exist for cell-b, which can neither patch nor bind
+//     them; cell-a moves neither its instance nor a grant to cell-b, and
+//     writes cell-b's heartbeat Lease no more than cell-b's objects.
 func testCellIsolation(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, o := range harness.Cells {
@@ -91,6 +96,87 @@ func testCellIsolation(t *testing.T) {
 	if s := harness.Stderr(err); !strings.Contains(s, "(NotFound)") && !strings.Contains(s, "(Forbidden)") {
 		t.Fatalf("cell-b's principal deleting cell-a's instance %s: %v; want NotFound or Forbidden", inst, err)
 	}
+
+	// The assignment (core docs/architecture.md, "Cell assignment"): vm-a's
+	// grants, its volume's credentials among them, are cell-a's alone, and
+	// no cell changes what central committed.
+	grants := grantsOfInstance(t, inst)
+	if !slices.ContainsFunc(grants, func(g string) bool { return strings.HasPrefix(g, harness.ResVolumeAttachment+"/") }) {
+		t.Fatalf("%s has no VolumeAttachment in central: %v", inst, grants)
+	}
+	for _, g := range grants {
+		if out, err := asCell(t, harness.CellA, "-n", ns, "get", g); err != nil {
+			t.Fatalf("cell-a's principal reading its own grant %s: %v\n%s", g, err, out)
+		}
+		_, err := asCell(t, harness.CellB, "-n", ns, "get", g)
+		refused(t, err, "NotFound", "cell-b's principal reading cell-a's grant "+g)
+		_, err = asCell(t, harness.CellB, "-n", ns, "patch", g, "--type=merge", "-p", `{"metadata":{"finalizers":["e2e.ectobase.dev/breach"]}}`)
+		refused(t, err, "NotFound", "cell-b's principal patching cell-a's grant "+g)
+		_, err = asCell(t, harness.CellA, "-n", ns, "patch", g, "--type=merge", "-p",
+			fmt.Sprintf(`{"spec":{"cellRef":{"name":%q,"uid":%q}}}`, harness.CellB.Name, computeCell(t, harness.CellB).Metadata.UID))
+		refusedAny(t, err, "cell-a's principal moving its grant "+g+" to cell-b", "Forbidden", "Invalid")
+	}
+	if net := firstOf(grants, harness.ResNetworkAttachment); net != "" {
+		_, err := asCell(t, harness.CellB, "-n", ns, "patch", net, "--subresource=status", "--type=merge", "-p",
+			`{"status":{"binding":{"node":"breach","mac":"02:00:00:00:00:01","epoch":1}}}`)
+		// kubectl reads the status before it patches it; the authorizer may
+		// refuse that read (Forbidden) before the boundary answers NotFound.
+		refusedAny(t, err, "cell-b's principal binding cell-a's grant "+net, "NotFound", "Forbidden")
+	}
+	if out, err := asCell(t, harness.CellB, "-n", ns, "get", harness.ResVolumeAttachment, "-l", "runtime.ectobase.dev/cell="+harness.CellB.Name, "-o", "name"); err != nil {
+		t.Fatalf("cell-b's principal listing its own cell's VolumeAttachments: %v\n%s", err, out)
+	} else if strings.Contains(out, inst) {
+		t.Fatalf("cell-b's own list shows cell-a's grants of %s:\n%s", inst, out)
+	}
+	_, err = asCell(t, harness.CellA, "-n", ns, "patch", harness.ResMachineInstance, inst, "--type=merge", "-p",
+		fmt.Sprintf(`{"spec":{"cellRef":{"name":%q,"uid":%q}}}`, harness.CellB.Name, computeCell(t, harness.CellB).Metadata.UID))
+	refused(t, err, "Forbidden", "cell-a's principal moving its instance "+inst+" to cell-b")
+	if out, err := asCell(t, harness.CellA, "-n", harness.CellNamespace, "get", harness.ResLease, harness.CellLease(harness.CellA.Name)); err != nil {
+		t.Fatalf("cell-a's principal reading its own heartbeat Lease: %v\n%s", err, out)
+	}
+	_, err = asCell(t, harness.CellA, "-n", harness.CellNamespace, "annotate", harness.ResLease, harness.CellLease(harness.CellB.Name), "e2e.ectobase.dev/probe=1", "--overwrite")
+	refused(t, err, "Forbidden", "cell-a's principal writing cell-b's heartbeat Lease")
+}
+
+// grantsOfInstance are the grants of instance inst in central, as
+// <resource>/<name> (VolumeAttachments and NetworkAttachments).
+func grantsOfInstance(t *testing.T, inst string) []string {
+	t.Helper()
+	var out []string
+	for _, res := range []string{harness.ResVolumeAttachment, harness.ResNetworkAttachment} {
+		names := kubectl(t, "-n", ns, "get", res, "-o", `jsonpath={range .items[?(@.spec.instanceName=="`+inst+`")]}{.metadata.name}{"\n"}{end}`)
+		for n := range strings.FieldsSeq(names) {
+			out = append(out, res+"/"+n)
+		}
+	}
+	return out
+}
+
+// firstOf is the first of grants of resource res, or "".
+func firstOf(grants []string, res string) string {
+	for _, g := range grants {
+		if strings.HasPrefix(g, res+"/") {
+			return g
+		}
+	}
+	return ""
+}
+
+// refusedAny fails unless err is kubectl's answer from the server with one
+// of reasons.
+func refusedAny(t *testing.T, err error, what string, reasons ...string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s succeeded; want one of %v", what, reasons)
+	}
+	s := harness.Stderr(err)
+	for _, r := range reasons {
+		// kubectl prints a 422 as "<Kind> \"<name>\" is invalid: …".
+		if strings.Contains(s, "Error from server ("+r+")") || (r == "Invalid" && strings.Contains(s, "\" is invalid: ")) {
+			return
+		}
+	}
+	t.Fatalf("%s: %v; want one of %v", what, err, reasons)
 }
 
 // otherCell is the suite's other cell.
@@ -101,21 +187,59 @@ func otherCell(c *harness.Cell) *harness.Cell {
 	return harness.CellA
 }
 
+// brokerTokens are the brokers' tokens read so far, by cell: each is
+// read again once it is brokerTokenReuse old (the credential agent
+// requests a new one after half of its 10-minute lifetime, so one read
+// now stays valid for at least that long).
+var brokerTokens = map[string]struct {
+	token string
+	at    time.Time
+}{}
+
+// brokerTokenReuse is how long a broker token read is used.
+const brokerTokenReuse = 2 * time.Minute
+
 // asCell runs kubectl against central as cell c's principal, the
-// ServiceAccount ectobase-cells/<cell>, with a short-lived token of it (its
-// UID in the token, as the broker's own), over central's external
-// endpoint's CA: nothing else authenticates the request.
+// ServiceAccount ectobase-cells/<cell>, with the very token c's broker
+// authenticates with (harness.BrokerToken: its credential agent's, read
+// from the broker's pod), over central's external endpoint and CA: nothing
+// else authenticates the request. The token goes into a kubeconfig of the
+// test's temporary directory (0600), never into a command line or a log.
 func asCell(t *testing.T, c *harness.Cell, args ...string) (string, error) {
 	t.Helper()
-	token := strings.TrimSpace(kubectl(t, "-n", harness.CellNamespace, "create", "token", c.Name, "--duration=10m"))
+	tok, ok := brokerTokens[c.Name]
+	if !ok || time.Since(tok.at) > brokerTokenReuse {
+		token, pod, err := env.BrokerToken(ctx, c)
+		if err != nil {
+			t.Fatalf("reading %s's broker token: %v", c.Name, err)
+		}
+		t.Logf("%s's principal: its broker's token, read from %s", c.Name, pod)
+		tok.token, tok.at = token, time.Now()
+		brokerTokens[c.Name] = tok
+	}
 	server := strings.TrimSpace(kubectl(t, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"))
-	ca := filepath.Join(t.TempDir(), "ca.crt")
-	caData := kubectl(t, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
-	if err := writeBase64(ca, caData); err != nil {
+	caData := strings.TrimSpace(kubectl(t, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}"))
+	body := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+  - name: central
+    cluster:
+      server: %s
+      certificate-authority-data: %s
+users:
+  - name: %s
+    user:
+      token: %s
+contexts:
+  - name: principal
+    context: {cluster: central, user: %s}
+current-context: principal
+`, server, caData, c.Name, tok.token, c.Name)
+	p := filepath.Join(t.TempDir(), c.Name+".kubeconfig")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", os.DevNull, "--server", server,
-		"--certificate-authority", ca, "--token", token}, args...)...)
+	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", p}, args...)...)
 }
 
 // crossCellKubeconfig is a kubeconfig with the client certificate of the
@@ -170,11 +294,44 @@ func unauthorized(t *testing.T, err error, what string) {
 	}
 }
 
-// writeBase64 writes the base64 data b64 decoded to path.
-func writeBase64(path, b64 string) error {
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
-	if err != nil {
-		return err
+// isolatedMigratedGrants checks the assignment across vm-a's move from
+// cell-a (instance before, its grants oldGrants) to cell-b (instance
+// after), as each cell's broker authenticates: the new instance and its
+// grants are cell-b's and do not exist for cell-a; the obsolete ones never
+// existed for cell-b, and once central retired them (they are gone from
+// central) cell-a reaches them no more either.
+func isolatedMigratedGrants(t *testing.T, before string, oldGrants []string, after string) {
+	t.Helper()
+	newGrants := grantsOfInstance(t, after)
+	if len(newGrants) == 0 {
+		t.Fatalf("%s has no grants in central", after)
 	}
-	return os.WriteFile(path, b, 0o600)
+	for _, g := range append([]string{harness.ResMachineInstance + "/" + after}, newGrants...) {
+		if out, err := asCell(t, harness.CellB, "-n", ns, "get", g); err != nil {
+			t.Fatalf("cell-b's principal reading the migrated %s: %v\n%s", g, err, out)
+		}
+		_, err := asCell(t, harness.CellA, "-n", ns, "get", g)
+		refused(t, err, "NotFound", "cell-a's principal reading the migrated "+g)
+	}
+	obsolete := append([]string{harness.ResMachineInstance + "/" + before}, oldGrants...)
+	for _, g := range obsolete {
+		_, err := asCell(t, harness.CellB, "-n", ns, "get", g)
+		if err == nil || !harness.IsNotFound(err) {
+			t.Fatalf("cell-b's principal reading cell-a's obsolete %s: %v; want NotFound", g, err)
+		}
+	}
+	eventually(t, 5*time.Minute, "central to retire "+before+" and its grants", func() (bool, string, error) {
+		for _, g := range obsolete {
+			if _, err := env.Kubectl(ctx, "-n", ns, "get", g); err == nil {
+				return false, g + " is still in central", nil
+			} else if !harness.IsNotFound(err) {
+				return false, "", err
+			}
+		}
+		return true, "", nil
+	})
+	for _, g := range obsolete {
+		_, err := asCell(t, harness.CellA, "-n", ns, "get", g)
+		refused(t, err, "NotFound", "cell-a's principal reading its retired "+g)
+	}
 }
