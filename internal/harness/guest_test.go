@@ -186,3 +186,33 @@ func TestLongestGap(t *testing.T) {
 		}
 	}
 }
+
+func TestPingGaps(t *testing.T) {
+	if _, err := exec.LookPath("awk"); err != nil {
+		t.Skip("no awk")
+	}
+	var b strings.Builder
+	b.WriteString("PING 10.20.0.3 (10.20.0.3): 56 data bytes\n")
+	for seq := range 60 {
+		rtt := 0.5
+		switch {
+		case seq >= 10 && seq < 15:
+			continue // lost
+		case seq >= 15 && seq < 40:
+			rtt = float64(40-seq) * 100 // held until 4.0 s
+		}
+		fmt.Fprintf(&b, "64 bytes from 10.20.0.3: seq=%d ttl=64 time=%.3f ms\n", seq, rtt)
+	}
+	file := filepath.Join(t.TempDir(), "ping")
+	if err := os.WriteFile(file, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("sh", "-c", PingGapsScript(file, 0.1)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	lost, silence, slowest, ok := ParsePingGaps(string(out))
+	if !ok || lost != 5 || silence != 3.1 || slowest != 2500 {
+		t.Errorf("%q: lost %d, silence %v s, slowest %v ms (%v); want 5, 3.1, 2500", out, lost, silence, slowest, ok)
+	}
+}

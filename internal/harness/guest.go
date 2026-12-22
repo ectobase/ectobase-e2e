@@ -184,3 +184,29 @@ func LongestGap(out string, tx int) int {
 	}
 	return longest
 }
+
+// PingGapsScript prints, for a busybox ping's output in file, sent every
+// interval seconds: "longest-lost N silence S slowest-ms R". N is the longest
+// run of unanswered requests; S the longest time without any answer, by when
+// each arrived (when it was sent, by its sequence number, plus its time). A
+// host that holds packets for a paused guest answers them late: S counts that
+// pause, N does not.
+func PingGapsScript(file string, interval float64) string {
+	return fmt.Sprintf(`awk -v i=%g '/ seq=/{s=$0;sub(/.* seq=/,"",s);s+=0;r=$0;sub(/.* time=/,"",r);r+=0;`+
+		`a=s*i+r/1000;if(!n++){p=-1;l=0} if(s-p-1>g)g=s-p-1; if(s>p)p=s; if(a-l>q)q=a-l; if(a>l)l=a; if(r>w)w=r}`+
+		` END{printf "longest-lost %%d silence %%.2f slowest-ms %%.1f\n",g,q,w}' %s`, interval, file)
+}
+
+var pingGaps = regexp.MustCompile(`longest-lost (\d+) silence ([\d.]+) slowest-ms ([\d.]+)`)
+
+// ParsePingGaps reads PingGapsScript's line.
+func ParsePingGaps(out string) (lost int, silence, slowestMS float64, ok bool) {
+	m := pingGaps.FindStringSubmatch(out)
+	if m == nil {
+		return 0, 0, 0, false
+	}
+	lost, _ = strconv.Atoi(m[1])
+	silence, _ = strconv.ParseFloat(m[2], 64)
+	slowestMS, _ = strconv.ParseFloat(m[3], 64)
+	return lost, silence, slowestMS, true
+}
