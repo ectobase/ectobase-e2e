@@ -36,7 +36,9 @@ hosts it.
 The suite is the cell PoC's acceptance test (milestones M1 and M2,
 minimal disconnected operation): two cells, cell-a and cell-b, under one
 central, in one cluster. Live migration is off (provider-cloud-hypervisor's
-default, until it is qualified): every move is offline. The scenarios run
+default, until it is qualified): every move is offline. An experimental
+opt-in turns it on for one scenario of its own ([Live
+migration](#live-migration-experimental)). The scenarios run
 in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
 1. Environment: every host Ready through its cell, each cell's egress
    policy holds (it reaches its own cell-apiserver and central's external
@@ -114,7 +116,7 @@ minutes after the last heartbeat.
   `nft_meta_bridge` into the host's kernel from a privileged container (on
   NixOS, from the booted system's module tree), and leaves them loaded.
   Calico's ipsets may make the kernel load `ip_set` and `xt_set`
-  modules on demand.
+  modules on demand. With the experimental live migration, `dm_mod` too.
 - **krbd mappings.** It maps Ceph volumes with the host's kernel (krbd).
   The mappings are global: Down unmaps them (forced if need be). The
   preflight refuses to start while one of the suite's pool exists.
@@ -145,6 +147,62 @@ make e2e-up             # make the environment, leave it running
 make e2e-test           # the scenarios against it (they expect a fresh one)
 make e2e-logs           # collect its logs
 make e2e-down           # remove it, then check the host is clean
+```
+
+### Live migration (experimental)
+
+Live migration is not supported: no provider combination is qualified, and
+the default environment has it off. `E2E_LIVE_MIGRATION=1` turns it on for
+an environment of disposable VMs:
+
+```
+make e2e-live-migration                  # Up with it on, the scenario, Down
+make e2e-up E2E_LIVE_MIGRATION=1         # or by hand: such an environment,
+make e2e-test E2E_LIVE_MIGRATION=1       # the scenario against it (again and again)
+```
+
+What the opt-in sets (`internal/harness/live.go`, `values/live-*.yaml`):
+
+| Component | Setting |
+|---|---|
+| cloud-hypervisor | `disable-live-migration: false`, and a certificate per host for the migration stream (one CA for all cells). `live-migration-min-uptime` stays at 10s: it makes a deadlock early in a guest's boot rarer (cloud-hypervisor#9463) |
+| ceph | `--experimental-volume-writer-handoff` |
+| evpn, core | no switch: the classes allow live migration (`manifests/central.yaml`) and the providers' capabilities decide |
+
+Up fails, naming the component, unless every host and the VolumePool then
+report that they support it, and the scenario checks what the network
+provider says of its grant. It asks for `Live`, which core never turns into
+an offline move. A reused environment keeps the setting it was made with;
+the default suite refuses one with live migration on, and the scenario one
+without. The host needs `dm_mod` as well (a migration target's volume is
+staged behind a device-mapper device, which Down removes if a failed run
+left it).
+
+A user moves a Machine live as offline, with another mode:
+
+```
+kubectl -n e2e annotate machines.compute.ectobase.dev demo \
+  compute.ectobase.dev/migrate=$(kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.epoch}') \
+  compute.ectobase.dev/migrate-mode=Live
+kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.migration}'
+```
+
+The scenario (`TestLiveMigration`, `e2e/livemigration_test.go`): a VM on
+cell-a that writes to its Ceph disk all the while moves to cell-a's other
+host. It fails unless every acknowledged write is on the disk, once and in
+order (a hash chain read from Ceph itself), the guest keeps its boot id and
+its in-memory counters, a peer on a third host reaches it at the same IP
+and MAC, the two VMMs' vCPUs never run at the same time, the target's
+mapping takes no write before the source's client is blocklisted, and the
+source's fences, mapping, cephx user, units and tap go on their own. Each
+run's durations, downtime, network outage and evidence are in
+`artifacts/record/live-migration-<time>.json`.
+
+`TestLiveMigrationRefused` is the other side, for a kept default
+environment: an explicit `Live` is `Blocked` and nothing starts.
+
+```
+make e2e-test E2E_RUN='^TestLiveMigrationRefused$$'
 ```
 
 ### Using a kept environment
@@ -230,7 +288,7 @@ docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/m
   --id $iid --machine-id $mid --epoch $epoch --timeout 60s -- 'ip -4 addr show dev eth0'
 ```
 
-To move it (offline: live migration is off), annotate it with its current
+To move it (offline: live migration is off by default), annotate it with its current
 epoch (`compute.ectobase.dev/migrate-host` or `-cell` pick the target):
 
 ```
