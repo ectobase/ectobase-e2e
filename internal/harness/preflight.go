@@ -17,12 +17,12 @@ import (
 var Tools = []string{"docker", "kind", "kubectl", "helm", "nix", "go", "oras"}
 
 // MinFreeGiB is the free space the preflight wants on the filesystems of
-// Docker's root and /nix/store: E2E_MIN_FREE_GIB, 15 when unset. A value
+// Docker's root and /nix/store: E2E_MIN_FREE_GIB, 20 when unset. A value
 // that is not a whole number of GiB is an error, not the default.
 func MinFreeGiB() (uint64, error) {
 	v := os.Getenv("E2E_MIN_FREE_GIB")
 	if v == "" {
-		return 15, nil
+		return 20, nil
 	}
 	n, err := strconv.ParseUint(v, 10, 64)
 	if err != nil {

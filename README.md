@@ -44,8 +44,7 @@ it from a fresh pod in each cell's namespace. This stands in
 for separate clusters: a cell must need nothing from the Kubernetes that
 hosts it.
 
-The suite is the cell PoC's acceptance test (milestones M1 and M2,
-minimal disconnected operation): two cells, cell-a and cell-b, under one
+The suite is the cell PoC's acceptance test (milestones M1 to M4): two cells, cell-a and cell-b, under one
 central, in one cluster. Live migration is off (provider-cloud-hypervisor's
 default, until it is qualified): every move is offline. An experimental
 opt-in turns it on for one scenario of its own ([Live
@@ -129,8 +128,9 @@ minutes after the last heartbeat.
   sudo.
 - Nix with flakes. `nix develop` provides go, kind, kubectl, helm, oras
   and cloud-hypervisor.
-- About 15 GiB free on the filesystems of Docker's root and `/nix/store`
-  (`E2E_MIN_FREE_GIB` changes the check). Its containers peak at about
+- About 20 GiB free on the filesystems of Docker's root and `/nix/store`
+  (`E2E_MIN_FREE_GIB` changes the check), and 5 GiB more for a first build
+  of the images. Its containers peak at about
   4.5 GiB of RAM (`docker stats`, VMs included); keep 9 GiB free.
 - No other ectobase kind cluster (`ectobase-*`) on the host.
 

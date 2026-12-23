@@ -24,8 +24,8 @@ func TestCheckDockerInfo(t *testing.T) {
 
 func TestMinFreeGiB(t *testing.T) {
 	t.Setenv("E2E_MIN_FREE_GIB", "")
-	if got, err := MinFreeGiB(); err != nil || got != 15 {
-		t.Errorf("default MinFreeGiB = %d, want 15", got)
+	if got, err := MinFreeGiB(); err != nil || got != 20 {
+		t.Errorf("default MinFreeGiB = %d, want 20", got)
 	}
 	t.Setenv("E2E_MIN_FREE_GIB", "3")
 	if got, err := MinFreeGiB(); err != nil || got != 3 {
