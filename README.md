@@ -2,15 +2,16 @@
 
 The end-to-end suite of [ectobase](https://github.com/ectobase/ectobase).
 It runs the whole system in one kind cluster on one host, with the real
-Helm charts and Nix-built images of core and the three providers, against
-a real single-node Ceph (krbd), cloud-hypervisor VMs and the evpn fabric.
+Helm charts and Nix-built images of core and the four providers, against
+a real single-node Ceph (krbd), cloud-hypervisor VMs, the evpn fabric and
+a plain Linux bridge on every host.
 Central and each cell have a namespace of their own:
 
 | Node (`kind/e2e.yaml`) | Runs |
 |---|---|
 | `ectobase-e2e-control-plane` | Kubernetes only (it keeps its control-plane taint) |
-| `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd in `ectobase-system`, the evpn reflector in `ectobase-evpn-system`, the providers' identities in `ectobase-providers` (the ceph volumeprovider, the evpn controller); each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
-| `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts: the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin and the evpn agent |
+| `ectobase-e2e-worker` (infra) | central: core's apiserver (all groups), controller manager and etcd in `ectobase-system`, the evpn reflector in `ectobase-evpn-system`, the providers' identities in `ectobase-providers` (the ceph volumeprovider, the evpn and bridge controllers); each cell's control plane in its namespace (`ectobase-cell-a`, `ectobase-cell-b`): its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
+| `ectobase-e2e-worker2`, `-worker3` | cell-a's hosts: the computelet, the cloud-hypervisor runtime (cell-a's release), the krbd volumeplugin, the evpn and the bridge agent |
 | `ectobase-e2e-worker4` | cell-b's host: the same |
 
 The hosts are tainted `ectobase.dev/host` and labelled `ectobase.dev/cell`;
@@ -20,7 +21,17 @@ table names each cell's namespace, hosts and cell-apiserver NodePort.
 Next to the cluster on the kind network: the Ceph container
 (`ectobase-e2e-ceph`), a registry (`registry.e2e`) with the guest's disk
 artifact, and central's external endpoint (`central.e2e`, a TCP relay to
-the kube-apiserver), the only way a cell reaches central.
+the kube-apiserver), the only way a cell reaches central. On every host,
+the harness makes the bridge `br0` (`10.30.<n>.1/24`, a network per host)
+with a DHCP server, a dnsmasq container in the host's network namespace
+(`ectobase-e2e-dhcp-<host>`): what provider-bridge expects of its operator.
+
+The providers register themselves: each chart's hook Job makes the
+VolumePool or NetworkPlugin with the provider's identity, a ServiceAccount
+in `ectobase-providers`. The computelets find the hosts' plugins by their
+sockets in `/run/ectobase/plugins`; no flag names one. A provider must
+report a host ready before anything that needs it is placed there, and Up
+ends only when every provider reports every host ready.
 
 Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
@@ -45,7 +56,9 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
    endpoint, not the hosting kube-apiserver, central's in-cluster Service
    or the other cell's cell-apiserver);
 2. GoldenPath: Network, imported boot volumes (persistent storage), DHCP,
-   host binding, ping, data across a power cycle;
+   host binding, ping, data across a power cycle; the volume's grant is
+   authorized for its host's incarnation, with a credential that is not in
+   the connection context and that no other host can read;
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
    certificates, and in central each cell's principal, with the very
    token its broker uses (read from the broker's pod by an ephemeral
@@ -63,26 +76,38 @@ in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
    recovers on the same host incarnation, while its old krbd mapping is
    still there when the new epoch is granted. The data is intact, and the
    volume never has two mappings, lock owners or epochs watching it;
-7. CentralLoss: central is down as a whole for five minutes (its external
+7. BridgeNetwork: a Machine on the host's bridge gets a DHCP address there
+   and reaches the bridge; one with an evpn and a bridge interface uses
+   both; their taps go with them. A class that requires host fencing gets
+   no grant from the bridge provider, which has none
+   (`HostFencingUnavailable`);
+8. ProviderIndependence: an outage of one provider blocks exactly the
+   fresh Machines that need it. Ceph cut off its volumeprovider, the evpn
+   agents gone from the hosts, each against four Machines (diskless without
+   network, with evpn, with a Ceph volume, with both); then the
+   volumeprovider scaled to 0, and one host without its volumeplugin. The
+   running VMs notice nothing, and every blocked Machine runs once the
+   provider is back, with nobody touching it;
+9. CentralLoss: central is down as a whole for five minutes (its external
    endpoint stopped, its ectobase apiserver and controller manager scaled
    to 0) while the VMs run on and cell-a's broker and a computelet
    restart; every cell's execution authority runs out, and comes back on
    its own afterwards; reconciliation resumes, no cell is Lost, nothing
    moved, and a power cycle (a gated power-on) completes;
-8. HostLoss by partition (the host loses its cell-apiserver's endpoint and
-   nothing else): the Fence and recovery, and a leftover VM that is cut off;
-9. CellDisconnect: an offline move across cells to cell-b, after which
-   the moved instance and its grants are cell-b's alone and the obsolete
-   ones, once central retired them, are gone for cell-a too; then cell-b
-   is partitioned from central (its egress policy loses `central.e2e`)
-   past its grace: its VM runs on, the cell is Lost, nothing fences or
-   recovers, and a Machine selecting cell-b is not placed. After the heal
-   the cell stays without authority (a power-on there is refused) until
-   the operator acts: a confirmation naming another loss does nothing,
-   the current loss's confirmation fences and recovers the VM into cell-a,
-   and after the storage blocklist's release a readmission gives cell-b
-   its authority back and the pinned Machine runs there;
-10. Cleanup: no leaked holders, in central, the cells' allocation records,
+10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
+    nothing else): the Fence and recovery, and a leftover VM that is cut off;
+11. CellDisconnect: an offline move across cells to cell-b, after which
+    the moved instance and its grants are cell-b's alone and the obsolete
+    ones, once central retired them, are gone for cell-a too; then cell-b
+    is partitioned from central (its egress policy loses `central.e2e`)
+    past its grace: its VM runs on, the cell is Lost, nothing fences or
+    recovers, and a Machine selecting cell-b is not placed. After the heal
+    the cell stays without authority (a power-on there is refused) until
+    the operator acts: a confirmation naming another loss does nothing,
+    the current loss's confirmation fences and recovers the VM into cell-a,
+    and after the storage blocklist's release a readmission gives cell-b
+    its authority back and the pinned Machine runs there;
+12. Cleanup: no leaked holders, in central, the cells' allocation records,
     Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
@@ -112,11 +137,11 @@ minutes after the last heartbeat.
 ## What it does to the host
 
 - **Kernel modules.** It loads `rbd`, `vxlan`, `bridge`, `tun`,
-  `sch_ingress`, `cls_bpf`, `act_gact`, `nf_tables`, `nft_ct` and
-  `nft_meta_bridge` into the host's kernel from a privileged container (on
+  `sch_ingress`, `cls_bpf`, `act_gact`, `nf_tables`, `nft_ct`,
+  `nft_meta_bridge` and `dm_mod` into the host's kernel from a privileged container (on
   NixOS, from the booted system's module tree), and leaves them loaded.
   Calico's ipsets may make the kernel load `ip_set` and `xt_set`
-  modules on demand. With the experimental live migration, `dm_mod` too.
+  modules on demand.
 - **krbd mappings.** It maps Ceph volumes with the host's kernel (krbd).
   The mappings are global: Down unmaps them (forced if need be). The
   preflight refuses to start while one of the suite's pool exists.
@@ -136,7 +161,8 @@ nix develop
 make e2e                # Up, the scenarios, Down; logs of a failure in artifacts/
 make e2e E2E_KEEP=1     # keep the environment afterwards (make e2e-down removes it)
 make e2e LOCAL=1        # build the sibling checkouts (../ectobase, ../ectobase-provider-*)
-make e2e CORE_DIR=DIR   # build core from DIR (a linked worktree too), the providers from their pins
+make e2e CORE_DIR=DIR   # build core from DIR (a linked worktree too), the providers from their pins;
+                        # CEPH_DIR, CH_DIR, EVPN_DIR and BRIDGE_DIR do the same for a provider
 ```
 
 For iterating:
@@ -174,9 +200,8 @@ report that they support it, and the scenario checks what the network
 provider says of its grant. It asks for `Live`, which core never turns into
 an offline move. A reused environment keeps the setting it was made with;
 the default suite refuses one with live migration on, and the scenario one
-without. The host needs `dm_mod` as well (a migration target's volume is
-staged behind a device-mapper device, which Down removes if a failed run
-left it).
+without. A migration target's volume is staged behind a device-mapper
+device, which Down removes if a failed run left it.
 
 A user moves a Machine live as offline, with another mode:
 
@@ -213,7 +238,7 @@ Everything is in the state directory `.e2e/`:
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
 kubectl get computecells                               # the cells, as central sees them
-kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins; ectobase-providers: ceph, evpn controller
+kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins; ectobase-providers: ceph, evpn and bridge controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
 # a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:
@@ -334,8 +359,8 @@ not implemented yet.
 
 ## Versions
 
-`flake.lock` pins the four repositories (core, provider-ceph,
-provider-cloud-hypervisor, provider-evpn). Each component image is tagged
+`flake.lock` pins the five repositories (core, provider-ceph,
+provider-cloud-hypervisor, provider-evpn, provider-bridge). Each component image is tagged
 with its repository's revision, and its chart comes from the same
 revision. `make bump-inputs` moves the pins to the repositories' main
 branches.
