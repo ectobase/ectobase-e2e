@@ -18,11 +18,13 @@ import (
 )
 
 // Modules are the kernel modules the providers need: krbd (rbd, with
-// libceph), and the evpn fabric's devices, taps, tap guards and the node
+// libceph), dm_mod (a migration target's device-mapper staging, which the
+// ceph volumeplugin's init container wants loaded whether or not live
+// migration is on), and the evpn fabric's devices, taps, tap guards and the node
 // agent's nftables table (nf_tables, nft_ct, nft_meta_bridge), which keeps
 // its bridges' frames out of the host's conntrack and NAT
 // (provider-evpn docs/operations.md, Host requirements).
-var Modules = []string{"rbd", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact", "nf_tables", "nft_ct", "nft_meta_bridge"}
+var Modules = []string{"rbd", "dm_mod", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact", "nf_tables", "nft_ct", "nft_meta_bridge"}
 
 // NixOSModules is the booted NixOS system's module tree; it links into
 // /nix/store. Elsewhere the tree is /lib/modules.
@@ -136,7 +138,7 @@ func MissingModules(sysfs string, mods []string) []string {
 // never open a krbd device (systemd resolves DeviceAllow=block-* at unit
 // start; provider-cloud-hypervisor docs/operations.md).
 func LoadModules(ctx context.Context, e *Env, n *Nix) error {
-	missing := MissingModules("/sys", e.modules())
+	missing := MissingModules("/sys", Modules)
 	if len(missing) == 0 {
 		log.Printf("modules: all loaded")
 		return nil

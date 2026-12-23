@@ -30,7 +30,7 @@ func TestLiveMigrationIsOptIn(t *testing.T) {
 	}
 }
 
-// Off, nothing of the opt-in reaches a release or the host.
+// Off, nothing of the opt-in reaches a release.
 func TestLiveMigrationChangesNothingWhenOff(t *testing.T) {
 	off := &Env{Repo: "/r", Charts: "/c"}
 	on := &Env{Repo: "/r", Charts: "/c", LiveMigration: true}
@@ -41,16 +41,13 @@ func TestLiveMigrationChangesNothingWhenOff(t *testing.T) {
 	if got := ch(on); !slices.Equal(got, append(ch(off), "-f", "/r/values/live-ch.yaml")) {
 		t.Errorf("on, the cloud-hypervisor release is %v; want the default's and live-ch.yaml last", got)
 	}
-	if off.liveValues("ceph") != nil || !slices.Equal(off.modules(), Modules) {
-		t.Errorf("off: %v, %v", off.liveValues("ceph"), off.modules())
-	}
-	if !slices.Contains(on.modules(), "dm_mod") || slices.Contains(Modules, "dm_mod") {
-		t.Errorf("dm_mod is needed only with live migration: on %v, off %v", on.modules(), Modules)
+	if off.liveValues("ceph") != nil {
+		t.Errorf("off: %v", off.liveValues("ceph"))
 	}
 }
 
 func TestLiveMigrationMissing(t *testing.T) {
-	pool := func(caps ...string) (p VolumePoolStatus) { p.Status.Capabilities = caps; return p }
+	pool := func(caps ...string) (p ProviderObject) { p.Status.Capabilities = caps; return p }
 	host := func(live, group string) Host {
 		return Host{Metadata: Meta{Name: "h", Labels: map[string]string{liveMigrationLabel: live, migrationGroupLabel: group}}}
 	}

@@ -18,12 +18,14 @@ import (
 // DaemonSet (the hosts' evpn agents and ceph volumeplugins) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
-// here, not in the first scenario), and the VolumePool the harness registered
-// for it exists. Each cell: the cell-apiserver answers its authenticated
+// here, not in the first scenario), and every central provider is
+// registered and Ready (waitCentralProviders). Each cell: the
+// cell-apiserver answers its authenticated
 // /readyz (cell-admin client), the Deployments of its namespace are
 // Available, its DaemonSets (cloud-hypervisor) rolled out, every host's
-// Host is Ready (read through the cell; its computelet reaches all three
-// providers), central's ComputeCell is Registered, Connected,
+// Host is Ready (read through the cell; its computelet reaches the machine
+// runtime), has every plugin and is reported Ready by every provider
+// (WaitHostProviders), central's ComputeCell is Registered, Connected,
 // HealthReported, SchedulingReady and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
 // Leases fresh (cellProcessesNotReady), its broker recorded its execution
@@ -53,11 +55,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 		"-l", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeprovider"); err != nil {
 		return err
 	}
-	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the VolumePool "+VolumePool, func(ctx context.Context) (bool, error) {
-		var o Object
-		err := e.Get(ctx, &o, ResVolumePool, VolumePool)
-		return err == nil, err
-	}); err != nil {
+	if err := e.waitCentralProviders(ctx); err != nil {
 		return err
 	}
 	for _, c := range Cells {
@@ -105,6 +103,11 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 			return err
 		}
 	}
+	start = time.Now()
+	if err := e.WaitHostProviders(ctx, c, 5*time.Minute); err != nil {
+		return err
+	}
+	log.Printf("ready: %s's hosts have every plugin, and every provider reports them Ready (after %s)", c.Name, time.Since(start).Round(time.Second))
 	// The cell: registered by its broker, its heartbeat renewed, its
 	// health reported, and schedulable; central places nothing on it
 	// before.

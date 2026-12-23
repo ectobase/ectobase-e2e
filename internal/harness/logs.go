@@ -46,6 +46,9 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		// readmissions on them.
 		out, err = e.Kubectl(ctx, "-n", CellNamespace, "get", ResLease, "-o", "yaml")
 		save("central-cell-leases.yaml", out, err)
+		// The providers' Leases, with their assessment sequences.
+		out, err = e.Kubectl(ctx, "-n", SystemNamespace, "get", ResLease, "-o", "yaml")
+		save("central-provider-leases.yaml", out, err)
 		for _, ns := range SuiteNamespaces() {
 			pods, err := e.Kubectl(ctx, "-n", ns, "get", "pods", "-o", "name")
 			if err != nil {
@@ -70,7 +73,7 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 			continue
 		}
 		for _, res := range []string{ResMachine, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
-			ResFence, ResHost, ResVolume, ResVolumePool, ResNetwork, ResNetworkLease, ResFabricSubject} {
+			ResFence, ResHost, ResHostProviderStatus, ResVolume, ResVolumePool, ResNetworkPlugin, ResNetwork, ResNetworkLease, ResFabricSubject} {
 			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
 			if IsNotFound(err) {
 				continue

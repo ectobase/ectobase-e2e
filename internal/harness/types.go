@@ -11,21 +11,23 @@ import (
 // The resources the suite reads, fully qualified (Kubernetes has its own
 // volumeattachments).
 const (
-	ResMachine           = "machines.compute.ectobase.dev"
-	ResComputeCell       = "computecells.compute.ectobase.dev"
-	ResMachineInstance   = "machineinstances.runtime.ectobase.dev"
-	ResNetworkAttachment = "networkattachments.runtime.ectobase.dev"
-	ResVolumeAttachment  = "volumeattachments.runtime.ectobase.dev"
-	ResFence             = "fences.runtime.ectobase.dev"
-	ResHost              = "hosts.runtime.ectobase.dev"
-	ResCellConfiguration = "cellconfigurations.runtime.ectobase.dev"
-	ResHostAllocation    = "hostallocations.runtime.ectobase.dev"
-	ResLease             = "leases.coordination.k8s.io"
-	ResVolume            = "volumes.storage.ectobase.dev"
-	ResVolumePool        = "volumepools.storage.ectobase.dev"
-	ResNetwork           = "networks.evpn.ectobase.dev"
-	ResNetworkLease      = "networkleases.evpn.ectobase.dev"
-	ResFabricSubject     = "fabricsubjects.evpn.ectobase.dev"
+	ResMachine            = "machines.compute.ectobase.dev"
+	ResComputeCell        = "computecells.compute.ectobase.dev"
+	ResMachineInstance    = "machineinstances.runtime.ectobase.dev"
+	ResNetworkAttachment  = "networkattachments.runtime.ectobase.dev"
+	ResVolumeAttachment   = "volumeattachments.runtime.ectobase.dev"
+	ResFence              = "fences.runtime.ectobase.dev"
+	ResHost               = "hosts.runtime.ectobase.dev"
+	ResCellConfiguration  = "cellconfigurations.runtime.ectobase.dev"
+	ResHostAllocation     = "hostallocations.runtime.ectobase.dev"
+	ResHostProviderStatus = "hostproviderstatuses.runtime.ectobase.dev"
+	ResLease              = "leases.coordination.k8s.io"
+	ResVolume             = "volumes.storage.ectobase.dev"
+	ResVolumePool         = "volumepools.storage.ectobase.dev"
+	ResNetworkPlugin      = "networkplugins.networking.ectobase.dev"
+	ResNetwork            = "networks.evpn.ectobase.dev"
+	ResNetworkLease       = "networkleases.evpn.ectobase.dev"
+	ResFabricSubject      = "fabricsubjects.evpn.ectobase.dev"
 )
 
 // Get reads an object or a list (kubectl get … -o json) of the cluster
@@ -61,6 +63,7 @@ type Meta struct {
 	Name              string            `json:"name"`
 	Namespace         string            `json:"namespace,omitempty"`
 	UID               string            `json:"uid"`
+	Generation        int64             `json:"generation,omitempty"`
 	Labels            map[string]string `json:"labels,omitempty"`
 	Annotations       map[string]string `json:"annotations,omitempty"`
 	DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
@@ -142,10 +145,22 @@ type Host struct {
 		Drain bool `json:"drain"`
 	} `json:"spec"`
 	Status struct {
-		Addresses  []string    `json:"addresses"`
-		LostAt     string      `json:"lostAt"`
-		Conditions []Condition `json:"conditions"`
+		Addresses []string `json:"addresses"`
+		LostAt    string   `json:"lostAt"`
+		// NetworkPlugins and VolumePlugins are the plugins the host's
+		// computelet found by their sockets.
+		NetworkPlugins []HostPlugin `json:"networkPlugins"`
+		VolumePlugins  []HostPlugin `json:"volumePlugins"`
+		Conditions     []Condition  `json:"conditions"`
 	} `json:"status"`
+}
+
+// HostPlugin is a network or volume plugin of a Host; Drivers are a volume
+// plugin's.
+type HostPlugin struct {
+	Name    string   `json:"name"`
+	Drivers []string `json:"drivers"`
+	Ready   bool     `json:"ready"`
 }
 
 // Lease is coordination.k8s.io/v1 Lease, as far as the suite reads it.

@@ -109,7 +109,7 @@ const (
 // network provider answers per grant, so the scenario checks it.
 func (e *Env) waitLiveMigration(ctx context.Context) error {
 	err := Wait(ctx, 2*time.Minute, 3*time.Second, "every component to support live migration", func(ctx context.Context) (bool, error) {
-		var pool VolumePoolStatus
+		var pool ProviderObject
 		if err := e.Get(ctx, &pool, ResVolumePool, VolumePool); err != nil {
 			return false, err
 		}
@@ -135,7 +135,7 @@ func (e *Env) waitLiveMigration(ctx context.Context) error {
 
 // liveMigrationMissing names what of pool and hosts does not support live
 // migration, or is nil.
-func liveMigrationMissing(pool VolumePoolStatus, hosts []Host) error {
+func liveMigrationMissing(pool ProviderObject, hosts []Host) error {
 	var errs []error
 	if !slices.Contains(pool.Status.Capabilities, writerHandoffCapability) {
 		errs = append(errs, fmt.Errorf("the VolumePool %s does not report %s (provider-ceph's --experimental-volume-writer-handoff): it has %v", pool.Metadata.Name, writerHandoffCapability, pool.Status.Capabilities))
@@ -153,15 +153,6 @@ func liveMigrationMissing(pool VolumePoolStatus, hosts []Host) error {
 	return errors.Join(errs...)
 }
 
-// VolumePoolStatus is storage.ectobase.dev/v1alpha1 VolumePool, as far as
-// the suite reads it.
-type VolumePoolStatus struct {
-	Metadata Meta `json:"metadata"`
-	Status   struct {
-		Capabilities []string `json:"capabilities"`
-	} `json:"status"`
-}
-
 // liveValues are helm's extra arguments for the release of chart name
 // ("ch", "ceph") with live migration on: values/live-<name>.yaml, over
 // values/<name>.yaml. Without it there are none.
@@ -170,13 +161,4 @@ func (e *Env) liveValues(name string) []string {
 		return nil
 	}
 	return []string{"-f", e.values("live-" + name)}
-}
-
-// modules are the kernel modules e's providers need: Modules, and dm_mod
-// (a migration target's device-mapper staging) with live migration on.
-func (e *Env) modules() []string {
-	if !e.LiveMigration {
-		return Modules
-	}
-	return append(slices.Clone(Modules), "dm_mod")
 }

@@ -5,7 +5,9 @@
 # cell's namespace (internal/harness/names.go, Cells): a standalone
 # cell-apiserver on its NodePort with installer-issued certificates, one
 # computelet Deployment per host (tolerating the hosts' taint) with the
-# three providers' sockets, the broker, and the cell scheduler and cell
+# machine runtime's socket (the network and volume plugins it finds by
+# their sockets in its --plugin-dir, the chart's /run/ectobase/plugins:
+# whatever providers the host has), the broker, and the cell scheduler and cell
 # controller manager (the chart's defaults: one replica each, elected in
 # ectobase-election). The control plane tolerates no taint, so it runs on
 # the infra worker, never on a host. The host grace period is no broker
@@ -38,8 +40,6 @@ computelet:
     cpu: "4"
     memory: 4Gi
     machine-runtime-endpoint: unix:///run/ectobase/eri/machine.sock
-    network-plugin-endpoint: [unix:///run/ectobase/evpn-node.sock]
-    volume-plugin-endpoint: unix:///run/ectobase/ceph-volume-plugin.sock
     max-clock-skew: 2s
 broker:
   flags:

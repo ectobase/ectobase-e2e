@@ -51,12 +51,11 @@ const (
 	TenantNamespace = "e2e"
 	// ProvidersNamespace holds central's provider identities: the
 	// ServiceAccounts a VolumePool or NetworkPlugin registers by name and
-	// UID, and the pods that run as them (the ceph volumeprovider, the evpn
-	// controller). CephIdentity and EvpnIdentity are their names, as the
-	// charts name them for the releases ceph (VolumePool's entry) and evpn.
+	// UID, and the Deployments that run as them. Core's release makes it.
+	// CephIdentity is the ceph volumeprovider's ServiceAccount and
+	// Deployment, as its chart names them for the release ceph.
 	ProvidersNamespace = "ectobase-providers"
 	CephIdentity       = "ceph-volumeprovider-" + VolumePool
-	EvpnIdentity       = "evpn-controller"
 	// CephPool is the RADOS pool of the suite's Volumes; no other test on
 	// this host uses it. CephUser is the provider's cephx user.
 	CephPool = "ectobase"

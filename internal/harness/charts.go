@@ -26,15 +26,21 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // ectobase-evpn-system: core (and the operator's objects, the cells'
 // ComputeCells), evpn (its controller and reflector on the infra worker,
 // its agent on every host), ceph (its volumeprovider, and its
-// volumeplugin on every host). Each cell, in its namespace (Cells):
+// volumeplugin on every host). A provider's release registers its own
+// identity: a hook Job makes the NetworkPlugin or VolumePool, naming the
+// provider's ServiceAccount in ProvidersNamespace, which core's release
+// makes. The Job runs once the release's objects exist and the provider
+// exits until it is registered, so the providers' releases are not
+// awaited, only their hooks (WaitReady waits for the rest). Each cell, in
+// its namespace (Cells):
 // its egress NetworkPolicy first (cellEgressPolicy), then core as a cell
 // (cell-apiserver, a computelet per host, the cell's broker with its
 // credential agent, the cell scheduler and the cell controller manager,
 // each under its own certificate; cellSecrets issues them,
 // cellCentralSecrets gives the broker its way to central) and
 // cloud-hypervisor on the cell's hosts, with their migration certificates
-// only. The cell releases are not awaited: their pods become ready once
-// the hosts' providers answer one another (WaitReady). Last, each cell
+// only. The cell releases are not awaited either: their pods become ready
+// once the cell-apiserver answers and the hosts' plugins do. Last, each cell
 // gets its CellConfiguration (configureCell) once its cell-apiserver is
 // ready.
 func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
@@ -79,10 +85,8 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.CreateCells(ctx); err != nil {
 		return err
 	}
-	for _, ns := range []string{EvpnNamespace, ProvidersNamespace} {
-		if err := e.EnsureNamespace(ctx, ns); err != nil {
-			return err
-		}
+	if err := e.EnsureNamespace(ctx, EvpnNamespace); err != nil {
+		return err
 	}
 	for name, pw := range map[string]string{"e2e-bgp-clients": clients, "e2e-bgp-originators": originators} {
 		if err := e.ApplySecret(ctx, EvpnNamespace, name, "Opaque", map[string][]byte{"password": []byte(pw)}); err != nil {
@@ -93,18 +97,13 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.ApplySecret(ctx, ProvidersNamespace, "e2e-bgp-originators", "Opaque", map[string][]byte{"password": []byte(originators)}); err != nil {
 		return err
 	}
-	if err := e.registerProvider(ctx, EvpnIdentity, "evpn", EvpnNamespace, func(uid string) []byte {
-		return networkPluginManifest(NetworkPlugin, EvpnIdentity, uid)
-	}); err != nil {
-		return fmt.Errorf("the NetworkPlugin %s: %w", NetworkPlugin, err)
-	}
 	if _, err := e.Helm(ctx, "install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
 		"-f", e.values("evpn"), "--set", "image.tag="+e.Tags["evpn"],
 		"--set-json", fmt.Sprintf("controller.flags.rr=[%q]", infra),
 		"--set-json", fmt.Sprintf("rr.flags.clients=[%q]", e.Subnet),
 		"--set-json", fmt.Sprintf("rr.flags.originator=[%q]", infra),
 		"--set-json", fmt.Sprintf("node.flags.rr=[%q]", infra),
-		"--wait", "--timeout", "5m"); err != nil {
+		"--timeout", "5m"); err != nil {
 		return err
 	}
 	conf, err := os.ReadFile(e.CephConf())
@@ -121,11 +120,6 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.ApplySecret(ctx, ProvidersNamespace, "ceph-keyring", "Opaque", map[string][]byte{"keyring": keyring}); err != nil {
 		return err
 	}
-	if err := e.registerProvider(ctx, CephIdentity, "ceph", SystemNamespace, func(uid string) []byte {
-		return volumePoolManifest(VolumePool, CephIdentity, uid)
-	}); err != nil {
-		return fmt.Errorf("the VolumePool %s: %w", VolumePool, err)
-	}
 	pull, err := DockerConfigJSON(RegistryAlias+":5000", RegistryUser, e.RegistryPassword)
 	if err != nil {
 		return err
@@ -134,7 +128,7 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 		return err
 	}
 	_, err = e.Helm(ctx, append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
-		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"], "--wait", "--timeout", "5m"}, e.liveValues("ceph")...)...)
+		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"], "--timeout", "5m"}, e.liveValues("ceph")...)...)
 	return err
 }
 
@@ -164,66 +158,6 @@ func installCell(ctx context.Context, e *Env, c *Cell) error {
 		}
 	}
 	return nil
-}
-
-// registerProvider registers a central provider's identity before its
-// release starts the provider, as an operator does (core
-// docs/deployment.md, "Provider identities"): it creates the provider's
-// ServiceAccount sa in ProvidersNamespace, marked as the release's
-// (release in namespace ns) so that the chart's install adopts it, then
-// applies manifest(its UID), the VolumePool or NetworkPlugin naming it by
-// name and UID. The provider exits while its registration is missing.
-func (e *Env) registerProvider(ctx context.Context, sa, release, ns string, manifest func(uid string) []byte) error {
-	if err := e.Apply(ctx, fmt.Appendf(nil, `apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: %s
-  namespace: %s
-  labels:
-    app.kubernetes.io/managed-by: Helm
-  annotations:
-    meta.helm.sh/release-name: %s
-    meta.helm.sh/release-namespace: %s
-`, sa, ProvidersNamespace, release, ns)); err != nil {
-		return fmt.Errorf("the ServiceAccount %s/%s: %w", ProvidersNamespace, sa, err)
-	}
-	var o Object
-	if err := e.Get(ctx, &o, "-n", ProvidersNamespace, "serviceaccount", sa); err != nil {
-		return err
-	}
-	if o.Metadata.UID == "" {
-		return fmt.Errorf("the ServiceAccount %s/%s has no UID", ProvidersNamespace, sa)
-	}
-	return e.Apply(ctx, manifest(o.Metadata.UID))
-}
-
-// volumePoolManifest is the VolumePool pool, which registers the
-// ServiceAccount sa of UID uid as its provider. It has no hostReadiness:
-// no provider implements AssessHosts yet.
-func volumePoolManifest(pool, sa, uid string) []byte {
-	return fmt.Appendf(nil, `apiVersion: storage.ectobase.dev/v1alpha1
-kind: VolumePool
-metadata:
-  name: %s
-spec:
-  identityRef:
-    name: %s
-    uid: %s
-`, pool, sa, uid)
-}
-
-// networkPluginManifest is the NetworkPlugin plugin, which registers the
-// ServiceAccount sa of UID uid as its provider.
-func networkPluginManifest(plugin, sa, uid string) []byte {
-	return fmt.Appendf(nil, `apiVersion: networking.ectobase.dev/v1alpha1
-kind: NetworkPlugin
-metadata:
-  name: %s
-spec:
-  identityRef:
-    name: %s
-    uid: %s
-`, plugin, sa, uid)
 }
 
 // cellReleases are helm's arguments for cell c's releases: core as the

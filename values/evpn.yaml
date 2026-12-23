@@ -11,8 +11,8 @@
 # passwords are the harness's Secrets; the agents mount only the clients'
 # one (evpn's trust model: the agents never get the originators'
 # password). The controller runs in ectobase-providers as the
-# ServiceAccount evpn-controller, the provider identity the harness
-# registers on the NetworkPlugin evpn.ectobase.dev before the release, and
+# ServiceAccount evpn-controller, the provider identity the release's hook
+# Job registers on the NetworkPlugin evpn.ectobase.dev, which it makes, and
 # reads the originators' Secret there (charts.go). It serves the plugin on
 # the fabric the agents advertise, the cells' label
 # (internal/harness/cells.go) and the class's selector

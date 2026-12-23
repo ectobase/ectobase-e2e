@@ -4,8 +4,8 @@
 # provider-ceph, one release in ectobase-system for every cell:
 # - the volumeprovider (on the infra worker), in ectobase-providers as the
 #   ServiceAccount ceph-volumeprovider-ceph-a: the provider identity the
-#   harness registers on the VolumePool ceph-a before the release, since
-#   the provider never creates its pool (charts.go). The pool is on the
+#   release's hook Job registers on the VolumePool ceph-a, which it makes.
+#   The pool is on the
 #   Ceph container (Secrets ceph-conf and ceph-keyring in
 #   ectobase-providers, made by the harness), imports from the suite's
 #   plain-HTTP registry, and may read the tenant's pull Secret (namespace
@@ -14,8 +14,8 @@
 #   (6.12) cannot map; the harness lets the monitors take aes
 #   (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
 # - the krbd volumeplugin on every host. It has no API access and knows no
-#   cell. Its init container finds rbd loaded (the harness loads it, D2)
-#   and skips.
+#   cell. Its init container finds rbd and dm_mod loaded (the harness loads
+#   them, D2) and skips.
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf
