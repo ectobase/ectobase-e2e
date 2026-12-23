@@ -20,7 +20,7 @@ import (
 //   - no Machine, MachineInstance, grant or Fence is left, in central or a cell,
 //     and no HostAllocation of a cell holds an entry
 //     (a Fence is its Machine's: it goes with it);
-//   - no Volume, Network or NetworkLease is left;
+//   - no Volume, Network, NetworkLease or BridgeNetwork is left;
 //   - no krbd mapping of the suite's pool is left;
 //   - no VM unit or tap is left on any host;
 //   - Ceph holds no volume namespace and no client.ecto* user (attachment
@@ -57,6 +57,7 @@ func cleanup(t *testing.T, machines ...string) {
 	gone(t, central, harness.ResVolume, 5*time.Minute)
 	gone(t, central, harness.ResNetwork, 5*time.Minute)
 	gone(t, central, harness.ResNetworkLease, 5*time.Minute)
+	gone(t, central, harness.ResBridgeNetwork, time.Minute)
 
 	for _, c := range harness.Cells {
 		eventually(t, 5*time.Minute, c.Name+"'s HostAllocations to hold no entry", func() (bool, string, error) {
