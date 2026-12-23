@@ -70,8 +70,8 @@ func testSameHostRecovery(t *testing.T) {
 	oldAtt := readyGrant(t, vmS+"-root")
 
 	oldMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, host, oldMap.ID); user != "ecto-"+oldAtt {
-		t.Fatalf("rbd%s is mapped as %s, want epoch %d's attachment ecto-%s", oldMap.ID, user, epoch, oldAtt)
+	if user := mappingUser(t, host, oldMap.ID); !userOf(user, oldAtt) {
+		t.Fatalf("rbd%s is mapped as %s, want a user of epoch %d's attachment %s", oldMap.ID, user, epoch, oldAtt)
 	}
 	if oldMap.ClientIP() != env.NodeIPs[host] {
 		t.Fatalf("the mapping %+v is not %s's (%s)", oldMap, host, env.NodeIPs[host])
@@ -134,8 +134,8 @@ func testSameHostRecovery(t *testing.T) {
 	}
 	newAtt := readyGrant(t, vmS+"-root")
 	newMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, host, newMap.ID); newAtt == oldAtt || user != "ecto-"+newAtt || newMap.ClientID == oldMap.ClientID {
-		t.Errorf("the replacement's mapping is %+v as %s, want a new client as ecto-%s (the old: %+v)", newMap, user, newAtt, oldMap)
+	if user := mappingUser(t, host, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ClientID == oldMap.ClientID {
+		t.Errorf("the replacement's mapping is %+v as %s, want a new client as a user of %s (the old: %+v)", newMap, user, newAtt, oldMap)
 	}
 	rec.NewAttachment, rec.NewMapping = newAtt, newMap
 	finish()
@@ -161,7 +161,7 @@ func testSameHostRecovery(t *testing.T) {
 	if !strings.Contains(blocked, oldMap.ClientAddr) {
 		t.Errorf("the dead epoch's client %s is not blocklisted:\n%s", oldMap.ClientAddr, blocked)
 	}
-	waitUser(t, "client.ecto-"+oldAtt, false)
+	waitUser(t, oldAtt, false)
 
 	// vm-s goes with everything it held.
 	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmS, "--wait=false")

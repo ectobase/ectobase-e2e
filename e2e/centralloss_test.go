@@ -288,8 +288,7 @@ func testCentralLoss(t *testing.T) {
 	}
 
 	// Fresh evidence: a round trip through the restarted broker.
-	user := centralProbe(t, hostB, rec, back)
-	waitUser(t, user, false)
+	waitUser(t, centralProbe(t, hostB, rec, back), false)
 
 	// After the reconciliation the probe proves.
 	sameRun("across the reconciliation after the outage")
@@ -394,7 +393,7 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 // brings it down, vm-b's computelet stages it on host (one more mapping
 // there); on removal the computelet unstages it, the broker reflects the
 // dropped hold, and the grant and its cephx user go. It returns that
-// user's name. If it stops early, a cleanup takes the Volume off vm-b and
+// grant's UID. If it stops early, a cleanup takes the Volume off vm-b and
 // deletes it.
 func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.Time) string {
 	t.Helper()
@@ -426,9 +425,8 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 	waitVolume(t, probeVolume)
 	setVolumes(t, vmB, probeVolume)
 	att := readyGrant(t, probeVolume)
-	user := "client.ecto-" + att
 	waitMappingsOn(t, host, n+1)
-	waitUser(t, user, true)
+	waitUser(t, att, true)
 	rec.ProbeStagedSeconds = time.Since(since).Seconds()
 	setVolumes(t, vmB, "")
 	grantGone(t, probeVolume, att, harness.CellA)
@@ -436,7 +434,7 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 	rec.ProbeReleasedSeconds = time.Since(since).Seconds()
 	deleteVolume(t, probeVolume)
 	done = true
-	return user
+	return att
 }
 
 // instanceKey is the identities key of Machine name's instance at epoch

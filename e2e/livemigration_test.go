@@ -151,8 +151,8 @@ func testLiveMigration(t *testing.T) {
 	boot := bootID(t, src)
 	oldAtt := readyGrant(t, vmL+"-root")
 	oldMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, from, oldMap.ID); user != "ecto-"+oldAtt || oldMap.ReadOnly || oldMap.ClientIP() != env.NodeIPs[from] {
-		t.Fatalf("%s's mapping is %+v as %s; want a writable one of %s as ecto-%s", vmL, oldMap, user, from, oldAtt)
+	if user := mappingUser(t, from, oldMap.ID); !userOf(user, oldAtt) || oldMap.ReadOnly || oldMap.ClientIP() != env.NodeIPs[from] {
+		t.Fatalf("%s's mapping is %+v as %s; want a writable one of %s as a user of %s", vmL, oldMap, user, from, oldAtt)
 	}
 
 	for _, line := range harness.StartJournalScripts() {
@@ -187,7 +187,7 @@ func testLiveMigration(t *testing.T) {
 	instanceGone(t, from, src.ID, 5*time.Minute)
 	hostIsEmpty(t, from)
 	waitMappingsOn(t, from, 0)
-	waitUser(t, "client.ecto-"+oldAtt, false)
+	waitUser(t, oldAtt, false)
 	eventually(t, 5*time.Minute, "the source's writer-handoff fences to be released", func() (bool, string, error) {
 		left, err := handoffFences(oldAtt)
 		return err == nil && len(left) == 0, fmt.Sprintf("%+v", left), err
@@ -228,8 +228,8 @@ func testLiveMigration(t *testing.T) {
 
 	newAtt := readyGrant(t, vmL+"-root")
 	newMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, to, newMap.ID); newAtt == oldAtt || user != "ecto-"+newAtt || newMap.ReadOnly || newMap.ClientIP() != env.NodeIPs[to] {
-		t.Errorf("the target's mapping is %+v as %s; want a writable one of %s as ecto-%s, not %s", newMap, user, to, newAtt, oldAtt)
+	if user := mappingUser(t, to, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ReadOnly || newMap.ClientIP() != env.NodeIPs[to] {
+		t.Errorf("the target's mapping is %+v as %s; want a writable one of %s as a user of %s, not %s", newMap, user, to, newAtt, oldAtt)
 	}
 	rec.TargetAttachment, rec.TargetMapping = newAtt, newMap
 	if g := writeData(t, dst); g != readData(t, dst) {

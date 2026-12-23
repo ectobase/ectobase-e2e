@@ -391,7 +391,7 @@ func vmUnits(t *testing.T, node, id string) []string {
 	return units
 }
 
-// taps are the evpn agent's taps on node.
+// taps are the network agents' taps on node.
 func taps(t *testing.T, node string) []string {
 	t.Helper()
 	out, err := harness.Run(ctx, "docker", "exec", node, "ip", "-o", "link", "show")
@@ -400,7 +400,7 @@ func taps(t *testing.T, node string) []string {
 	}
 	var out2 []string
 	for _, l := range harness.ParseLinkNames(out) {
-		if strings.HasPrefix(l, "ecto") && harness.IsEctobaseLink(l) {
+		if harness.IsEctobaseTap(l) {
 			out2 = append(out2, l)
 		}
 	}
@@ -532,7 +532,7 @@ func grantsOf(c *harness.Cell, selector string) ([]grant, error) {
 
 // readyGrant waits until Volume vol has exactly one live VolumeAttachment
 // in central and it is Ready, and returns its UID: the attachment id, which
-// names its cephx user.
+// its cephx users are named by (userOf).
 func readyGrant(t *testing.T, vol string) string {
 	t.Helper()
 	var v harness.Volume
@@ -581,8 +581,13 @@ func grantGone(t *testing.T, vol, uid string, cell *harness.Cell) {
 // leak.
 const fenceRecordClaim = "client.ectobase-fence-record"
 
-// ectoUsers are Ceph's client.ecto* users: one per published attachment
-// (client.ecto-<attachment id>), and the import users of volumes being
+// userOf reports whether the cephx user (without "client.") is one of
+// attachment att's: each host binding of a grant has its own,
+// ecto-<attachment id>.<serial>.
+func userOf(user, att string) bool { return strings.HasPrefix(user, "ecto-"+att+".") }
+
+// ectoUsers are Ceph's client.ecto* users: one per authorized host binding
+// of an attachment (userOf), and the import users of volumes being
 // imported (client.ectoimport.<volume id>.<attempt>). The provider's own
 // user, client.ectobase (harness.CephUser), is not among them, and neither
 // is client.ectobase-fence-record (fenceRecordClaim).
@@ -608,15 +613,17 @@ func ectoUsers() ([]string, error) {
 	return users, nil
 }
 
-// waitUser waits until Ceph has (want) or has not (!want) the user.
-func waitUser(t *testing.T, user string, want bool) {
+// waitUser waits until Ceph has (want) or has not (!want) a user of
+// attachment att.
+func waitUser(t *testing.T, att string, want bool) {
 	t.Helper()
-	eventually(t, 5*time.Minute, fmt.Sprintf("Ceph's user %s to exist: %v", user, want), func() (bool, string, error) {
+	eventually(t, 5*time.Minute, fmt.Sprintf("a Ceph user of the attachment %s to exist: %v", att, want), func() (bool, string, error) {
 		users, err := ectoUsers()
 		if err != nil {
 			return false, "", err
 		}
-		return slices.Contains(users, user) == want, fmt.Sprint(users), nil
+		has := slices.ContainsFunc(users, func(u string) bool { return userOf(strings.TrimPrefix(u, "client."), att) })
+		return has == want, fmt.Sprint(users), nil
 	})
 }
 

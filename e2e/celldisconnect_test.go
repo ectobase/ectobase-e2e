@@ -261,6 +261,12 @@ func testCellDisconnect(t *testing.T) {
 	rec.AuthorityAfterReadmit = waitAuthority(t, harness.CellB, 3*time.Minute)
 	rec.ReadmittedSeconds = time.Since(partitioned).Seconds()
 
+	// Both address fences of the host are gone (evpn's ended with vm-a's
+	// recovery, Ceph's with the release): its providers are ready for it.
+	if err := env.WaitHostProviders(ctx, harness.CellB, 3*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
 	// A fresh workload executes in the readmitted cell.
 	waitMachine(t, vmD, 10*time.Minute, "vm-d to run on "+target, running(target))
 	rec.VMDRunningSeconds = time.Since(partitioned).Seconds()

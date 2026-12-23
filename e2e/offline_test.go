@@ -86,8 +86,7 @@ func testOfflineMigration(t *testing.T) {
 	waitMappings(t, 3)
 
 	att := readyGrant(t, dataVolume)
-	user := "client.ecto-" + att
-	waitUser(t, user, true)
+	waitUser(t, att, true)
 	boot := bootID(t, g)
 	setVolumes(t, vmA, "")
 	eventually(t, 5*time.Minute, dev+" to leave vm-a", func() (bool, string, error) {
@@ -101,7 +100,7 @@ func testOfflineMigration(t *testing.T) {
 	grantGone(t, dataVolume, att, cellOf(t, to))
 	waitMappingsOn(t, to, 1)
 	waitMappings(t, 2)
-	waitUser(t, user, false)
+	waitUser(t, att, false)
 	if id := bootID(t, g); id != boot {
 		t.Errorf("vm-a's boot id went from %s to %s across the hot-unplug: it rebooted", boot, id)
 	}

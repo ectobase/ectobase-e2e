@@ -35,8 +35,8 @@ import (
 //     denied; vm-a's instance does not exist for cell-b. It can neither
 //     change the other cell's ComputeCell nor delete or create
 //     instances.
-//   - The assignment: vm-a's grants (its volume's credentials among
-//     them) do not exist for cell-b, which can neither patch nor bind
+//   - The assignment: vm-a's grants (its volume's authorization, with
+//     the credential, among them) do not exist for cell-b, which can neither patch nor bind
 //     them; cell-a moves neither its instance nor a grant to cell-b, and
 //     writes cell-b's heartbeat Lease no more than cell-b's objects.
 func testCellIsolation(t *testing.T) {
@@ -98,7 +98,7 @@ func testCellIsolation(t *testing.T) {
 	}
 
 	// The assignment (core docs/architecture.md, "Cell assignment"): vm-a's
-	// grants, its volume's credentials among them, are cell-a's alone, and
+	// grants, its volume's authorization among them, are cell-a's alone, and
 	// no cell changes what central committed.
 	grants := grantsOfInstance(t, inst)
 	if !slices.ContainsFunc(grants, func(g string) bool { return strings.HasPrefix(g, harness.ResVolumeAttachment+"/") }) {
@@ -116,12 +116,18 @@ func testCellIsolation(t *testing.T) {
 			fmt.Sprintf(`{"spec":{"cellRef":{"name":%q,"uid":%q}}}`, harness.CellB.Name, computeCell(t, harness.CellB).Metadata.UID))
 		refusedAny(t, err, "cell-a's principal moving its grant "+g+" to cell-b", "Forbidden", "Invalid")
 	}
-	if net := firstOf(grants, harness.ResNetworkAttachment); net != "" {
-		_, err := asCell(t, harness.CellB, "-n", ns, "patch", net, "--subresource=status", "--type=merge", "-p",
-			`{"status":{"binding":{"node":"breach","mac":"02:00:00:00:00:01","epoch":1}}}`)
+	breach := computeCell(t, harness.CellB).Metadata.UID // any UID does
+	hostBinding := fmt.Sprintf(`"hostBinding":{"revision":99,"hostRef":{"name":%q,"uid":%q},"instanceUID":%q,"machineEpoch":%d}`,
+		harness.CellB.Hosts[0], breach, breach, a.Status.Epoch)
+	for _, g := range grants {
+		status := hostBinding
+		if strings.HasPrefix(g, harness.ResNetworkAttachment+"/") {
+			status += `,"binding":{"data":"YnJlYWNo","epoch":1}`
+		}
+		_, err := asCell(t, harness.CellB, "-n", ns, "patch", g, "--subresource=status", "--type=merge", "-p", `{"status":{`+status+`}}`)
 		// kubectl reads the status before it patches it; the authorizer may
 		// refuse that read (Forbidden) before the boundary answers NotFound.
-		refusedAny(t, err, "cell-b's principal binding cell-a's grant "+net, "NotFound", "Forbidden")
+		refusedAny(t, err, "cell-b's principal binding cell-a's grant "+g, "NotFound", "Forbidden")
 	}
 	if out, err := asCell(t, harness.CellB, "-n", ns, "get", harness.ResVolumeAttachment, "-l", "runtime.ectobase.dev/cell="+harness.CellB.Name, "-o", "name"); err != nil {
 		t.Fatalf("cell-b's principal listing its own cell's VolumeAttachments: %v\n%s", err, out)
@@ -150,16 +156,6 @@ func grantsOfInstance(t *testing.T, inst string) []string {
 		}
 	}
 	return out
-}
-
-// firstOf is the first of grants of resource res, or "".
-func firstOf(grants []string, res string) string {
-	for _, g := range grants {
-		if strings.HasPrefix(g, res+"/") {
-			return g
-		}
-	}
-	return ""
 }
 
 // refusedAny fails unless err is kubectl's answer from the server with one
