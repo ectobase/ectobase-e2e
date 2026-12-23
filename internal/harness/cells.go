@@ -35,8 +35,14 @@ const CellNameLabel = "e2e.ectobase.dev/cell"
 
 // cellManifest is the operator's ComputeCell cell, labelled for the evpn
 // fabric (provider-evpn docs/operations.md, Step 6), for the bridge its
-// hosts have (BridgeCellLabel) and with its name (CellNameLabel).
-func cellManifest(cell string) []byte {
+// hosts have (BridgeCellLabel) and with its name (CellNameLabel). Its host
+// ranges are addresses, its hosts' storage addresses: the cells' hosts share
+// the kind network, and no address may be in two cells' ranges.
+func cellManifest(cell string, addresses []string) []byte {
+	var ranges strings.Builder
+	for _, a := range addresses {
+		fmt.Fprintf(&ranges, "  - %s/32\n", a)
+	}
 	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: ComputeCell
 metadata:
@@ -45,7 +51,9 @@ metadata:
     evpn.ectobase.dev/fabric: default
     %[3]s: ""
     %[2]s: %[1]s
-`, cell, CellNameLabel, BridgeCellLabel)
+spec:
+  hostRanges:
+%[4]s`, cell, CellNameLabel, BridgeCellLabel, ranges.String())
 }
 
 // CreateCells registers the cells in central as an operator does: a
@@ -53,7 +61,11 @@ metadata:
 // cell's principal, credential agent ServiceAccount and heartbeat Lease.
 func (e *Env) CreateCells(ctx context.Context) error {
 	for _, c := range Cells {
-		if err := e.Apply(ctx, cellManifest(c.Name)); err != nil {
+		var addresses []string
+		for _, h := range c.Hosts {
+			addresses = append(addresses, e.NodeIPs[h])
+		}
+		if err := e.Apply(ctx, cellManifest(c.Name, addresses)); err != nil {
 			return fmt.Errorf("the ComputeCell %s: %w", c.Name, err)
 		}
 	}

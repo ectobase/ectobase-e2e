@@ -11,7 +11,7 @@ import (
 )
 
 func TestCellManifest(t *testing.T) {
-	m := string(cellManifest("cell-a"))
+	m := string(cellManifest("cell-a", []string{"172.18.0.4", "172.18.0.5"}))
 	for _, want := range []string{
 		"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a",
 		// The evpn fabric's label (provider-evpn docs/operations.md).
@@ -20,13 +20,12 @@ func TestCellManifest(t *testing.T) {
 		`bridge.ectobase.dev/br0: ""`,
 		// A Machine selects the cell by its name.
 		"e2e.ectobase.dev/cell: cell-a",
+		// Exactly the storage addresses of its hosts.
+		"spec:\n  hostRanges:\n  - 172.18.0.4/32\n  - 172.18.0.5/32\n",
 	} {
 		if !strings.Contains(m, want) {
 			t.Errorf("the ComputeCell lacks %q:\n%s", want, m)
 		}
-	}
-	if strings.Contains(m, "spec:") {
-		t.Errorf("the ComputeCell sets a spec:\n%s", m)
 	}
 }
 
