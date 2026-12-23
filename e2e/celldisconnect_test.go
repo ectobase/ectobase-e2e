@@ -290,7 +290,7 @@ func awaitingExclusion(epoch int64) func(harness.Machine) (bool, error) {
 
 // pinnedMachineYAML is machineYAML of Machine name, selecting cell only.
 func pinnedMachineYAML(name, cell string) string {
-	return machineYAML(name) + fmt.Sprintf("  cellSelector:\n    matchLabels:\n      %s: %s\n", harness.CellNameLabel, cell)
+	return machineManifest(name, cell, true, nic{harness.NetworkClass, evpnRef})
 }
 
 // instance is a MachineInstance, as far as the scenario reads it.

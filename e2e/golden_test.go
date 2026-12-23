@@ -6,6 +6,7 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,7 +21,8 @@ import (
 // holds; vm-b runs on the other cell-a host and pings vm-a; data written
 // to vm-a's disk survives a power-off and power-on (a new boot id proves
 // that the guest rebooted). Last, each host's certificate reads its own
-// VM's grant copy in the cell and not the other host's.
+// VM's grant copies in the cell and not the other host's, and vm-a's
+// volume grant is authorized for vm-a's host (authorizedFor).
 func testGoldenPath(t *testing.T) {
 	apply(t, networkYAML())
 	eventually(t, 3*time.Minute, "the Network to be Ready", func() (bool, string, error) {
@@ -90,25 +92,103 @@ func testGoldenPath(t *testing.T) {
 		t.Fatalf("after the power cycle vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 
+	authorizedFor(t, vmA, a.Status.Host)
+
 	// Both VMs run on different hosts: each host's certificate reads its
-	// own VM's network grant copy and not the other's, which it is told
-	// does not exist (cell-apiserver spec §4.5, §8.3).
+	// own VM's grant copies and not the other's, which it is told do not
+	// exist (cell-apiserver spec §4.5, §8.3). The volume grant's copy holds
+	// the credential of its host.
 	hostA, hostB := a.Status.Host, machine(t, vmB).Status.Host
-	grantA, grantB := grantName(vmA, machine(t, vmA).Status.Epoch), grantName(vmB, machine(t, vmB).Status.Epoch)
-	for grant, host := range map[string]string{grantA: hostA, grantB: hostB} {
+	grantA := harness.ResNetworkAttachment + "/" + grantName(vmA, machine(t, vmA).Status.Epoch)
+	grantB := harness.ResNetworkAttachment + "/" + grantName(vmB, machine(t, vmB).Status.Epoch)
+	volA := harness.ResVolumeAttachment + "/" + volumeGrant(t, vmA+"-root")
+	volB := harness.ResVolumeAttachment + "/" + volumeGrant(t, vmB+"-root")
+	for grant, host := range map[string]string{grantA: hostA, grantB: hostB, volA: hostA, volB: hostB} {
 		eventually(t, 2*time.Minute, fmt.Sprintf("cell-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
 			var g harness.Object
-			if err := env.CellGet(ctx, harness.CellA, &g, "-n", ns, harness.ResNetworkAttachment, grant); err != nil {
+			if err := env.CellGet(ctx, harness.CellA, &g, "-n", ns, grant); err != nil {
 				return false, "", err
 			}
 			return g.Metadata.Labels["runtime.ectobase.dev/host"] == host, fmt.Sprint(g.Metadata.Labels), nil
 		})
 	}
-	for _, c := range []struct{ host, own, other string }{{hostA, grantA, grantB}, {hostB, grantB, grantA}} {
-		if out, err := asHost(c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.own); err != nil {
+	for _, c := range []struct{ host, own, other string }{{hostA, grantA, grantB}, {hostB, grantB, grantA}, {hostA, volA, volB}, {hostB, volB, volA}} {
+		if out, err := asHost(c.host, "get", "-n", ns, c.own); err != nil {
 			t.Fatalf("host %s reading its own grant copy %s: %v\n%s", c.host, c.own, err, out)
 		}
-		_, err := asHost(c.host, "get", harness.ResNetworkAttachment, "-n", ns, c.other)
+		_, err := asHost(c.host, "get", "-n", ns, c.other)
 		refused(t, err, "NotFound", fmt.Sprintf("host %s reading the grant copy %s of another host's VM", c.host, c.other))
 	}
+}
+
+// authorization is a VolumeAttachment's host authorization. It holds a
+// credential: never print one.
+type authorization struct {
+	Status struct {
+		Context     []byte `json:"context"`
+		HostBinding *struct {
+			Revision int64             `json:"revision"`
+			HostRef  harness.ObjectRef `json:"hostRef"`
+		} `json:"hostBinding"`
+		Authorization *struct {
+			BindingRevision int64             `json:"bindingRevision"`
+			HostRef         harness.ObjectRef `json:"hostRef"`
+			Credential      []byte            `json:"credential"`
+		} `json:"authorization"`
+		Conditions []harness.Condition `json:"conditions"`
+	} `json:"status"`
+}
+
+// authorizedFor fails unless the grant of Machine name's boot volume is
+// authorized for host alone (M4 plan, host-scoped authorization): central
+// recorded host's incarnation as its binding, the provider answered that
+// revision with Authorized=True and a credential, and the credential is in
+// the authorization only, not in the grant's connection context. The
+// Machine shows VolumesAuthorized only while it is refused.
+func authorizedFor(t *testing.T, name, host string) {
+	t.Helper()
+	uid := hostUID(t, cellOf(t, host), host)
+	grant := volumeGrant(t, name+"-root")
+	eventually(t, 2*time.Minute, "the grant "+grant+" to be authorized for "+host, func() (bool, string, error) {
+		var a authorization
+		if err := env.Get(ctx, &a, "-n", ns, harness.ResVolumeAttachment, grant); err != nil {
+			return false, "", err
+		}
+		b, z, state := a.Status.HostBinding, a.Status.Authorization, fmt.Sprintf("%+v", a.Status.Conditions)
+		switch {
+		case b == nil || z == nil:
+			return false, fmt.Sprintf("has a host binding: %v, an authorization: %v; %s", b != nil, z != nil, state), nil
+		case b.HostRef.UID != uid || z.HostRef != b.HostRef || z.BindingRevision != b.Revision:
+			return false, fmt.Sprintf("bound to %+v at revision %d, authorized for %+v at %d; %s has the UID %s; %s", b.HostRef, b.Revision, z.HostRef, z.BindingRevision, host, uid, state), nil
+		case !harness.IsTrue(a.Status.Conditions, "Authorized"):
+			return false, state, nil
+		}
+		if len(z.Credential) == 0 || len(a.Status.Context) == 0 {
+			t.Fatalf("the grant %s has a credential of %d bytes and a context of %d; want both", grant, len(z.Credential), len(a.Status.Context))
+		}
+		if bytes.Contains(a.Status.Context, z.Credential) {
+			t.Fatalf("the connection context of the grant %s holds the host's credential", grant)
+		}
+		return true, "", nil
+	})
+	if c := harness.ConditionOf(machine(t, name).Status.Conditions, "VolumesAuthorized"); c != nil && c.Status != "True" {
+		t.Errorf("%s runs with VolumesAuthorized %+v", name, c)
+	}
+}
+
+// volumeGrant is the name of Volume vol's one live VolumeAttachment.
+func volumeGrant(t *testing.T, vol string) string {
+	t.Helper()
+	var v harness.Volume
+	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+		t.Fatal(err)
+	}
+	gs, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gs) != 1 {
+		t.Fatalf("%s has %d VolumeAttachments, want 1: %+v", vol, len(gs), gs)
+	}
+	return gs[0].Metadata.Name
 }

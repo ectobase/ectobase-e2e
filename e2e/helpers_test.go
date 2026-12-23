@@ -83,23 +83,43 @@ func machineYAML(name string) string { return machineYAMLWith(name, harness.Netw
 // machineYAMLWith is machineYAML with the interface of NetworkAttachmentClass
 // class.
 func machineYAMLWith(name, class string) string {
-	return fmt.Sprintf(`apiVersion: compute.ectobase.dev/v1alpha1
+	return machineManifest(name, "", true, nic{class, evpnRef})
+}
+
+// nic is an interface of a Machine: its NetworkAttachmentClass and the
+// network object it refers to (a YAML flow mapping).
+type nic struct{ class, ref string }
+
+// evpnRef refers to the tenant's evpn Network.
+const evpnRef = "{apiGroup: evpn.ectobase.dev, kind: Network, name: " + network + "}"
+
+// machineManifest is Machine name, of the suite's MachineClass: with boot,
+// it boots from its boot volume, without, it has no disk; its interfaces
+// are net0, net1, … as nics; with cell, it selects that cell only.
+func machineManifest(name, cell string, boot bool, nics ...nic) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: Machine
 metadata:
-  namespace: %[2]s
-  name: %[1]s
+  namespace: %s
+  name: %s
 spec:
   power: "On"
-  machineClassRef: {name: %[3]s}
-  interfaces:
-    - name: %[4]s
-      attachment:
-        className: %[6]s
-        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: %[5]s}
-  volumes:
-    - name: root
-      volumeRef: {name: %[1]s-root}
-`, name, ns, harness.MachineClass, iface, network, class)
+  machineClassRef: {name: %s}
+`, ns, name, harness.MachineClass)
+	if len(nics) > 0 {
+		b.WriteString("  interfaces:\n")
+	}
+	for i, n := range nics {
+		fmt.Fprintf(&b, "    - name: net%d\n      attachment:\n        className: %s\n        ref: %s\n", i, n.class, n.ref)
+	}
+	if boot {
+		fmt.Fprintf(&b, "  volumes:\n    - name: root\n      volumeRef: {name: %s-root}\n", name)
+	}
+	if cell != "" {
+		fmt.Fprintf(&b, "  cellSelector:\n    matchLabels:\n      %s: %s\n", harness.CellNameLabel, cell)
+	}
+	return b.String()
 }
 
 // kubectl runs kubectl against the cluster: central, and the cells' pods.
@@ -486,6 +506,12 @@ func waitVolume(t *testing.T, name string) harness.Volume {
 func deleteVolume(t *testing.T, name string) {
 	t.Helper()
 	kubectl(t, "-n", ns, "delete", harness.ResVolume, name, "--wait=false")
+	volumeGone(t, name)
+}
+
+// volumeGone waits until Volume name is gone.
+func volumeGone(t *testing.T, name string) {
+	t.Helper()
 	eventually(t, 5*time.Minute, "the Volume "+name+" to be gone", func() (bool, string, error) {
 		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResVolume, name, "-o", "name")
 		if harness.IsNotFound(err) {
@@ -510,7 +536,8 @@ func setVolumes(t *testing.T, name, data string) {
 type grant struct {
 	Metadata harness.Meta `json:"metadata"`
 	Status   struct {
-		Phase string `json:"phase"`
+		Phase      string              `json:"phase"`
+		Conditions []harness.Condition `json:"conditions"`
 	} `json:"status"`
 }
 
