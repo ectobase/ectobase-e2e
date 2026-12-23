@@ -40,7 +40,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 	}
-	for _, ns := range []string{SystemNamespace, EvpnNamespace, BridgeNamespace, ProvidersNamespace} {
+	for _, ns := range []string{SystemNamespace, EvpnNamespace, ProvidersNamespace} {
 		if _, err := e.Kubectl(ctx, "-n", ns, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
 			return err
 		}
