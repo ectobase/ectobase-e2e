@@ -95,12 +95,11 @@ func providersNotReady(h Host, reports []HostProviderStatus) error {
 		if p.Kind != KindNetworkPlugin {
 			continue
 		}
-		i := slices.IndexFunc(h.Status.NetworkPlugins, func(np HostPlugin) bool { return np.Name == p.Name })
-		if i < 0 || !h.Status.NetworkPlugins[i].Ready {
+		if !h.HasNetworkPlugin(p.Name) {
 			return fmt.Errorf("the Host %s has no Ready network plugin %s: %+v", h.Metadata.Name, p.Name, h.Status.NetworkPlugins)
 		}
 	}
-	if !slices.ContainsFunc(h.Status.VolumePlugins, func(vp HostPlugin) bool { return vp.Ready && slices.Contains(vp.Drivers, VolumeDriver) }) {
+	if !h.ServesVolumes(VolumeDriver) {
 		return fmt.Errorf("the Host %s has no Ready volume plugin of driver %s: %+v", h.Metadata.Name, VolumeDriver, h.Status.VolumePlugins)
 	}
 	// The machine runtime's report is the host's own, whatever its name.

@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"slices"
 )
 
 // The resources the suite reads, fully qualified (Kubernetes has its own
@@ -164,6 +165,17 @@ type HostPlugin struct {
 	Ready   bool     `json:"ready"`
 }
 
+// HasNetworkPlugin reports whether the host's network plugin name is Ready.
+func (h Host) HasNetworkPlugin(name string) bool {
+	return slices.ContainsFunc(h.Status.NetworkPlugins, func(p HostPlugin) bool { return p.Ready && p.Name == name })
+}
+
+// ServesVolumes reports whether a Ready volume plugin of the host serves
+// driver.
+func (h Host) ServesVolumes(driver string) bool {
+	return slices.ContainsFunc(h.Status.VolumePlugins, func(p HostPlugin) bool { return p.Ready && slices.Contains(p.Drivers, driver) })
+}
+
 // Lease is coordination.k8s.io/v1 Lease, as far as the suite reads it.
 type Lease struct {
 	Metadata Meta `json:"metadata"`
@@ -183,6 +195,13 @@ type ComputeCell struct {
 			Allocatable int64  `json:"allocatable"`
 			Allocated   int64  `json:"allocated"`
 		} `json:"classes"`
+		// NetworkProfiles are the sets of network plugins the cell's hosts
+		// offer.
+		NetworkProfiles []struct {
+			Plugins []struct {
+				Name string `json:"name"`
+			} `json:"plugins"`
+		} `json:"networkProfiles"`
 		Conditions []Condition `json:"conditions"`
 	} `json:"status"`
 }
@@ -196,6 +215,19 @@ func (cc ComputeCell) Allocatable(class string) int64 {
 		}
 	}
 	return 0
+}
+
+// OffersNetwork reports whether a host of the cell offers the network
+// plugin.
+func (cc ComputeCell) OffersNetwork(plugin string) bool {
+	for _, p := range cc.Status.NetworkProfiles {
+		for _, np := range p.Plugins {
+			if np.Name == plugin {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Fence is runtime.ectobase.dev/v1alpha1 Fence (central).
