@@ -59,11 +59,13 @@ type independenceRecord struct {
 //
 // Ceph unavailable: the volumeprovider is cut off the cluster
 // (harness.CutVolumeProvider), so it reports every host not ready
-// (ProviderUnavailable). EVPN unavailable: the node agents leave every
+// (ProviderUnavailable), and so say the grants (Ready=False) and the
+// Machines that wait for it (VolumesReady=False), naming the pool; they are
+// placed nowhere. EVPN unavailable: the node agents leave every
 // host, so no cell offers the plugin, and central places nothing that
 // needs it (Unschedulable). Between the two the volumeprovider is scaled to
 // 0: its reports go stale with its Lease, and a Machine that needs it is
-// blocked. During the EVPN outage cell-b's host also loses its Ceph
+// blocked (VolumesReady=False/NoProvider). During the EVPN outage cell-b's host also loses its Ceph
 // volumeplugin, for a Machine that selects cell-b only: central places it
 // (Ceph itself serves), and no host fits (HostScheduled=False/NoFit). The
 // table's Machines select cell-a, so that this concerns none of them.
@@ -107,7 +109,12 @@ func testProviderIndependence(t *testing.T) {
 		waitMachine(t, m, 5*time.Minute, m+" to run without Ceph", running(cellHosts(t, "cell-a")...))
 	}
 	for _, m := range []string{cephOut.ceph, cephOut.both} {
-		rec.Blocked[m] = blockedNaming(t, m, harness.VolumePool)
+		rec.Blocked[m] = waitPoolOut(t, m, "ProviderUnavailable")
+		if !slices.ContainsFunc(rec.Blocked[m], func(c string) bool {
+			return strings.HasPrefix(c, "VolumeAttachment Ready=False/ProviderUnavailable: ") && strings.Contains(c, harness.VolumePool)
+		}) {
+			t.Fatalf("%s's volume grant does not say Ready=False/ProviderUnavailable naming %s: %v", m, harness.VolumePool, rec.Blocked[m])
+		}
 	}
 	notPlaced(t, cephOut.ceph, cephOut.both)
 	w.check(t, "while Ceph was cut off its provider")
@@ -131,9 +138,9 @@ func testProviderIndependence(t *testing.T) {
 	})
 	rec.CephStaleSeconds = time.Since(since).Seconds()
 	apply(t, machineManifest(stale, harness.CellA.Name, true))
+	rec.Blocked[stale] = waitPoolOut(t, stale, "NoProvider")
 	time.Sleep(staysBlocked)
 	notPlaced(t, stale)
-	rec.Blocked[stale] = append(falseConditions(t, stale), grantConditions(t, stale)...)
 	w.check(t, "while the volumeprovider was gone")
 	since = time.Now()
 	scaleUp()
@@ -320,23 +327,16 @@ func grantConditions(t *testing.T, name string) []string {
 	return out
 }
 
-// blockedNaming waits until a False condition of Machine name, or of its
-// central instance, names provider, and returns those that do. None is an
-// error of the scenario, which goes on: whether the Machine is blocked at
-// all is checked apart (notPlaced).
-func blockedNaming(t *testing.T, name, provider string) []string {
+// waitPoolOut waits until Machine name says that its boot volume waits for
+// the VolumePool: VolumesReady=False with reason, naming the pool. It
+// returns what the Machine, its instance and its grant say then.
+func waitPoolOut(t *testing.T, name, reason string) []string {
 	t.Helper()
-	var named []string
-	err := harness.Wait(ctx, time.Minute, 3*time.Second, name+" to name "+provider, func(context.Context) (bool, error) {
-		named = slices.DeleteFunc(falseConditions(t, name), func(c string) bool { return !strings.Contains(c, provider) })
-		return len(named) > 0, nil
+	waitMachine(t, name, 2*time.Minute, name+" to show VolumesReady=False/"+reason+" naming "+harness.VolumePool, func(m harness.Machine) (bool, error) {
+		c := harness.ConditionOf(m.Status.Conditions, "VolumesReady")
+		return c != nil && c.Status == "False" && c.Reason == reason && strings.Contains(c.Message, harness.VolumePool), nil
 	})
-	if err != nil {
-		all := append(falseConditions(t, name), grantConditions(t, name)...)
-		t.Errorf("no condition of %s says that it waits for %s: %v", name, provider, all)
-		return all
-	}
-	return named
+	return append(falseConditions(t, name), grantConditions(t, name)...)
 }
 
 // notPlaced fails for each Machine that has a host or runs.
