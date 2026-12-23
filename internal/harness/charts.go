@@ -22,27 +22,27 @@ func (e *Env) Helm(ctx context.Context, args ...string) (string, error) {
 func (e *Env) chart(name string) string  { return filepath.Join(e.Charts, name) }
 func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values", name+".yaml") }
 
-// InstallCharts installs the four charts. Central, in ectobase-system and
-// ectobase-evpn-system: core (and the operator's objects, the cells'
-// ComputeCells), evpn (its controller and reflector on the infra worker,
-// its agent on every host), ceph (its volumeprovider, and its
-// volumeplugin on every host). A provider's release registers its own
-// identity: a hook Job makes the NetworkPlugin or VolumePool, naming the
-// provider's ServiceAccount in ProvidersNamespace, which core's release
-// makes. The Job runs once the release's objects exist and the provider
-// exits until it is registered, so the providers' releases are not
-// awaited, only their hooks (WaitReady waits for the rest). Each cell, in
-// its namespace (Cells):
-// its egress NetworkPolicy first (cellEgressPolicy), then core as a cell
-// (cell-apiserver, a computelet per host, the cell's broker with its
-// credential agent, the cell scheduler and the cell controller manager,
-// each under its own certificate; cellSecrets issues them,
-// cellCentralSecrets gives the broker its way to central) and
-// cloud-hypervisor on the cell's hosts, with their migration certificates
-// only. The cell releases are not awaited either: their pods become ready
-// once the cell-apiserver answers and the hosts' plugins do. Last, each cell
-// gets its CellConfiguration (configureCell) once its cell-apiserver is
-// ready.
+// InstallCharts installs the charts. Central, in ectobase-system,
+// ectobase-evpn-system and ectobase-bridge-system: core (and the operator's
+// objects, the cells' ComputeCells), evpn (its controller and reflector on
+// the infra worker, its agent on every host), bridge (its controller), ceph
+// (its volumeprovider, and its volumeplugin on every host). A provider's
+// release registers its own identity: a hook Job makes the NetworkPlugin or
+// VolumePool, naming the provider's ServiceAccount in ProvidersNamespace,
+// which core's release makes. The Job runs once the release's objects exist
+// and the provider exits until it is registered, so the providers' releases
+// are not awaited, only their hooks (WaitReady waits for the rest).
+//
+// Each cell, in its namespace (Cells): its egress NetworkPolicy first
+// (cellEgressPolicy), then core as a cell (cell-apiserver, a computelet per
+// host, the cell's broker with its credential agent, the cell scheduler and
+// the cell controller manager, each under its own certificate; cellSecrets
+// issues them, cellCentralSecrets gives the broker its way to central), and
+// on the cell's hosts cloud-hypervisor, with their migration certificates
+// only, and the bridge provider's agent. The cell releases are not awaited
+// either: their pods become ready once the cell-apiserver answers. Last,
+// each cell gets its CellConfiguration (configureCell) once its
+// cell-apiserver is ready.
 func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	clients, originators := RandomPassword(), RandomPassword()
 	if err := installCentral(ctx, e, clients, originators); err != nil {
@@ -106,6 +106,10 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 		"--timeout", "5m"); err != nil {
 		return err
 	}
+	if _, err := e.Helm(ctx, "install", "bridge", e.chart("bridge"), "-n", BridgeNamespace, "--create-namespace",
+		"-f", e.values("bridge"), "--set", "image.tag="+e.Tags["bridge"], "--set", "node.enabled=false", "--timeout", "5m"); err != nil {
+		return err
+	}
 	conf, err := os.ReadFile(e.CephConf())
 	if err != nil {
 		return err
@@ -161,7 +165,8 @@ func installCell(ctx context.Context, e *Env, c *Cell) error {
 }
 
 // cellReleases are helm's arguments for cell c's releases: core as the
-// cell, and cloud-hypervisor on the cell's hosts. hosts is the chart's
+// cell, and cloud-hypervisor and the bridge provider's agent on the cell's
+// hosts. hosts is the chart's
 // cell.hosts as JSON (cellSecrets).
 func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 	onCell := fmt.Sprintf(`{%q:"true",%q:%q}`, HostLabel, CellLabel, c.Name)
@@ -175,6 +180,9 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 		append([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],
 			"--set-json", "machineruntime.nodeSelector=" + onCell}, e.liveValues("ch")...),
+		{"install", "bridge", e.chart("bridge"), "-n", c.Namespace, "--skip-crds",
+			"-f", e.values("bridge"), "--set", "image.tag=" + e.Tags["bridge"],
+			"--set", "controller.enabled=false", "--set-json", "node.nodeSelector=" + onCell},
 	}
 }
 

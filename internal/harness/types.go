@@ -27,6 +27,7 @@ const (
 	ResNetworkPlugin      = "networkplugins.networking.ectobase.dev"
 	ResNetwork            = "networks.evpn.ectobase.dev"
 	ResNetworkLease       = "networkleases.evpn.ectobase.dev"
+	ResBridgeNetwork      = "bridgenetworks.bridge.ectobase.dev"
 	ResFabricSubject      = "fabricsubjects.evpn.ectobase.dev"
 )
 

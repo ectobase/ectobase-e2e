@@ -34,8 +34,8 @@ func CellLease(cell string) string { return "cell-" + cell }
 const CellNameLabel = "e2e.ectobase.dev/cell"
 
 // cellManifest is the operator's ComputeCell cell, labelled for the evpn
-// fabric (provider-evpn docs/operations.md, Step 6) and with its name
-// (CellNameLabel).
+// fabric (provider-evpn docs/operations.md, Step 6), for the bridge its
+// hosts have (BridgeCellLabel) and with its name (CellNameLabel).
 func cellManifest(cell string) []byte {
 	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: ComputeCell
@@ -43,8 +43,9 @@ metadata:
   name: %[1]s
   labels:
     evpn.ectobase.dev/fabric: default
+    %[3]s: ""
     %[2]s: %[1]s
-`, cell, CellNameLabel)
+`, cell, CellNameLabel, BridgeCellLabel)
 }
 
 // CreateCells registers the cells in central as an operator does: a

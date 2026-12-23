@@ -16,6 +16,8 @@ func TestCellManifest(t *testing.T) {
 		"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a",
 		// The evpn fabric's label (provider-evpn docs/operations.md).
 		"evpn.ectobase.dev/fabric: default",
+		// The hosts' bridge's (provider-bridge docs/operations.md).
+		`bridge.ectobase.dev/br0: ""`,
 		// A Machine selects the cell by its name.
 		"e2e.ectobase.dev/cell: cell-a",
 	} {

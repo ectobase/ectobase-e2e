@@ -154,7 +154,7 @@ func StaleState(ctx context.Context, repo string) []string {
 	if links, err := HostLinks("/sys"); err != nil {
 		p = append(p, fmt.Sprintf("listing network devices: %v", err))
 	} else if len(links) > 0 {
-		p = append(p, "evpn devices in the host's network namespace: "+strings.Join(links, ", ")+" (hack/cleanup-host.sh)")
+		p = append(p, "network agents' devices in the host's network namespace: "+strings.Join(links, ", ")+" (hack/cleanup-host.sh)")
 	}
 	return p
 }

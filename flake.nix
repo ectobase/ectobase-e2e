@@ -7,7 +7,7 @@
     # The suite's own tools; the same nixpkgs the repositories pin.
     nixpkgs.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
     flake-utils.url = "github:numtide/flake-utils";
-    # The four repositories, pinned by flake.lock (make bump-inputs moves
+    # The repositories, pinned by flake.lock (make bump-inputs moves
     # them to their main branches). Each builds with its own nixpkgs, as
     # its own `make images` does: no follows. make e2e LOCAL=1 builds the
     # sibling checkouts instead (--override-input, E2E_NIX_FLAGS).
@@ -15,9 +15,10 @@
     provider-ceph.url = "github:ectobase/ectobase-provider-ceph";
     provider-ch.url = "github:ectobase/ectobase-provider-cloud-hypervisor";
     provider-evpn.url = "github:ectobase/ectobase-provider-evpn";
+    provider-bridge.url = "github:ectobase/ectobase-provider-bridge";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, ... }:
+  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, provider-bridge, ... }:
     # kind, KVM and the images are x86_64 Linux only.
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
@@ -26,6 +27,7 @@
         ceph = provider-ceph.packages.${system};
         ch = provider-ch.packages.${system};
         evpn = provider-evpn.packages.${system};
+        bridge = provider-bridge.packages.${system};
         # The suite's own images, tagged with this repository's revision.
         e2eImages = import ./nix/images.nix {
           inherit pkgs;
@@ -45,6 +47,7 @@
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
+          inherit (bridge) image-ectobase-bridge-controller image-ectobase-bridge-node;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe
           # it into docker load).
           inherit (ceph) ceph-test-image;
@@ -52,12 +55,13 @@
           inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
           # The guest disk (nix/guest.nix): $out/disk.raw.
           guest = pkgs.callPackage ./nix/guest.nix { };
-          # The four charts, from the same revisions as the images.
+          # The charts, from the same revisions as the images.
           charts = pkgs.linkFarm "ectobase-e2e-charts" [
             { name = "ectobase"; path = "${ectobase}/deploy/helm/ectobase"; }
             { name = "ceph"; path = "${provider-ceph}/deploy/helm/ectobase-provider-ceph"; }
             { name = "ch"; path = "${provider-ch}/deploy/helm/ectobase-provider-cloud-hypervisor"; }
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }
+            { name = "bridge"; path = "${provider-bridge}/deploy/helm/ectobase-provider-bridge"; }
           ];
         };
 

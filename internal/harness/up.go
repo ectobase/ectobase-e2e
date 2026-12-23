@@ -40,6 +40,7 @@ var UpSteps = []Step{
 	{"registry", StartRegistry},
 	{"images", LoadImages},
 	{"console", InstallConsole},
+	{"bridges", CreateBridges},
 	{"charts", InstallCharts},
 	{"ready", WaitReady},
 }

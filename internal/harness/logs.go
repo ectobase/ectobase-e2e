@@ -73,7 +73,7 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 			continue
 		}
 		for _, res := range []string{ResMachine, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
-			ResFence, ResHost, ResHostProviderStatus, ResVolume, ResVolumePool, ResNetworkPlugin, ResNetwork, ResNetworkLease, ResFabricSubject} {
+			ResFence, ResHost, ResHostProviderStatus, ResVolume, ResVolumePool, ResNetworkPlugin, ResNetwork, ResNetworkLease, ResFabricSubject, ResBridgeNetwork} {
 			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
 			if IsNotFound(err) {
 				continue
@@ -118,6 +118,12 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save("ceph.txt", b.String(), nil)
 		out, err = Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, CephContainer)
 		save("ceph-container.log", out, err)
+	}
+	for _, h := range AllHosts() {
+		if containerRunning(ctx, dhcpContainerPrefix+h) {
+			out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, dhcpContainerPrefix+h)
+			save(h+"-dhcp.log", out, err)
+		}
 	}
 	if containerRunning(ctx, RegistryContainer) {
 		out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, RegistryContainer)

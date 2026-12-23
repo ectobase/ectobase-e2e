@@ -32,6 +32,7 @@ type CentralProvider struct {
 var CentralProviders = []CentralProvider{
 	{KindVolumePool, VolumePool, ResVolumePool},
 	{KindNetworkPlugin, NetworkPlugin, ResNetworkPlugin},
+	{KindNetworkPlugin, BridgePlugin, ResNetworkPlugin},
 }
 
 // ProviderObject is a VolumePool (storage.ectobase.dev/v1alpha1) or a

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -25,6 +26,9 @@ func TestIsEctobaseLink(t *testing.T) {
 		"br-10000":         true,
 		"vx-10000":         true,
 		"ecto0123456789a":  true,
+		"ebt0123456789ab":  true,
+		"ebt0123456789a":   false, // eleven hex digits
+		"br0":              false, // the operator's bridge
 		"br-6669384359b5":  false, // Docker's network bridge
 		"br-123456789012":  false, // Docker's, all digits
 		"ecto0123":         false,
@@ -37,6 +41,9 @@ func TestIsEctobaseLink(t *testing.T) {
 	} {
 		if got := IsEctobaseLink(name); got != want {
 			t.Errorf("IsEctobaseLink(%q) = %v, want %v", name, got, want)
+		}
+		if got := IsEctobaseTap(name); got != (want && strings.HasPrefix(name, "e")) {
+			t.Errorf("IsEctobaseTap(%q) = %v", name, got)
 		}
 	}
 }

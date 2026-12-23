@@ -22,7 +22,7 @@ import (
 // registered and Ready (waitCentralProviders). Each cell: the
 // cell-apiserver answers its authenticated
 // /readyz (cell-admin client), the Deployments of its namespace are
-// Available, its DaemonSets (cloud-hypervisor) rolled out, every host's
+// Available, its DaemonSets (cloud-hypervisor, the bridge agent) rolled out, every host's
 // Host is Ready (read through the cell; its computelet reaches the machine
 // runtime), has every plugin and is reported Ready by every provider
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,
@@ -40,7 +40,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 	}
-	for _, ns := range []string{SystemNamespace, EvpnNamespace, ProvidersNamespace} {
+	for _, ns := range []string{SystemNamespace, EvpnNamespace, BridgeNamespace, ProvidersNamespace} {
 		if _, err := e.Kubectl(ctx, "-n", ns, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
 			return err
 		}
@@ -173,7 +173,7 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 // SuiteNamespaces are the namespaces of the suite's pods: central's and
 // every cell's.
 func SuiteNamespaces() []string {
-	ns := []string{SystemNamespace, EvpnNamespace, ProvidersNamespace}
+	ns := []string{SystemNamespace, EvpnNamespace, BridgeNamespace, ProvidersNamespace}
 	for _, c := range Cells {
 		ns = append(ns, c.Namespace)
 	}

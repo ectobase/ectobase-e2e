@@ -29,6 +29,8 @@ func TestImageTargets(t *testing.T) {
 		"image-ectobase-evpn-controller":         infra,
 		"image-ectobase-evpn-rr":                 infra,
 		"image-ectobase-evpn-node":               hosts,
+		"image-ectobase-bridge-controller":       infra,
+		"image-ectobase-bridge-node":             hosts,
 		"image-e2e-hostkit":                      infra,
 	}
 	if len(Images) != len(want) {
@@ -51,7 +53,7 @@ func TestEveryRepoHasAnImage(t *testing.T) {
 	for _, img := range Images {
 		repos[img.Repo] = true
 	}
-	for _, r := range []string{"ectobase", "ceph", "ch", "evpn"} {
+	for _, r := range []string{"ectobase", "ceph", "ch", "evpn", "bridge"} {
 		if !repos[r] {
 			t.Errorf("no image of %s: its tag would be unknown", r)
 		}
