@@ -44,12 +44,13 @@ it from a fresh pod in each cell's namespace. This stands in
 for separate clusters: a cell must need nothing from the Kubernetes that
 hosts it.
 
-The suite is the cell PoC's acceptance test (milestones M1 to M4): two cells, cell-a and cell-b, under one
-central, in one cluster. Live migration is off (provider-cloud-hypervisor's
-default, until it is qualified): every move is offline. An experimental
-opt-in turns it on for one scenario of its own ([Live
-migration](#live-migration-experimental)). The scenarios run
-in order on one environment (`TestE2E` in `e2e/e2e_test.go`):
+The suite is the cell PoC's acceptance test (milestones M1 to M4): two
+cells, cell-a and cell-b, under one central, in one cluster. Live
+migration is off (provider-cloud-hypervisor's default, until it is
+qualified): every move is offline. An experimental opt-in turns it on for
+one scenario of its own ([Live migration](#live-migration-experimental)).
+The scenarios run in order on one environment (`TestE2E` in
+`e2e/e2e_test.go`):
 1. Environment: every host Ready through its cell, each cell's egress
    policy holds (it reaches its own cell-apiserver and central's external
    endpoint, not the hosting kube-apiserver, central's in-cluster Service
@@ -131,7 +132,7 @@ minutes after the last heartbeat.
 - About 20 GiB free on the filesystems of Docker's root and `/nix/store`
   (`E2E_MIN_FREE_GIB` changes the check), and 5 GiB more for a first build
   of the images. Its containers peak at about
-  4.5 GiB of RAM (`docker stats`, VMs included); keep 9 GiB free.
+  4.8 GiB of RAM (`docker stats`, VMs included); keep 9 GiB free.
 - No other ectobase kind cluster (`ectobase-*`) on the host.
 
 ## What it does to the host
