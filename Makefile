@@ -127,6 +127,34 @@ export E2E_BENCH_ROUNDS E2E_BENCH_BUDGET E2E_BENCH_DIR
 e2e-bench: ## EXPERIMENTAL: measure the downtime of live migrations, in an environment of its own
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1 E2E_RUN='^TestLiveMigrationBenchmark$$$$' E2E_TIMEOUT=240m
 
+# Old and new code in turns, for a comparison: old, new, new, old, each turn
+# in an environment of its own, 30 rounds (60 migrations per case and side).
+# OLD and NEW are the overrides that make a side (CEPH_DIR=DIR CORE_DIR=DIR
+# ...); empty is the pins. A turn that failed ends it; E2E_BENCH_TURNS="3-new
+# 4-old" does the ones that are left. The results are in
+# E2E_BENCH_DIR/<n>-<side>.
+E2E_BENCH_TURNS ?= 1-old 2-new 3-new 4-old
+E2E_BENCH_TURN_ROUNDS ?= 30
+comma := ,
+empty :=
+turn_dirs = $(subst $(empty) $(empty),$(comma),$(strip $(patsubst %/,%,$(wildcard $(E2E_BENCH_DIR)/*-$(1)/))))
+
+.PHONY: e2e-bench-turns
+e2e-bench-turns: ## EXPERIMENTAL: the downtime benchmark of OLD='CEPH_DIR=DIR ...' and NEW='...' in turns, into E2E_BENCH_DIR
+	@test -n "$(E2E_BENCH_DIR)" || { echo "set E2E_BENCH_DIR"; exit 1; }
+	@set -e; for turn in $(E2E_BENCH_TURNS); do \
+		case $$turn in \
+		*-old) $(MAKE) e2e-bench E2E_BENCH_DIR=$(abspath $(E2E_BENCH_DIR))/$$turn E2E_BENCH_ROUNDS=$(E2E_BENCH_TURN_ROUNDS) $(OLD) ;; \
+		*-new) $(MAKE) e2e-bench E2E_BENCH_DIR=$(abspath $(E2E_BENCH_DIR))/$$turn E2E_BENCH_ROUNDS=$(E2E_BENCH_TURN_ROUNDS) $(NEW) ;; \
+		*) echo "$$turn: neither old nor new"; exit 1 ;; \
+		esac; \
+	done
+	$(MAKE) e2e-bench-compare
+
+.PHONY: e2e-bench-compare
+e2e-bench-compare: ## How e2e-bench-turns' new side compares with its old one
+	$(GO) run ./cmd/e2e-bench-report $(call turn_dirs,new) $(call turn_dirs,old)
+
 .PHONY: e2e-bench-report
 e2e-bench-report: ## The statistics of E2E_BENCH_DIR's results; BASELINE=DIR compares them with DIR's
 	$(GO) run ./cmd/e2e-bench-report $(E2E_BENCH_DIR) $(BASELINE)

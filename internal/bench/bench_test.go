@@ -39,6 +39,18 @@ func set(n int, scale float64) []Run {
 	return runs
 }
 
+func TestEnvironments(t *testing.T) {
+	runs := append(set(30, 1), set(30, 2)...)
+	for i := range runs {
+		runs[i].Environment = map[bool]string{true: "1-old", false: "2-new"}[i < 30]
+	}
+	var out strings.Builder
+	Environments(&out, runs)
+	if s := out.String(); strings.Count(s, "\n") != 3 || !strings.Contains(s, "1-old") || !strings.Contains(s, "2-new") {
+		t.Errorf("want one line for each of the two environments:\n%s", s)
+	}
+}
+
 func TestCompare(t *testing.T) {
 	base := set(60, 1)
 	for name, c := range map[string]struct {

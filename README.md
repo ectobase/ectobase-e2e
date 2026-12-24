@@ -244,6 +244,16 @@ make e2e-test E2E_LIVE_MIGRATION=1 E2E_RUN='^TestLiveMigrationBenchmark$$' E2E_B
 make e2e-bench-report E2E_BENCH_DIR=DIR BASELINE=OLD   # the statistics, and how they compare with OLD's
 ```
 
+To compare two versions, measure both in turns (old, new, new, old; an
+environment and 30 rounds each, about 4 hours together), so that a drift of
+the machine hits both alike and the two environments of a side show how much
+environments differ:
+
+```
+make e2e-bench-turns E2E_BENCH_DIR=DIR OLD='CEPH_DIR=../old-ceph' NEW='CEPH_DIR=../new-ceph CORE_DIR=../new-core'
+make e2e-bench-compare E2E_BENCH_DIR=DIR   # the verdict again: median ≤ 1.10, p95 ≤ 1.20 times the old one's
+```
+
 A round is one migration for each case: a Machine with one or two Ceph
 volumes, writing lightly (one 4 KiB write per disk every 10 ms) or heavily
 (32 in flight per disk). Each Machine moves to and fro between cell-a's

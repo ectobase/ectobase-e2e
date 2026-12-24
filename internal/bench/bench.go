@@ -73,6 +73,9 @@ type Run struct {
 	Obligations int `json:"obligations"`
 
 	Host HostLoad `json:"host"`
+	// Environment names the environment the run was in, when results of
+	// several are read together.
+	Environment string `json:"environment,omitempty"`
 	// Problems are what makes the run a failure.
 	Problems []string `json:"problems,omitempty"`
 }
@@ -366,6 +369,34 @@ func Compare(out io.Writer, base, now []Run) {
 			_, _ = fmt.Fprintf(out, "%s round %d misses a target: %s\n", r.Case, r.Round, strings.Join(why, "; "))
 		}
 	}
+}
+
+// Environments writes the guest pause per case and environment: two of the
+// same code that differ as much as old and new do say that the difference is
+// not the code's.
+func Environments(out io.Writer, runs []Run) {
+	names, by := byCase(runs)
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "case\tenvironment\tn\tmedian ms\t95 % CI\tp95 ms")
+	for _, name := range names {
+		var envs []string
+		pauses := map[string][]float64{}
+		for _, r := range by[name] {
+			if len(r.Problems) > 0 {
+				continue
+			}
+			if !slices.Contains(envs, r.Environment) {
+				envs = append(envs, r.Environment)
+			}
+			pauses[r.Environment] = append(pauses[r.Environment], r.PauseMS)
+		}
+		slices.Sort(envs)
+		for _, e := range envs {
+			s := StatsOf(pauses[e])
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%.0f\t%.0f–%.0f\t%.0f\n", name, e, s.N, s.Median, s.MedianLo, s.MedianHi, s.P95)
+		}
+	}
+	_ = w.Flush()
 }
 
 func verdict(got, lo, hi, limit float64) string {
