@@ -148,6 +148,34 @@ func RestartCentralEndpoint(ctx context.Context, e *Env) error {
 	})
 }
 
+// stopKubeAPI stops the kube-apiserver of the node that it runs on, and first the
+// kubelet, which would start it again.
+const stopKubeAPI = `systemctl stop kubelet
+id=$(crictl ps -q --name '^kube-apiserver$')
+test -n "$id"
+crictl stop -t 5 "$id"`
+
+// StopCentralKubeAPI stops central's kube-apiserver, and with it the cluster's
+// controller manager and scheduler, which end without it: the state that the
+// evpn provider keeps in central is gone, and kubectl too. What runs on the other
+// nodes runs on. StartCentralKubeAPI brings it back.
+func StopCentralKubeAPI(ctx context.Context) error {
+	_, err := Run(ctx, "docker", "exec", ControlPlane, "sh", "-ec", stopKubeAPI)
+	return err
+}
+
+// StartCentralKubeAPI starts the control plane's kubelet again, which starts the
+// rest, and waits until the kube-apiserver is ready. It does nothing if all runs.
+func StartCentralKubeAPI(ctx context.Context, e *Env) error {
+	if _, err := Run(ctx, "docker", "exec", ControlPlane, "systemctl", "start", "kubelet"); err != nil {
+		return err
+	}
+	return Wait(ctx, 3*time.Minute, time.Second, "central's kube-apiserver to be ready again", func(ctx context.Context) (bool, error) {
+		_, err := e.Kubectl(ctx, "get", "--raw", "/readyz", "--request-timeout=5s")
+		return err == nil, err
+	})
+}
+
 // restartCentralEndpointArgs are the docker commands that start the
 // stopped central endpoint again at ip.
 func restartCentralEndpointArgs(ip string) [][]string {

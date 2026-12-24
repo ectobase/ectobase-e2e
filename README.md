@@ -96,10 +96,12 @@ The scenarios run in order on one environment (`TestE2E` in
    provider is back, with nobody touching it;
 9. CentralLoss: central is down as a whole for five minutes (its external
    endpoint stopped, its ectobase apiserver and controller manager scaled
-   to 0) while the VMs run on and cell-a's broker and a computelet
-   restart; every cell's execution authority runs out, and comes back on
-   its own afterwards; reconciliation resumes, no cell is Lost, nothing
-   moved, and a power cycle (a gated power-on) completes;
+   to 0, and for the first two minutes its kube-apiserver stopped as well)
+   while the VMs run on and reach each other across hosts, and cell-a's
+   broker and a computelet restart; every cell's execution authority runs
+   out, and comes back on its own afterwards; reconciliation resumes, no
+   cell is Lost, nothing moved, and a power cycle (a gated power-on)
+   completes;
 10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
     nothing else): the Fence and recovery, and a leftover VM that is cut off:
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its

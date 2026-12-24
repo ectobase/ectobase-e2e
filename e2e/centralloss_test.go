@@ -24,6 +24,13 @@ const (
 	// endpoint and its ectobase API: longer than a heartbeat Lease and the
 	// controller manager's cell-grace together.
 	centralOutage = 5 * time.Minute
+	// kubeAPIOutage is how long central's kube-apiserver is down at least, as the
+	// first part of the outage: several times longer than any Lease, BGP hold time
+	// or grace of the evpn provider.
+	kubeAPIOutage = 2 * time.Minute
+	// maxPingGap is how many of vm-b's pings, one a second, may stay unanswered in
+	// a row: a busy machine, not a lost route.
+	maxPingGap = 5
 	// cellGrace is the controller manager's cell-grace
 	// (values/ectobase-central.yaml).
 	cellGrace = 90 * time.Second
@@ -52,7 +59,9 @@ type centralLossRecord struct {
 	PingsSent         int     `json:"pingsSent"`
 	PingsAnswered     int     `json:"pingsAnswered"`
 	LongestGapSeconds int     `json:"longestGapSeconds"`
-	PowerEditError    string  `json:"powerEditError"`
+	// KubeAPIOutageSeconds is how long central's kube-apiserver was down.
+	KubeAPIOutageSeconds float64 `json:"kubeAPIOutageSeconds"`
+	PowerEditError       string  `json:"powerEditError"`
 	// CellLeaseRenewTimes are cell-a's heartbeat Lease's renewTime before the
 	// outage, at its end, and after central's Frozen window.
 	CellLeaseRenewTimes []string `json:"cellLeaseRenewTimes"`
@@ -83,7 +92,10 @@ type centralLossRecord struct {
 // testCentralLoss (spec §8.2; M2 plan §5): central is down as a whole for
 // at least centralOutage: its external endpoint, the cells' only way to
 // central, is stopped, and its ectobase apiserver and controller manager
-// are scaled to 0. Meanwhile vm-a and vm-b keep pinging each other, vm-a
+// are scaled to 0. For the first kubeAPIOutage its kube-apiserver is down too,
+// where the evpn provider keeps its state; it is back for the restarts of pods,
+// as the suite's cells are hosted there. Meanwhile vm-b keeps pinging vm-a on
+// the other host and never misses more than maxPingGap answers in a row, vm-a
 // writes its disk, and cell-a's broker and vm-a's computelet are
 // restarted: the guests keep their boot ids and their units (one
 // execution each), no Host goes Lost. Every cell's execution authority
@@ -106,7 +118,7 @@ type centralLossRecord struct {
 // vm-b's power cycle, a gated power-on, completes.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
-		OutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
+		OutageSeconds: -1, KubeAPIOutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
 		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
 		AuthorityExpiredSeconds: -1, AuthorityBackSeconds: -1,
@@ -118,6 +130,9 @@ func testCentralLoss(t *testing.T) {
 	// Everything that needs central, before the outage.
 	a, b := machine(t, vmA), machine(t, vmB)
 	hostA, hostB := a.Status.Host, b.Status.Host
+	if hostA == hostB {
+		t.Fatalf("vm-a and vm-b share %s: their pings would not cross the network", hostA)
+	}
 	gA, gB := guest(t, vmA), guest(t, vmB)
 	bootA, bootB := bootID(t, gA), bootID(t, gB)
 	unitsA, unitsB := vmUnits(t, hostA, gA.ID), vmUnits(t, hostB, gB.ID)
@@ -175,6 +190,14 @@ func testCentralLoss(t *testing.T) {
 		t.Fatal("central accepted a Machine edit while its ectobase API is down")
 	}
 	rec.PowerEditError = strings.TrimSpace(harness.Stderr(err))
+	kubeAPIDown := time.Now()
+	if err := harness.StopCentralKubeAPI(ctx); err != nil {
+		t.Fatalf("stopping central's kube-apiserver: %v", err)
+	}
+	if out, err := env.Kubectl(ctx, "get", "--raw", "/livez", "--request-timeout=5s"); err == nil {
+		t.Fatalf("central's kube-apiserver answers though it was stopped: %s", out)
+	}
+	t.Logf("central's kube-apiserver is down too")
 	s.dataHash = writeData(t, gA)
 	// No broker renews its cell's authority: each runs out within a Lease
 	// duration, unrevoked (central declares no loss).
@@ -182,6 +205,12 @@ func testCentralLoss(t *testing.T) {
 		rec.AuthorityInOutage[c.Name] = authorityExpired(t, c, 2*time.Minute)
 	}
 	rec.AuthorityExpiredSeconds = time.Since(down).Seconds()
+	sleepUntil(t, kubeAPIDown.Add(kubeAPIOutage), "the outage of central's kube-apiserver to last "+kubeAPIOutage.String())
+	ping(t, gB, s.ipA)
+	rec.KubeAPIOutageSeconds = time.Since(kubeAPIDown).Seconds()
+	if err := harness.StartCentralKubeAPI(ctx, env); err != nil {
+		t.Fatal(err)
+	}
 
 	// The computelet's readiness is mandatory: whether it adopted vm-a's
 	// running VM (no second unit, the same boot id) can only be judged
@@ -241,6 +270,9 @@ func testCentralLoss(t *testing.T) {
 		t.Fatalf("vm-b's pings during the outage: %q", out)
 	}
 	rec.PingsSent, rec.PingsAnswered, rec.LongestGapSeconds = tx, rx, harness.LongestGap(out, tx)
+	if rec.LongestGapSeconds > maxPingGap {
+		t.Errorf("vm-b missed %d of vm-a's answers in a row while central was down (%d of %d answered); want at most %d", rec.LongestGapSeconds, rx, tx, maxPingGap)
+	}
 	ping(t, gB, s.ipA)
 	renewed := cellLeaseRenewTime(t)
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, renewed)
@@ -336,13 +368,16 @@ func testCentralLoss(t *testing.T) {
 	powerCycle(t, vmB, hostB)
 }
 
-// restoreCentral restarts central's endpoint when it is stopped, scales
-// central's ectobase API and controllers back up and waits for them, under
-// a context of its own: it runs as a cleanup, also after the suite's
-// context ended. It never stops the test.
+// restoreCentral starts central's kube-apiserver and its endpoint when they are
+// stopped, scales central's ectobase API and controllers back up and waits for
+// them, under a context of its own: it runs as a cleanup, also after the
+// suite's context ended. It never stops the test.
 func restoreCentral(t *testing.T) {
-	c, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	c, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
+	if err := harness.StartCentralKubeAPI(c, env); err != nil {
+		t.Errorf("starting central's kube-apiserver: %v", err)
+	}
 	if !harness.CentralEndpointRunning(c) {
 		if err := harness.RestartCentralEndpoint(c, env); err != nil {
 			t.Errorf("restarting central's endpoint: %v", err)
@@ -480,7 +515,7 @@ func fenceNames(t *testing.T) []string {
 }
 
 // cellLeaseRenewTime is cell-a's heartbeat Lease's renewTime in central (its
-// kube-apiserver, which the outage leaves up).
+// kube-apiserver, which is up again by the end of the outage).
 func cellLeaseRenewTime(t *testing.T) string {
 	t.Helper()
 	return strings.TrimSpace(kubectl(t, "-n", harness.CellNamespace, "get", "lease", cellALease, "-o", "jsonpath={.spec.renewTime}"))
