@@ -601,6 +601,7 @@ type moveEvent struct {
 
 // moveWatch samples a move from before the request until finish.
 type moveWatch struct {
+	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	once   sync.Once
@@ -629,10 +630,33 @@ type moveWatch struct {
 //     cell-a.
 func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, oldMap harness.RBDMapping) *moveWatch {
 	t.Helper()
-	wctx, cancel := context.WithCancel(ctx)
-	w := &moveWatch{cancel: cancel, origin: time.Now(), disk: &diskWatch{volume: volume}}
-	stop := wctx.Done()
+	w := watchGuests(t, vmL, machineUID, srcUID)
+	stop := w.ctx.Done()
+	w.disk.volume = volume
 	w.disk.start(&w.wg, stop)
+	loop(&w.wg, stop, 50*time.Millisecond, func() {
+		if !w.blocklistedAt.IsZero() {
+			return
+		}
+		if out, err := harness.Ceph(w.ctx, "osd", "blocklist", "ls"); err == nil && strings.Contains(out, oldMap.ClientAddr) {
+			w.blocklistedAt = time.Now()
+		}
+	})
+	loop(&w.wg, stop, 500*time.Millisecond, func() {
+		if seen, err := handoffFences(oldAtt); err == nil && len(seen) > len(w.fences) {
+			w.fences = seen
+		}
+	})
+	return w
+}
+
+// watchGuests is the part of watchMove that costs the host next to nothing,
+// of the move of the Machine name: the vCPU samples and the watches.
+func watchGuests(t *testing.T, name, machineUID, srcUID string) *moveWatch {
+	t.Helper()
+	wctx, cancel := context.WithCancel(ctx)
+	w := &moveWatch{ctx: wctx, cancel: cancel, origin: time.Now(), disk: &diskWatch{}}
+	stop := wctx.Done()
 	var srcPID, dstPID int
 	var searched time.Time
 	loop(&w.wg, stop, 10*time.Millisecond, func() {
@@ -657,19 +681,6 @@ func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, oldMap h
 			w.target = append(w.target, harness.VCPUSample{At: time.Now(), NS: ns})
 		}
 	})
-	loop(&w.wg, stop, 50*time.Millisecond, func() {
-		if !w.blocklistedAt.IsZero() {
-			return
-		}
-		if out, err := harness.Ceph(wctx, "osd", "blocklist", "ls"); err == nil && strings.Contains(out, oldMap.ClientAddr) {
-			w.blocklistedAt = time.Now()
-		}
-	})
-	loop(&w.wg, stop, 500*time.Millisecond, func() {
-		if seen, err := handoffFences(oldAtt); err == nil && len(seen) > len(w.fences) {
-			w.fences = seen
-		}
-	})
 	for _, s := range []struct {
 		cell       *harness.Cell
 		kubeconfig string
@@ -681,7 +692,7 @@ func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, oldMap h
 		for _, res := range s.res {
 			args := []string{"--kubeconfig", s.kubeconfig, "-n", ns, "get", res, "--watch", "-o", "json"}
 			if res == harness.ResMachine {
-				args = append(args, "--field-selector", "metadata.name="+vmL)
+				args = append(args, "--field-selector", "metadata.name="+name)
 			} else {
 				args = append(args, "-l", machineUIDLabel+"="+machineUID)
 			}

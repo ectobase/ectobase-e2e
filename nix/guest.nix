@@ -17,7 +17,7 @@
 # /tmp/udhcpc.log; only its E2E-DHCP lines go to the console. The disk is
 # 128 MiB: the ESP fills 1..63 MiB; from 64 MiB on is the suite's data area
 # (zeros).
-{ runCommand, linuxPackages, makeModulesClosure, makeInitrd, pkgsStatic, writeScript, systemdUkify, util-linux, mtools, dosfstools }:
+{ lib, runCommand, go, linuxPackages, makeModulesClosure, makeInitrd, pkgsStatic, writeScript, systemdUkify, util-linux, mtools, dosfstools }:
 let
   kernel = linuxPackages.kernel;
   modules = makeModulesClosure {
@@ -28,6 +28,19 @@ let
     rootModules = [ "virtio_pci" "virtio_blk" "virtio_net" "af_packet" "button" "evdev" ];
   };
   busybox = pkgsStatic.busybox;
+  # The live migration benchmark's guest program (cmd/e2e-guest), static, from
+  # the standard library alone.
+  bench = runCommand "e2e-guest" { nativeBuildInputs = [ go ]; } ''
+    cp -r ${lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.intersection (lib.fileset.unions [ ../cmd/e2e-guest ../internal/guestload ])
+        (lib.fileset.fileFilter (f: f.hasExt "go" && !lib.hasSuffix "_test.go" f.name) ../.);
+    }} src
+    chmod -R u+w src
+    cd src
+    printf 'module github.com/ectobase/ectobase-e2e\ngo 1.27\n' >go.mod
+    HOME=$TMPDIR CGO_ENABLED=0 GOPROXY=off go build -trimpath -ldflags="-s -w" -o $out/bin/e2e-guest ./cmd/e2e-guest
+  '';
   # udhcpc's script: $interface, $ip, $mask (the prefix length), $mtu. Its
   # output goes to udhcpc's log, so the E2E-DHCP line goes to ttyS0 itself.
   dhcp = writeScript "e2e-dhcp" ''
@@ -50,7 +63,7 @@ let
   '';
   init = writeScript "init" ''
     #!/bin/sh
-    export PATH=/bin
+    export PATH=/bin:/bench
     # busybox ls colours its output on a tty; the suite parses it.
     export LS_COLORS=none
     mount -t proc proc /proc
@@ -86,6 +99,7 @@ let
       { object = "${busybox}/bin"; symlink = "/bin"; }
       { object = "${modules}/lib"; symlink = "/lib"; }
       { object = dhcp; symlink = "/e2e-dhcp"; }
+      { object = "${bench}/bin"; symlink = "/bench"; }
     ];
   };
 in

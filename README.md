@@ -231,6 +231,42 @@ environment: an explicit `Live` is `Blocked` and nothing starts.
 make e2e-test E2E_RUN='^TestLiveMigrationRefused$$'
 ```
 
+#### The downtime benchmark
+
+`make e2e-bench` measures the downtime of live migrations with real guests,
+in an environment of its own with live migration on (about 2.5 hours; it
+wants the machine for itself):
+
+```
+make e2e-bench                                      # Up, 60 rounds or 110 minutes, Down
+make e2e-bench E2E_BENCH_DIR=DIR CORE_DIR=…         # results to DIR, core from a checkout
+make e2e-test E2E_LIVE_MIGRATION=1 E2E_RUN='^TestLiveMigrationBenchmark$$' E2E_BENCH_ROUNDS=5   # on a kept environment
+make e2e-bench-report E2E_BENCH_DIR=DIR BASELINE=OLD   # the statistics, and how they compare with OLD's
+```
+
+A round is one migration for each case: a Machine with one or two Ceph
+volumes, writing lightly (one 4 KiB write per disk every 10 ms) or heavily
+(32 in flight per disk). Each Machine moves to and fro between cell-a's
+hosts. For each migration `runs.jsonl` has, among others:
+
+- `pauseMS`, the downtime: the longest time the guest did not run, seen by a
+  process in it that wakes every millisecond;
+- `writeStallMS`: the longest time without an acknowledged write;
+- `outageMS`: the longest time a peer VM on a third host got no answer to a
+  datagram every 5 ms, on the peer's clock;
+- `hostPauseMS`: between the last CPU time of the source's vCPUs and the
+  first of the target's, sampled every 10 ms, on the host's clock;
+- `timeline` and `parts`: the steps the control plane and the storage
+  provider report, on the host's clock;
+- `writes`: how many numbered, checksummed records each disk acknowledged,
+  and how many of them are not in Ceph afterwards;
+- `blocklistAdded`: the OSD blocklist entries the migration left, and until
+  when;
+- `host`: the machine's load meanwhile.
+
+The first migration with a problem (a lost write, a reboot, a rollback) ends
+the benchmark.
+
 ### Using a kept environment
 
 Everything is in the state directory `.e2e/`:

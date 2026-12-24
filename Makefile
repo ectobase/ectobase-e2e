@@ -115,6 +115,22 @@ e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 ke
 e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1
 
+# The downtime benchmark (README): E2E_BENCH_ROUNDS rounds of one migration
+# per case, none started later than E2E_BENCH_BUDGET after the first. The
+# results go to E2E_BENCH_DIR (default: artifacts/bench/<time>); a directory
+# that has some gets more.
+E2E_BENCH_ROUNDS ?= 60
+E2E_BENCH_BUDGET ?= 110m
+export E2E_BENCH_ROUNDS E2E_BENCH_BUDGET E2E_BENCH_DIR
+
+.PHONY: e2e-bench
+e2e-bench: ## EXPERIMENTAL: measure the downtime of live migrations, in an environment of its own
+	$(MAKE) e2e E2E_LIVE_MIGRATION=1 E2E_RUN='^TestLiveMigrationBenchmark$$$$' E2E_TIMEOUT=240m
+
+.PHONY: e2e-bench-report
+e2e-bench-report: ## The statistics of E2E_BENCH_DIR's results; BASELINE=DIR compares them with DIR's
+	$(GO) run ./cmd/e2e-bench-report $(E2E_BENCH_DIR) $(BASELINE)
+
 .PHONY: e2e-test
 e2e-test: ## The scenarios against the environment make e2e-up made (it stays; the scenarios expect a fresh one)
 	@$(E2E_ENV_BUILD) || exit 1; \
