@@ -34,7 +34,10 @@ const (
 	// benchMinAcked is how many writes each disk must have acknowledged
 	// before and after the pause.
 	benchMinAcked = 20
-	benchPeer     = "vm-p"
+	// benchUnlist is how long after the provider owes no fence any more a
+	// blocklist entry may still be there and not count as left.
+	benchUnlist = 10 * time.Second
+	benchPeer   = "vm-p"
 )
 
 // benchMachines are the Machines that move, by their number of volumes.
@@ -257,15 +260,24 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		return harness.IsNotFound(err), fmt.Sprintf("its MachineInstance: %v", err)
 	})
 	r.Timeline[bench.StepSourceGone] = time.Now()
-	maps, err := harness.OSDMapsSince(ctx, before)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.BlocklistAfter = len(maps[len(maps)-1].Blocklist)
-	r.Blocklisted = harness.Blocklisted(maps)
-	for _, c := range r.Blocklisted {
-		if c.Removed.IsZero() {
-			r.BlocklistAdded = append(r.BlocklistAdded, c.BlocklistEntry)
+	// The provider drops an obligation before its entry, and the monitor
+	// makes about one OSD map a second: an entry is left only if it is still
+	// there after benchUnlist.
+	for deadline := time.Now().Add(benchUnlist); ; time.Sleep(300 * time.Millisecond) {
+		maps, err := harness.OSDMapsSince(ctx, before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.BlocklistAfter = len(maps[len(maps)-1].Blocklist)
+		r.Blocklisted = harness.Blocklisted(maps)
+		r.BlocklistAdded = nil
+		for _, c := range r.Blocklisted {
+			if c.Removed.IsZero() {
+				r.BlocklistAdded = append(r.BlocklistAdded, c.BlocklistEntry)
+			}
+		}
+		if len(r.BlocklistAdded) == 0 || time.Now().After(deadline) {
+			break
 		}
 	}
 	for _, d := range devices {

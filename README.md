@@ -260,8 +260,9 @@ hosts. For each migration `runs.jsonl` has, among others:
   provider report, on the host's clock;
 - `writes`: how many numbered, checksummed records each disk acknowledged,
   and how many of them are not in Ceph afterwards;
-- `blocklistAdded`: the OSD blocklist entries the migration left, and until
-  when;
+- `blocklisted`: every client the migration put on the OSD blocklist, with the
+  times of the OSD maps that added and removed it; `blocklistAdded`: those
+  still there 10 s after the provider owed no fence any more, and until when;
 - `host`: the machine's load meanwhile.
 
 The first migration with a problem (a lost write, a reboot, a rollback) ends
