@@ -7,3 +7,6 @@
 volumeprovider:
   flags:
     experimental-volume-writer-handoff: true
+    # The chart's default, written out because LiveMigrationHeldSource waits for
+    # it: a source that did not let go by then is fenced, its guest paused.
+    handover-deadline: 5s

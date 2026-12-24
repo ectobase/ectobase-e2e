@@ -104,7 +104,9 @@ The scenarios run in order on one environment (`TestE2E` in
    its own afterwards; reconciliation resumes, no cell is Lost, nothing
    moved, and a power cycle (a gated power-on) completes;
 10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
-    nothing else): the Fence and recovery, and a leftover VM that is cut off;
+    nothing else): the Fence and recovery, and a leftover VM that is cut off.
+    The host returns and lets go of what it had; which fence obligations are
+    left at Ceph then is in `artifacts/record/host-loss.json`;
 11. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b

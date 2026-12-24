@@ -47,6 +47,7 @@ func testHostLoss(t *testing.T) {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
 	old := guest(t, vmA)
+	oldAtt := readyGrant(t, vmA+"-root")
 	gB := guest(t, vmB)
 	s.dataHash = writeData(t, old)
 
@@ -86,6 +87,31 @@ func testHostLoss(t *testing.T) {
 	returnHost(t, lost)
 	instanceGone(t, lost, old.ID, 10*time.Minute)
 	waitMappings(t, 2)
+	fencesAfterReturn(t, lost, oldAtt, rec)
+}
+
+// fencesAfterReturn records which of the lost host's fence obligations are left
+// once the host is back and let go of the volume. The entry on the host's
+// address stays until an operator releases it. The one on the attachment's
+// client may go on the host's signed statement (provider-ceph
+// docs/operations.md, "How a holder ends"), if core still carries it to the
+// provider: it is recorded, not checked.
+func fencesAfterReturn(t *testing.T, lost, att string, rec *hostLossRecord) {
+	t.Helper()
+	out, err := env.FenceCLI(ctx, "list")
+	if err != nil {
+		t.Fatalf("listing the fence obligations: %v\n%s", err, out)
+	}
+	_, all, err := harness.ParseFenceList(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.HostObligations = harness.HostObligations(all, env.NodeIPs[lost], "HostLost")
+	rec.AttachmentObligations = slices.DeleteFunc(all, func(o harness.FenceObligation) bool { return o.Holder != "attachment/"+att })
+	t.Logf("after %s is back: its address owes %+v, the old attachment %+v", lost, rec.HostObligations, rec.AttachmentObligations)
+	if len(rec.HostObligations) == 0 {
+		t.Errorf("no HostLost obligation of host/%s is left, and nobody released it:\n%s", env.NodeIPs[lost], out)
+	}
 }
 
 // partition cuts node off its cell's API and nothing else: iptables in
@@ -239,8 +265,13 @@ type hostLossRecord struct {
 	LeftoverWriteOutput  string `json:"leftoverWriteOutput"`
 	// NonceOnRecovered is whether the recovered vm-a read the leftover's
 	// write; it must be false.
-	NonceOnRecovered bool   `json:"nonceOnRecovered"`
-	Note             string `json:"note"`
+	NonceOnRecovered bool `json:"nonceOnRecovered"`
+	// HostObligations and AttachmentObligations are the storage provider's
+	// fence obligations that are left once the host is back and let go: of its
+	// address, and of the old attachment's client.
+	HostObligations       []harness.FenceObligation `json:"hostObligations"`
+	AttachmentObligations []harness.FenceObligation `json:"attachmentObligations"`
+	Note                  string                    `json:"note"`
 }
 
 // leftoverReachesVMB checks the leftover's round trip to vm-b: the
