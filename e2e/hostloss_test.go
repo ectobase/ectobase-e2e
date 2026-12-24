@@ -140,10 +140,12 @@ func partitionRules(ip string, port int) [][]string {
 // answered, not even a refusal.
 const curlTimeout = 28
 
-// livez is the anonymous /livez at server, fetched from node's network
-// namespace (the computelet's: it is hostNetwork).
+// livez asks for /livez at server, anonymously, from node's network
+// namespace (the computelet's: it is hostNetwork). Any answer is a success, also
+// an HTTP error: a server that says it is not healthy (its etcd is slow, say) is
+// reachable, and that is all a partition decides.
 func livez(node, server string) (string, error) {
-	return harness.Run(ctx, "docker", "exec", node, "curl", "-fksS", "--max-time", "5", server+"/livez")
+	return harness.Run(ctx, "docker", "exec", node, "curl", "-ksS", "--max-time", "5", server+"/livez")
 }
 
 // cellLivez is the anonymous /livez of node's cell-apiserver, fetched from
