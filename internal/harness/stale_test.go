@@ -105,15 +105,15 @@ func TestListRBDMappings(t *testing.T) {
 	}
 }
 
-func TestRBDMappingClientIP(t *testing.T) {
+func TestRBDMappingBlockEntry(t *testing.T) {
 	for addr, want := range map[string]string{
-		"172.18.0.4:0/3178886688":         "172.18.0.4",
-		"[fc00::4]:0/3178886688":          "fc00::4",
+		"240.18.0.4:0/3178886688":         "240.18.0.4:0/0",
+		"[100::4]:0/3178886688":           "[100::4]:0/0",
 		"(unrecognized address family 0)": "",
 		"":                                "",
 	} {
-		if got := (RBDMapping{ClientAddr: addr}).ClientIP(); got != want {
-			t.Errorf("ClientIP of %q = %q, want %q", addr, got, want)
+		if got := (RBDMapping{ClientAddr: addr}).BlockEntry(); got != want {
+			t.Errorf("BlockEntry of %q = %q, want %q", addr, got, want)
 		}
 	}
 }

@@ -9,11 +9,10 @@ import (
 	"strings"
 )
 
-// The Ceph provider keeps every fenced client's OSD blocklist entry as a
-// fence obligation until an operator releases it on evidence
-// (provider-ceph docs/operations.md, "Releasing a fence"): an entry
-// removed by hand is reinstalled and opens a data-integrity incident. A
-// lost host's address (HostLost, CellLost) stays blocklisted until then.
+// The Ceph provider keeps the address of every fenced credential on the OSD
+// blocklist as a fence obligation, until the host's word or an operator's evidence
+// ends it (provider-ceph docs/operations.md, "When an entry goes"): an entry
+// removed by hand is reinstalled and opens a data-integrity incident.
 
 // fenceCLIFlags are the volumeprovider's own Ceph flags, as its chart runs
 // it (values/ceph.yaml): its fence commands run with them in its pod.
@@ -33,15 +32,12 @@ type FenceObligation struct {
 	ID, Volume, Holder, Reason, Entry string
 }
 
-// ParseFenceList reads `fence list`: the record's seq (its "as of N" line)
-// and every obligation.
-func ParseFenceList(out string) (seq string, obligations []FenceObligation, err error) {
+// ParseFenceList reads every obligation of `fence list`.
+func ParseFenceList(out string) (obligations []FenceObligation, err error) {
 	cols := map[string]int{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		switch {
-		case len(f) == 3 && f[0] == "as" && f[1] == "of":
-			seq = f[2]
 		case len(f) > 0 && f[0] == "ID":
 			for i, c := range f {
 				cols[c] = i
@@ -53,20 +49,8 @@ func ParseFenceList(out string) (seq string, obligations []FenceObligation, err 
 				Reason: f[cols["REASON"]], Entry: f[cols["ENTRY"]] + " " + f[cols["ENTRY"]+1]})
 		}
 	}
-	if seq == "" || len(cols) == 0 {
-		return "", nil, fmt.Errorf("fence list printed no seq or no header:\n%s", out)
+	if len(cols) == 0 {
+		return nil, fmt.Errorf("fence list printed no header:\n%s", out)
 	}
-	return seq, obligations, nil
-}
-
-// HostObligations are the obligations of the lost host at ip for reason:
-// its address range's.
-func HostObligations(all []FenceObligation, ip, reason string) []FenceObligation {
-	var out []FenceObligation
-	for _, o := range all {
-		if o.Holder == "host/"+ip && o.Reason == reason {
-			out = append(out, o)
-		}
-	}
-	return out
+	return obligations, nil
 }

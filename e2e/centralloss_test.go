@@ -417,7 +417,7 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 			t.Logf("deleting the probe Volume: %v", err)
 		}
 	})
-	n, _, err := mappingsOn(host)
+	mapped, err := mappingsOn(host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,12 +425,12 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 	waitVolume(t, probeVolume)
 	setVolumes(t, vmB, probeVolume)
 	att := readyGrant(t, probeVolume)
-	waitMappingsOn(t, host, n+1)
+	waitMappingsOn(t, host, len(mapped)+1)
 	waitUser(t, att, true)
 	rec.ProbeStagedSeconds = time.Since(since).Seconds()
 	setVolumes(t, vmB, "")
 	grantGone(t, probeVolume, att, harness.CellA)
-	waitMappingsOn(t, host, n)
+	waitMappingsOn(t, host, len(mapped))
 	rec.ProbeReleasedSeconds = time.Since(since).Seconds()
 	deleteVolume(t, probeVolume)
 	done = true

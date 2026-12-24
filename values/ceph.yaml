@@ -20,8 +20,7 @@
 # The harness adds what depends on the environment (internal/harness/
 # volumeplugin.go): the hosts (volumeplugin.hosts) with the Secret of each
 # one's certificate, and the cells' CAs (volumePools[0].cellCAs), without which
-# no volume leaves a host but by a Fence. It then says on each host that it is
-# new (state init): before that the plugin stages nothing.
+# no volume leaves a host but by a Fence.
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf

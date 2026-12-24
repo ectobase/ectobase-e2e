@@ -88,23 +88,24 @@ func HostLinks(sysfs string) ([]string, error) {
 // root's only).
 type RBDMapping struct {
 	ID, Pool, Namespace, Image, ClientID string
-	// ClientAddr is the client's address, "<ip>:<port>/<nonce>": the node
-	// IP of the host whose network namespace mapped it (libceph uses the
-	// mapping process's).
+	// ClientAddr is the client's address, "<ip>:<port>/<nonce>". The IP is made
+	// up for the attachment's credential (provider-ceph docs/operations.md, "The
+	// client's address") and says nothing of the host: see PluginClients.
 	ClientAddr string
 	// ReadOnly: the mapping takes no write (a migration target's until its
 	// promotion).
 	ReadOnly bool
 }
 
-// ClientIP is the IP of m's ClientAddr ("" when it has none).
-func (m RBDMapping) ClientIP() string {
+// BlockEntry is the entry on Ceph's blocklist that cuts off every client of m's
+// credential: its address with any port and nonce ("" when m has none).
+func (m RBDMapping) BlockEntry() string {
 	ap, _, _ := strings.Cut(m.ClientAddr, "/")
 	a, err := netip.ParseAddrPort(ap)
 	if err != nil {
 		return ""
 	}
-	return a.Addr().String()
+	return netip.AddrPortFrom(a.Addr(), 0).String() + "/0"
 }
 
 // ListRBDMappings lists the host's krbd mappings under sysfs (normally

@@ -74,8 +74,8 @@ func testSameHostRecovery(t *testing.T) {
 	if user := mappingUser(t, host, oldMap.ID); !userOf(user, oldAtt) {
 		t.Fatalf("rbd%s is mapped as %s, want a user of epoch %d's attachment %s", oldMap.ID, user, epoch, oldAtt)
 	}
-	if oldMap.ClientIP() != env.NodeIPs[host] {
-		t.Fatalf("the mapping %+v is not %s's (%s)", oldMap, host, env.NodeIPs[host])
+	if !mappedOn(t, host, oldMap) {
+		t.Fatalf("the mapping %+v is not %s's", oldMap, host)
 	}
 
 	rec := &sameHostRecord{Host: host, HostUID: incarnation, OldEpoch: epoch, OldAttachment: oldAtt, OldMapping: oldMap}

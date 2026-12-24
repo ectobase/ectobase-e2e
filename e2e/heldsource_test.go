@@ -111,16 +111,16 @@ func testHeldSource(t *testing.T) {
 	var entry bench.BlocklistedClient
 	eventually(t, time.Minute, "the source's client to leave Ceph's blocklist", func() (bool, string, error) {
 		rec.Blocklisted = blocklistedSince(t, before)
-		i := slices.IndexFunc(rec.Blocklisted, func(c bench.BlocklistedClient) bool { return c.Addr == oldMap.ClientAddr })
+		i := slices.IndexFunc(rec.Blocklisted, func(c bench.BlocklistedClient) bool { return c.Addr == oldMap.BlockEntry() })
 		if i < 0 {
-			return false, "", fmt.Errorf("no OSD map since the request blocklists %s: %+v", oldMap.ClientAddr, rec.Blocklisted)
+			return false, "", fmt.Errorf("no OSD map since the request blocklists %s: %+v", oldMap.BlockEntry(), rec.Blocklisted)
 		}
 		entry = rec.Blocklisted[i]
 		return !entry.Removed.IsZero(), fmt.Sprintf("%+v", entry), nil
 	})
 	for _, c := range rec.Blocklisted {
-		if !strings.HasPrefix(c.Addr, env.NodeIPs[from]+":") {
-			t.Errorf("the move blocklisted %+v, which is no client of the source's host %s", c, from)
+		if c.Addr != oldMap.BlockEntry() {
+			t.Errorf("the move blocklisted %+v; want the source's clients only, %s", c, oldMap.BlockEntry())
 		}
 	}
 	w.finish(&rec.moveRecord)

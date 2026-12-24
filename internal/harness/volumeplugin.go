@@ -6,27 +6,23 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
-	"time"
 )
 
 // What provider-ceph's volumeplugin needs so that a volume leaves its host on
 // the host's word, without a Fence (its docs/operations.md, "How a holder
 // ends"; core docs/deployment.md, "Release statements"): on each host a
-// certificate that signs the statement and a word that the host is new, and in
-// central the cells' CAs that the volumeprovider checks the signatures with.
+// certificate that signs the statement, and in central the cells' CAs that the
+// volumeprovider checks the signatures with.
 //
 // An older chart runs the plugin as one DaemonSet, signs nothing and ignores
 // these values. The downtime benchmark installs both with this harness.
 
 // pluginDaemonSet is the volumeplugin of a chart that knows no hosts.
 const pluginDaemonSet = "ceph-volumeplugin"
-
-// pluginDeployment is host's volumeplugin, as provider-ceph's chart names it
-// for the release ceph.
-func pluginDeployment(host string) string { return pluginDaemonSet + "-" + host }
 
 // pluginSecret holds the certificate of host's volumeplugin, in the release's
 // namespace. The chart's name.
@@ -82,8 +78,7 @@ func cephRelease(e *Env, uids map[string]string) ([]string, error) {
 		"--timeout", "5m"}, e.liveValues("ceph")...), nil
 }
 
-// installCeph installs provider-ceph's release and says on every host that it
-// is new.
+// installCeph installs provider-ceph's release.
 func installCeph(ctx context.Context, e *Env) error {
 	uids := map[string]string{}
 	for _, c := range Cells {
@@ -101,32 +96,45 @@ func installCeph(ctx context.Context, e *Env) error {
 		return err
 	}
 	perHost, err := e.agentPerHost(ctx, CephAgent)
-	if err != nil {
-		return err
-	}
-	if !perHost {
+	if err == nil && !perHost {
 		log.Printf("ceph: the volumeplugin is the DaemonSet %s of an older chart: it signs no release", pluginDaemonSet)
-		return nil
 	}
-	for _, h := range AllHosts() {
-		if err := e.initPluginState(ctx, h); err != nil {
-			return err
-		}
-	}
-	log.Printf("ceph: every host said that it is new (state init)")
-	return nil
+	return err
 }
 
-// initPluginState says that host is new to its volumeplugin, which stages
-// nothing before. Once, as Up makes the host, and never again: a plugin that
-// lost its state looks new too, and only a person can tell.
-func (e *Env) initPluginState(ctx context.Context, host string) error {
-	return Wait(ctx, 5*time.Minute, 2*time.Second, host+"'s volumeplugin to take the word that the host is new", func(ctx context.Context) (bool, error) {
-		// It fails until the pod's container runs.
-		_, err := e.Kubectl(ctx, "-n", SystemNamespace, "exec", "deploy/"+pluginDeployment(host), "--",
-			"ectobase-ceph-volumeplugin", "state", "init")
-		return err == nil, err
-	})
+// pluginState is what a host's volumeplugin has on record, in its chart's
+// default --state-dir.
+const pluginState = "/var/lib/ectobase/ceph-volumeplugin/node.json"
+
+// PluginClients are the kernel clients, by address (RBDMapping.ClientAddr), of
+// every mapping that host's volumeplugin made since the host started. The kernel
+// has one list of mappings for all kind nodes; this says whose each is.
+func PluginClients(ctx context.Context, host string) ([]string, error) {
+	out, err := Run(ctx, "docker", "exec", host, "cat", pluginState)
+	if err != nil {
+		return nil, err
+	}
+	return pluginClients(out)
+}
+
+func pluginClients(state string) ([]string, error) {
+	var s struct {
+		BootID  string `json:"bootID"`
+		Records map[string]struct {
+			Clients []string `json:"clients"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal([]byte(state), &s); err != nil {
+		return nil, fmt.Errorf("the volumeplugin's state: %w", err)
+	}
+	if s.BootID == "" {
+		return nil, errors.New("the volumeplugin's state names no boot: another format than provider-ceph's node.json")
+	}
+	var out []string
+	for _, r := range s.Records {
+		out = append(out, r.Clients...)
+	}
+	return out, nil
 }
 
 // agentPerHost reports whether a is a Deployment per host (Name-<host>), and

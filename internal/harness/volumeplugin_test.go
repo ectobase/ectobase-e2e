@@ -78,3 +78,22 @@ func TestDebugfsArgs(t *testing.T) {
 		t.Errorf("debugfsArgs = %q", got)
 	}
 }
+
+// The clients are those of every attachment on record. A state in another format is
+// an error, not a host without mappings.
+func TestPluginClients(t *testing.T) {
+	got, err := pluginClients(`{"version":6,"bootID":"b","stagings":{},"records":{
+		"att-1":{"volumeID":"v","epoch":1,"clients":["240.1.2.3:0/7","240.1.2.3:0/8"],"ended":true},"att-2":{"volumeID":"w","epoch":2,"clients":["240.9.9.9:0/1"]}}}`)
+	slices.Sort(got)
+	if want := []string{"240.1.2.3:0/7", "240.1.2.3:0/8", "240.9.9.9:0/1"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("pluginClients = %v, %v; want %v", got, err, want)
+	}
+	if got, err := pluginClients(`{"version":6,"bootID":"b"}`); err != nil || len(got) != 0 {
+		t.Errorf("a plugin that staged nothing: %v, %v", got, err)
+	}
+	for _, bad := range []string{"", "{}", "[]"} {
+		if got, err := pluginClients(bad); err == nil {
+			t.Errorf("pluginClients(%q) = %v, want an error", bad, got)
+		}
+	}
+}

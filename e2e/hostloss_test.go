@@ -20,25 +20,21 @@ import (
 // testHostLoss (spec §4.4, revised by D13): vm-a's host loses its cell's
 // API (the partition is verified to cut it and only it) while its VM, krbd
 // and VXLAN traffic go on. The hostwatch marks the Host Lost; a HostLost
-// Fence with the host's address is enforced by evpn and ceph; vm-a recovers
-// on vm-b's host at a new epoch with its IP and disk. The leftover VM on the
-// lost host still runs (spec §4.4, §7 D13/D20):
-//   - Its round trip to vm-b fails: its ping gets no answer (the address
-//     fence withdrew its routes, and vm-a's address and MAC answer on the
-//     recovered side).
-//   - It cannot write the disk (krbd blocklist): its O_DIRECT, fsync'd
+// Fence is enforced by evpn and ceph; vm-a recovers on vm-b's host at a new
+// epoch with its IP and disk. The leftover VM on the lost host still runs
+// (spec §4.4, §7 D13/D20):
+//   - It reaches nobody: vm-b receives none of its echo requests, although it
+//     has a static ARP entry for vm-b. A failed round trip would not show that
+//     (cell spec §5, "no inferred exclusion"): vm-a's address answers on the
+//     recovered side.
+//   - It cannot write the disk: Ceph has the address of its volume's credential
+//     on the blocklist, and nothing else of the host. Its O_DIRECT, fsync'd
 //     write fails or hangs (D20), never succeeds, and never shows on the
 //     recovered side.
 //
-// A known Stage 0 gap is recorded, not failed: evpn's address fence only
-// withdraws routes and does not drop the fenced host's traffic, so vm-b
-// still receives the leftover's echo requests (to a static ARP entry).
-// artifacts/record/host-loss.json records it, so that the gap is stated
-// rather than exclusion inferred from a failed round trip (cell spec §5,
-// "no inferred exclusion"). evpn ingress filtering is a provider
-// follow-up. Once the partition heals, a cell admin returns the host (returnHost:
-// the declaration ended its computelet's session), and its computelet removes
-// the leftover.
+// Once the partition heals, the host comes back by itself (hostReturns): its
+// computelet removes the leftover and takes another host generation.
+// artifacts/record/host-loss.json records what the leftover could still do.
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
@@ -47,9 +43,11 @@ func testHostLoss(t *testing.T) {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
 	old := guest(t, vmA)
-	oldAtt := readyGrant(t, vmA+"-root")
+	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
 	gB := guest(t, vmB)
 	s.dataHash = writeData(t, old)
+	generation := hostGeneration(t, lost)
+	osdMap := osdMapNow(t)
 
 	heal := partition(t, lost)
 	partitionCutsOnlyTheCell(t, lost)
@@ -61,6 +59,7 @@ func testHostLoss(t *testing.T) {
 		return harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
 	})
 	waitFence(t, fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch), "HostLost", env.NodeIPs[lost])
+	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost host's vm-a")
 	waitRecovered(t, vmA, a.Status.Epoch, peer)
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
@@ -71,12 +70,12 @@ func testHostLoss(t *testing.T) {
 	}
 	ping(t, gB, s.ipA)
 
-	// The leftover: alive, its round trip to vm-b failing, unable to write
-	// the disk. The record is written however the checks end.
-	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
+	// The leftover: alive, unable to reach vm-b and to write the disk. The
+	// record is written however the checks end.
+	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch), BlockEntry: oldMap.BlockEntry(), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
 	t.Cleanup(func() { record(t, "host-loss.json", rec) })
 	run(t, old, "echo alive", time.Minute)
-	leftoverReachesVMB(t, old, g, gB, lost, rec)
+	leftoverIsCutOff(t, old, g, gB, lost, rec)
 	leftoverWrite(t, old, g, lost, rec)
 
 	heal()
@@ -84,34 +83,45 @@ func testHostLoss(t *testing.T) {
 		out, err := cellLivez(lost)
 		return err == nil, out, err
 	})
-	returnHost(t, lost)
-	instanceGone(t, lost, old.ID, 10*time.Minute)
+	hostReturns(t, lost, generation)
+	instanceGone(t, lost, old.ID, time.Minute)
+	noMappingsOf(t, lost)
 	waitMappings(t, 2)
-	fencesAfterReturn(t, lost, oldAtt, rec)
+	rec.Obligations = obligationsLeft(t, oldAtt)
 }
 
-// fencesAfterReturn records which of the lost host's fence obligations are left
-// once the host is back and let go of the volume. The entry on the host's
-// address stays until an operator releases it. The one on the attachment's
-// client may go on the host's signed statement (provider-ceph
-// docs/operations.md, "How a holder ends"), if core still carries it to the
-// provider: it is recorded, not checked.
-func fencesAfterReturn(t *testing.T, lost, att string, rec *hostLossRecord) {
+// onlyBlocked fails unless what put the address of m's client on Ceph's blocklist
+// since the OSD map since, and nothing else: a Fence cuts off the disk that it is
+// for, not the host with its other disks.
+func onlyBlocked(t *testing.T, since harness.OSDMap, m harness.RBDMapping, what string) {
+	t.Helper()
+	found := blocklistedSince(t, since)
+	if len(found) != 1 || found[0].Addr != m.BlockEntry() {
+		t.Errorf("%s put %+v on Ceph's blocklist, want the clients of its disk only: %s", what, found, m.BlockEntry())
+	}
+}
+
+// obligationsLeft are the volumeprovider's fence obligations of attachment att
+// once its host has let go of the volume. They are recorded, not checked: the
+// entry goes on the host's word that Ceph answered everything it had sent, and
+// else stays (provider-ceph docs/operations.md, "When an entry goes"). It fails
+// if an entry that is owed was ever found missing (an incident).
+func obligationsLeft(t *testing.T, att string) []harness.FenceObligation {
 	t.Helper()
 	out, err := env.FenceCLI(ctx, "list")
 	if err != nil {
 		t.Fatalf("listing the fence obligations: %v\n%s", err, out)
 	}
-	_, all, err := harness.ParseFenceList(out)
+	all, err := harness.ParseFenceList(out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.HostObligations = harness.HostObligations(all, env.NodeIPs[lost], "HostLost")
-	rec.AttachmentObligations = slices.DeleteFunc(all, func(o harness.FenceObligation) bool { return o.Holder != "attachment/"+att })
-	t.Logf("after %s is back: its address owes %+v, the old attachment %+v", lost, rec.HostObligations, rec.AttachmentObligations)
-	if len(rec.HostObligations) == 0 {
-		t.Errorf("no HostLost obligation of host/%s is left, and nobody released it:\n%s", env.NodeIPs[lost], out)
+	left := slices.DeleteFunc(all, func(o harness.FenceObligation) bool { return o.Holder != "attachment/"+att })
+	t.Logf("the volumeprovider's fence obligations of %s, whose host has let go: %+v", att, left)
+	if out, err := env.FenceCLI(ctx, "incidents"); err != nil {
+		t.Errorf("the volumeprovider reports fence incidents: %v\n%s", err, out)
 	}
+	return left
 }
 
 // partition cuts node off its cell's API and nothing else: iptables in
@@ -251,13 +261,15 @@ type hostLossRecord struct {
 	Lost  string `json:"lost"`
 	Peer  string `json:"peer"`
 	Fence string `json:"fence"`
+	// BlockEntry is the leftover's address on Ceph's blocklist.
+	BlockEntry string `json:"blockEntry"`
 	// PeerMAC is the MAC of vm-b's static ARP entry on the leftover.
 	PeerMAC string `json:"peerMAC"`
 	// LeftoverPingRC is the exit status of the leftover's ping to vm-b; it
 	// must not be 0.
 	LeftoverPingRC int `json:"leftoverPingRC"`
 	// LeftoverEchosReachedPeer is how many of the leftover's 5 echo
-	// requests vm-b received (its Icmp InEchos delta): the known gap.
+	// requests vm-b received (its Icmp InEchos delta); it must be 0.
 	LeftoverEchosReachedPeer int64 `json:"leftoverEchosReachedPeer"`
 	// LeftoverWriteOutcome is the leftover's "dd rc=…" line, or "hang".
 	LeftoverWriteOutcome string `json:"leftoverWriteOutcome"`
@@ -266,20 +278,17 @@ type hostLossRecord struct {
 	// NonceOnRecovered is whether the recovered vm-a read the leftover's
 	// write; it must be false.
 	NonceOnRecovered bool `json:"nonceOnRecovered"`
-	// HostObligations and AttachmentObligations are the storage provider's
-	// fence obligations that are left once the host is back and let go: of its
-	// address, and of the old attachment's client.
-	HostObligations       []harness.FenceObligation `json:"hostObligations"`
-	AttachmentObligations []harness.FenceObligation `json:"attachmentObligations"`
-	Note                  string                    `json:"note"`
+	// Obligations are the storage provider's fence obligations of the old
+	// attachment that are left once the host is back and let go.
+	Obligations []harness.FenceObligation `json:"obligations"`
 }
 
-// leftoverReachesVMB checks the leftover's round trip to vm-b: the
+// leftoverIsCutOff checks that the leftover reaches vm-b no more: the
 // leftover old, given a static ARP entry for vm-b (the MAC the recovered
-// vm-a g resolves it to), pings vm-b and must get no answer. How many of
-// its echo requests vm-b (gB) received is recorded, not checked: the
-// known gap of evpn's address fence.
-func leftoverReachesVMB(t *testing.T, old, g, gB harness.Guest, lost string, rec *hostLossRecord) {
+// vm-a g resolves it to), pings vm-b, gets no answer, and vm-b (gB) receives
+// none of its echo requests. The lost host still sends them: vm-b's host drops
+// the frames of a fenced interface (provider-evpn docs/operations.md).
+func leftoverIsCutOff(t *testing.T, old, g, gB harness.Guest, lost string, rec *hostLossRecord) {
 	t.Helper()
 	var mac string
 	eventually(t, 2*time.Minute, "the recovered vm-a's neighbour entry for "+s.ipB, func() (bool, string, error) {
@@ -299,8 +308,7 @@ func leftoverReachesVMB(t *testing.T, old, g, gB harness.Guest, lost string, rec
 	rec.LeftoverEchosReachedPeer = after - before
 	t.Logf("the fenced leftover's pings to vm-b (%s at %s): exit %d, vm-b's Icmp InEchos %d -> %d (delta %d)", s.ipB, mac, rc, before, after, after-before)
 	if after != before {
-		rec.Note = "known gap: the evpn address fence withdraws the fenced host's routes but does not drop its traffic"
-		t.Logf("known gap: the evpn address fence does not drop the fenced host's traffic; vm-b received %d echo requests", after-before)
+		t.Errorf("vm-b received %d echo requests of the fenced leftover on %s, want none", after-before, lost)
 	}
 	if rc == 0 {
 		t.Errorf("the fenced leftover on %s still reaches vm-b:\n%s", lost, out)
@@ -396,59 +404,41 @@ const (
 	lostMarker         = "runtime.ectobase.dev/lost"
 )
 
-// returnHost puts the Lost host back in service as a cell admin does
-// (core docs/deployment.md, "the same incarnation back in service"): the
-// declaration ended its computelet's session, and the cell refuses every
-// renewal while the Lease carries the lost marker. It removes the marker,
-// restarts the computelet (sparing it its crash-loop back-off), waits
-// until the computelet renews the Lease again, then clears Lost on the
-// Host. The host keeps its lost-host quarantine (lostAt plus the cell's
-// lostHostQuarantine): it takes no new work for the rest of the run.
-func returnHost(t *testing.T, host string) {
+// hostGeneration is the name that host works under (its Host's status).
+func hostGeneration(t *testing.T, host string) string {
 	t.Helper()
-	c := cellOf(t, host)
-	var before harness.Lease
-	if err := env.CellGet(ctx, c, &before, "-n", hostLeaseNamespace, harness.ResLease, host); err != nil {
+	var h harness.Host
+	if err := env.CellGet(ctx, cellOf(t, host), &h, harness.ResHost, host); err != nil {
 		t.Fatal(err)
 	}
-	if before.Metadata.Annotations[lostMarker] == "" {
-		t.Fatalf("the Lost host %s's Lease carries no %s marker: %v", host, lostMarker, before.Metadata.Annotations)
+	if h.Status.HostGeneration.Name == "" {
+		t.Fatalf("the Host %s names no generation", host)
 	}
-	if out, err := env.CellKubectl(ctx, c, "-n", hostLeaseNamespace, "annotate", harness.ResLease, host, lostMarker+"-"); err != nil {
-		t.Fatalf("removing %s's lost marker: %v\n%s", host, err, out)
-	}
-	kubectl(t, "-n", c.Namespace, "delete", "pod", "-l", computeletPods, "--field-selector", "spec.nodeName="+host, "--wait=false")
-	eventually(t, 5*time.Minute, host+"'s computelet to renew its Lease again", func() (bool, string, error) {
-		var l harness.Lease
-		if err := env.CellGet(ctx, c, &l, "-n", hostLeaseNamespace, harness.ResLease, host); err != nil {
-			return false, "", err
-		}
-		return l.Spec.RenewTime != before.Spec.RenewTime && l.Metadata.Annotations[lostMarker] == "",
-			fmt.Sprintf("renewTime %s (before %s), marker %q", l.Spec.RenewTime, before.Spec.RenewTime, l.Metadata.Annotations[lostMarker]), nil
-	})
-	clear := fmt.Sprintf(`apiVersion: runtime.ectobase.dev/v1alpha1
-kind: Host
-metadata:
-  name: %s
-status:
-  conditions:
-    - type: Lost
-      status: "False"
-      reason: Returned
-      message: the partition healed; back in service (e2e HostLoss)
-      lastTransitionTime: %q
-`, host, time.Now().UTC().Format(time.RFC3339))
-	apply := harness.Cmd{Name: "kubectl", Args: []string{"--kubeconfig", env.CellAdminKubeconfig(c),
-		"apply", "--server-side", "--force-conflicts", "--field-manager=e2e-operator", "--subresource=status", "-f", "-"},
-		Stdin: strings.NewReader(clear)}
-	if out, err := apply.Run(ctx); err != nil {
-		t.Fatalf("clearing Lost on %s: %v\n%s", host, err, out)
-	}
-	eventually(t, 5*time.Minute, "the Host "+host+" back: Ready and not Lost", func() (bool, string, error) {
+	return h.Status.HostGeneration.Name
+}
+
+// hostReturns waits until the Lost host is back in service, which it does by
+// itself once it reaches its cell (core docs/deployment.md, "A host that comes
+// back"): its computelet lets go of everything it had under the generation lost,
+// which the Fence ended, and takes another; then the hostwatch takes Lost off the
+// Host and the marker off its Lease. Nobody restarts or clears anything. The host
+// keeps its lost-host quarantine (lostAt plus the cell's lostHostQuarantine): it
+// takes no new work for the rest of the run.
+func hostReturns(t *testing.T, host, lost string) {
+	t.Helper()
+	c := cellOf(t, host)
+	eventually(t, 10*time.Minute, "the Host "+host+" back: Ready, not Lost, under another generation", func() (bool, string, error) {
 		var h harness.Host
 		if err := env.CellGet(ctx, c, &h, harness.ResHost, host); err != nil {
 			return false, "", err
 		}
-		return harness.IsTrue(h.Status.Conditions, "Ready") && !harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
+		var l harness.Lease
+		if err := env.CellGet(ctx, c, &l, "-n", hostLeaseNamespace, harness.ResLease, host); err != nil {
+			return false, "", err
+		}
+		was, marker := harness.ConditionOf(h.Status.Conditions, "Lost"), l.Metadata.Annotations[lostMarker]
+		return harness.IsTrue(h.Status.Conditions, "Ready") && was != nil && was.Status == "False" && was.Reason == "HostReturned" &&
+				marker == "" && h.Status.HostGeneration.Name != lost,
+			fmt.Sprintf("generation %s (lost %s), marker %q, %+v", h.Status.HostGeneration.Name, lost, marker, h.Status.Conditions), nil
 	})
 }

@@ -30,8 +30,8 @@ import (
 // release, and never cleans up anything itself. Down runs after it, so
 // Down's forced cleanup cannot hide a leak this check would see.
 //
-// FabricSubjects of fenced Machines stay while their address fences last
-// (3 h; provider-evpn docs/operations.md), so they are not checked.
+// evpn's FabricSubjects are not checked: its controller deletes those of gone
+// Machines at an interval of its own (provider-evpn docs/operations.md).
 func testCleanup(t *testing.T) { cleanup(t, vmA, vmB, vmD) }
 
 // cleanup is testCleanup for the given Machines and their boot Volumes.

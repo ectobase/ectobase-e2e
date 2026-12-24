@@ -149,6 +149,10 @@ type Host struct {
 	Status struct {
 		Addresses []string `json:"addresses"`
 		LostAt    string   `json:"lostAt"`
+		// HostGeneration names the present stretch of the host's work.
+		HostGeneration struct {
+			Name string `json:"name"`
+		} `json:"hostGeneration"`
 		// NetworkPlugins and VolumePlugins are the plugins the host's
 		// computelet found by their sockets.
 		NetworkPlugins []HostPlugin `json:"networkPlugins"`

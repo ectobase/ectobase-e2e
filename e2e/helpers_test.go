@@ -441,18 +441,15 @@ func waitMappings(t *testing.T, n int) {
 	})
 }
 
-// noMappingsOf fails unless node holds no krbd mapping of the suite's pool
-// (a mapping's client address is its host's node IP).
+// noMappingsOf fails unless node holds no krbd mapping of the suite's pool.
 func noMappingsOf(t *testing.T, node string) {
 	t.Helper()
-	ms, err := harness.ListRBDMappings("/sys")
+	ms, err := mappingsOn(node)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range harness.SuiteMappings(ms) {
-		if m.ClientIP() == env.NodeIPs[node] {
-			t.Errorf("%s still maps %+v", node, m)
-		}
+	if len(ms) > 0 {
+		t.Errorf("%s still maps %+v", node, ms)
 	}
 }
 
@@ -654,29 +651,33 @@ func waitUser(t *testing.T, att string, want bool) {
 	})
 }
 
-// mappingsOn counts node's krbd mappings of the suite's pool (a mapping's
-// client address is its host's node IP).
-func mappingsOn(node string) (int, string, error) {
+// mappingsOn are node's krbd mappings of the suite's pool: those that its
+// volumeplugin made (harness.PluginClients).
+func mappingsOn(node string) ([]harness.RBDMapping, error) {
 	ms, err := harness.ListRBDMappings("/sys")
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	suite := harness.SuiteMappings(ms)
-	n := 0
-	for _, m := range suite {
-		if m.ClientIP() == env.NodeIPs[node] {
-			n++
-		}
+	clients, err := harness.PluginClients(ctx, node)
+	return slices.DeleteFunc(harness.SuiteMappings(ms), func(m harness.RBDMapping) bool { return !slices.Contains(clients, m.ClientAddr) }), err
+}
+
+// mappedOn reports whether m is one of node's mappings.
+func mappedOn(t *testing.T, node string, m harness.RBDMapping) bool {
+	t.Helper()
+	ms, err := mappingsOn(node)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return n, fmt.Sprintf("%+v", suite), nil
+	return slices.Contains(ms, m)
 }
 
 // waitMappingsOn waits until node has n krbd mappings of the suite's pool.
 func waitMappingsOn(t *testing.T, node string, n int) {
 	t.Helper()
 	eventually(t, 5*time.Minute, fmt.Sprintf("%d krbd mappings on %s", n, node), func() (bool, string, error) {
-		got, state, err := mappingsOn(node)
-		return err == nil && got == n, state, err
+		ms, err := mappingsOn(node)
+		return err == nil && len(ms) == n, fmt.Sprintf("%+v", ms), err
 	})
 }
 

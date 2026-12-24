@@ -158,7 +158,7 @@ func testLiveMigration(t *testing.T) {
 	boot := bootID(t, src)
 	oldAtt := readyGrant(t, vmL+"-root")
 	oldMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, from, oldMap.ID); !userOf(user, oldAtt) || oldMap.ReadOnly || oldMap.ClientIP() != env.NodeIPs[from] {
+	if user := mappingUser(t, from, oldMap.ID); !userOf(user, oldAtt) || oldMap.ReadOnly || !mappedOn(t, from, oldMap) {
 		t.Fatalf("%s's mapping is %+v as %s; want a writable one of %s as a user of %s", vmL, oldMap, user, from, oldAtt)
 	}
 
@@ -211,7 +211,7 @@ func testLiveMigration(t *testing.T) {
 
 	newAtt := readyGrant(t, vmL+"-root")
 	newMap := onlyMapping(t, vol.Metadata.UID)
-	if user := mappingUser(t, to, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ReadOnly || newMap.ClientIP() != env.NodeIPs[to] {
+	if user := mappingUser(t, to, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ReadOnly || !mappedOn(t, to, newMap) {
 		t.Errorf("the target's mapping is %+v as %s; want a writable one of %s as a user of %s, not %s", newMap, user, to, newAtt, oldAtt)
 	}
 	rec.TargetAttachment, rec.TargetMapping = newAtt, newMap
@@ -273,7 +273,7 @@ func handoverFences(att string) ([]harness.FenceObligation, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, all, err := harness.ParseFenceList(out)
+	all, err := harness.ParseFenceList(out)
 	return slices.DeleteFunc(all, func(o harness.FenceObligation) bool {
 		return o.Holder != "attachment/"+att || (o.Reason != "LiveHandover" && o.Reason != "WriterHandoff")
 	}), err

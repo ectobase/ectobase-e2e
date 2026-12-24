@@ -32,20 +32,22 @@ const (
 // observations, never assertions. Durations are seconds from the
 // partition; -1 means it did not happen.
 type cellDisconnectRecord struct {
-	LossID                string                 `json:"lossID"`
-	LostAt                string                 `json:"lostAt"`
-	LostSeconds           float64                `json:"lostSeconds"`
-	AuthorityInPartition  *harness.CellAuthority `json:"authorityInPartition"`
-	VMDUnplaced           string                 `json:"vmDUnplaced"`
-	ConnectedSeconds      float64                `json:"connectedSeconds"`
-	AuthorityAfterHeal    *harness.CellAuthority `json:"authorityAfterHeal"`
-	PowerOnRefused        string                 `json:"powerOnRefused"`
-	FencedSeconds         float64                `json:"fencedSeconds"`
-	RecoveredSeconds      float64                `json:"recoveredSeconds"`
-	ReleasedFence         string                 `json:"releasedFence"`
-	AuthorityAfterReadmit *harness.CellAuthority `json:"authorityAfterReadmit"`
-	ReadmittedSeconds     float64                `json:"readmittedSeconds"`
-	VMDRunningSeconds     float64                `json:"vmDRunningSeconds"`
+	LossID               string                 `json:"lossID"`
+	LostAt               string                 `json:"lostAt"`
+	LostSeconds          float64                `json:"lostSeconds"`
+	AuthorityInPartition *harness.CellAuthority `json:"authorityInPartition"`
+	VMDUnplaced          string                 `json:"vmDUnplaced"`
+	ConnectedSeconds     float64                `json:"connectedSeconds"`
+	AuthorityAfterHeal   *harness.CellAuthority `json:"authorityAfterHeal"`
+	PowerOnRefused       string                 `json:"powerOnRefused"`
+	FencedSeconds        float64                `json:"fencedSeconds"`
+	RecoveredSeconds     float64                `json:"recoveredSeconds"`
+	// Obligations are the storage provider's fence obligations of vm-a's old
+	// attachment that are left once cell-b let go of it.
+	Obligations           []harness.FenceObligation `json:"obligations"`
+	AuthorityAfterReadmit *harness.CellAuthority    `json:"authorityAfterReadmit"`
+	ReadmittedSeconds     float64                   `json:"readmittedSeconds"`
+	VMDRunningSeconds     float64                   `json:"vmDRunningSeconds"`
 }
 
 // testCellDisconnect (M2 plan §5): vm-a moves offline to cell-b (the same
@@ -67,12 +69,10 @@ type cellDisconnectRecord struct {
 // for that loss and not restored. vm-a's power-off reaches it (ungated),
 // its power-on is refused with Ready=False/AuthorityUnavailable. A
 // confirmation that names another loss does nothing; one naming the
-// current loss fences vm-a's epoch (CellLost, cell-b's host address) and
-// recovers it into cell-a with its IP and data. cell-b's copy goes; the
-// operator releases the host's storage blocklist (core
-// docs/operations.md, "The cell failed", step 6) and readmits cell-b:
-// Lost clears, its authority comes back, and vm-d is placed on cell-b and
-// runs there.
+// current loss fences vm-a's epoch (CellLost; at Ceph its disk's clients, not
+// the host) and recovers it into cell-a with its IP and data. cell-b's copy
+// goes; the operator readmits cell-b: Lost clears, its authority comes back,
+// and vm-d is placed on cell-b and runs there, with nothing released at Ceph.
 func testCellDisconnect(t *testing.T) {
 	if s.lostHost == "" {
 		t.Fatal("the host loss recorded no lost host; the recovery goes onto the cell-a host it left in service")
@@ -109,6 +109,8 @@ func testCellDisconnect(t *testing.T) {
 	// vm-d's boot volume, imported before the partition: central's alone.
 	apply(t, volumeYAML(vmD))
 	waitVolume(t, vmD+"-root")
+	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
+	osdMap = osdMapNow(t)
 
 	// The partition.
 	healed := false
@@ -226,6 +228,7 @@ func testCellDisconnect(t *testing.T) {
 	annotateCell(t, harness.CellB, harness.ExclusionConfirmed, loss)
 	waitFence(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), "CellLost", env.NodeIPs[target])
 	rec.FencedSeconds = time.Since(partitioned).Seconds()
+	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost cell's vm-a")
 	waitRecovered(t, vmA, m.Status.Epoch, otherCellAHost(t, s.lostHost))
 	rec.RecoveredSeconds = time.Since(partitioned).Seconds()
 	g := guest(t, vmA)
@@ -246,9 +249,9 @@ func testCellDisconnect(t *testing.T) {
 		t.Fatalf("cell-b holds an authority before its readmission: %s", a)
 	}
 
-	// The operator releases the host's storage fence, then readmits cell-b.
+	// The operator readmits cell-b.
 	waitMappingsOn(t, target, 0)
-	rec.ReleasedFence = releaseCellFence(t, env.NodeIPs[target])
+	rec.Obligations = obligationsLeft(t, oldAtt)
 	if st := machine(t, vmD).Status.State; st == "Running" {
 		t.Fatalf("vm-d runs before cell-b's readmission")
 	}
@@ -264,8 +267,8 @@ func testCellDisconnect(t *testing.T) {
 	rec.AuthorityAfterReadmit = waitAuthority(t, harness.CellB, 3*time.Minute)
 	rec.ReadmittedSeconds = time.Since(partitioned).Seconds()
 
-	// Both address fences of the host are gone (evpn's ended with vm-a's
-	// recovery, Ceph's with the release): its providers are ready for it.
+	// The Fence was of vm-a's disk and interface alone: every provider is ready
+	// for the host.
 	if err := env.WaitHostProviders(ctx, harness.CellB, 3*time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -377,42 +380,4 @@ func copiesGone(t *testing.T, c *harness.Cell, name string) {
 		}
 		return len(left) == 0, fmt.Sprint(left), nil
 	})
-}
-
-// releaseCellFence releases, as the operator does once nothing of the
-// cell's old work runs (provider-ceph docs/operations.md, "Releasing a
-// fence"), the Ceph provider's obligations on the address range of the
-// host at ip that the CellLost Fence blocklisted, and returns what the
-// provider printed. The suite verified the evidence: the partitioned
-// cell's copy stopped, was deleted, and its host maps nothing any more.
-// The provider has no evidence for that (unmapped is an attachment's
-// only), so the release names physically-fenced, the host cut off
-// behind a controlled return, which the partition and readmission are.
-func releaseCellFence(t *testing.T, ip string) string {
-	t.Helper()
-	out, err := env.FenceCLI(ctx, "list")
-	if err != nil {
-		t.Fatalf("listing the fence obligations: %v\n%s", err, out)
-	}
-	seq, all, err := harness.ParseFenceList(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := harness.HostObligations(all, ip, "CellLost")
-	if len(host) == 0 {
-		t.Fatalf("no CellLost obligation of host/%s:\n%s", ip, out)
-	}
-	args := []string{"--as-of=" + seq, "--evidence=physically-fenced",
-		"--note=e2e CellDisconnect: the partitioned cell's leftover copy stopped and deleted, its host maps nothing; verified by the suite"}
-	for _, o := range host {
-		args = append(args, "--obligation="+o.ID)
-	}
-	rel, err := env.FenceCLI(ctx, "release", args...)
-	if err != nil {
-		t.Fatalf("releasing %v: %v\n%s", host, err, rel)
-	}
-	if out, err := env.FenceCLI(ctx, "incidents"); err != nil {
-		t.Errorf("the provider reports fence incidents after the release: %v\n%s", err, out)
-	}
-	return strings.TrimSpace(rel)
 }

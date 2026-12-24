@@ -65,7 +65,7 @@ func failOnPanic(run func(*testing.T)) func(*testing.T) {
 
 // testEnvironment checks what the scenarios assume of the environment:
 // every host Ready (read through its cell), reporting its node IP (the
-// address a Fence cuts off), a host's certificate refused an unselected or
+// address that its volumes' credentials are good from), a host's certificate refused an unselected or
 // another host's list of grant copies (cell-apiserver spec §8.3),
 // each cell kept from its hosting Kubernetes by its egress policy
 // (cellEgress), and cell-a offering more room than cell-b, so that the
@@ -81,7 +81,7 @@ func testEnvironment(t *testing.T) {
 				t.Errorf("host %s is not Ready: %+v", w, h.Status.Conditions)
 			}
 			if !slices.Contains(h.Status.Addresses, env.NodeIPs[w]) {
-				t.Errorf("host %s reports %v; its node IP %s must be among them (address fencing)", w, h.Status.Addresses, env.NodeIPs[w])
+				t.Errorf("host %s reports %v; its node IP %s must be among them: a volume's credential works from there only", w, h.Status.Addresses, env.NodeIPs[w])
 			}
 		}
 	}

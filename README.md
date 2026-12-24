@@ -34,11 +34,8 @@ report a host ready before anything that needs it is placed there, and Up
 ends only when every provider reports every host ready.
 
 Each host's ceph volumeplugin is a Deployment of its own with a certificate
-from its cell's CA, with which it signs that it let go of a volume. Up says
-once for each host that it is new (`ectobase-ceph-volumeplugin state init`,
-provider-ceph docs/operations.md); after that the plugin keeps its state on
-the host. An older chart's DaemonSet installs as before, for the benchmark's
-comparison.
+from its cell's CA, with which it signs that it let go of a volume. An older
+chart's DaemonSet installs as before, for the benchmark's comparison.
 
 Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
@@ -104,9 +101,11 @@ The scenarios run in order on one environment (`TestE2E` in
    its own afterwards; reconciliation resumes, no cell is Lost, nothing
    moved, and a power cycle (a gated power-on) completes;
 10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
-    nothing else): the Fence and recovery, and a leftover VM that is cut off.
-    The host returns and lets go of what it had; which fence obligations are
-    left at Ceph then is in `artifacts/record/host-loss.json`;
+    nothing else): the Fence and recovery, and a leftover VM that is cut off:
+    nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
+    disk's clients and not the host. The host comes back by itself, under
+    another generation, and lets go of what it had; which fence obligations
+    are left at Ceph then is in `artifacts/record/host-loss.json`;
 11. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b
@@ -116,8 +115,8 @@ The scenarios run in order on one environment (`TestE2E` in
     the cell stays without authority (a power-on there is refused) until
     the operator acts: a confirmation naming another loss does nothing,
     the current loss's confirmation fences and recovers the VM into cell-a,
-    and after the storage blocklist's release a readmission gives cell-b
-    its authority back and the pinned Machine runs there;
+    and a readmission gives cell-b its authority back and the pinned Machine
+    runs there;
 12. Cleanup: no leaked holders, in central, the cells' allocation records,
     Ceph and the hosts.
 
