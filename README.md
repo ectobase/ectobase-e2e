@@ -140,7 +140,7 @@ minutes after the last heartbeat.
   sudo.
 - Nix with flakes. `nix develop` provides go, kind, kubectl, helm, oras
   and cloud-hypervisor.
-- About 20 GiB free on the filesystems of Docker's root and `/nix/store`
+- About 32 GiB free on the filesystems of Docker's root and `/nix/store`
   (`E2E_MIN_FREE_GIB` changes the check), and 5 GiB more for a first build
   of the images. Its containers peak at about
   4.8 GiB of RAM (`docker stats`, VMs included); keep 9 GiB free.
