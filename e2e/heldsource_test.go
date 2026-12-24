@@ -30,7 +30,8 @@ import (
 //   - the source's client is on the blocklist, by Ceph's own OSD maps, before
 //     the target's mapping takes writes or its vCPUs run, and the image's lock
 //     passes from the one to the other; central has no Fence;
-//   - no write is lost, and the guest goes on with its memory if the source's
+//   - no write that the disk acknowledged is lost (the journal, as in
+//     testLiveMigration), and the guest goes on with its memory if the source's
 //     runtime reports durable writes, and else is started anew from the disk
 //     (core: the guest's memory may not match its volumes);
 //   - once the device is closed the source's host lets go after all, and on its
@@ -49,6 +50,7 @@ func testHeldSource(t *testing.T) {
 	ip, mac := address(t, src)
 	boot, hash := bootID(t, src), writeData(t, src)
 	oldAtt, oldMap := readyGrant(t, vmL+"-root"), onlyMapping(t, vol.Metadata.UID)
+	startJournal(t, src)
 
 	rec := &heldSourceRecord{moveRecord: moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}}
 	t.Cleanup(func() { record(t, "live-migration-held-source.json", rec) })
@@ -56,6 +58,7 @@ func testHeldSource(t *testing.T) {
 	t.Cleanup(func() { w.finish(&rec.moveRecord) }) // before the record's cleanup
 	letGo := holdDevice(t, from, oldAtt)
 	before := osdMapNow(t)
+	requested := guestClock(t, src)
 	rec.RequestedAt = time.Now()
 	requestMigration(t, vmL, epoch, "Live", to, "")
 
@@ -124,6 +127,7 @@ func testHeldSource(t *testing.T) {
 	rec.checkCutOff(t, entry.From)
 	if rec.DurableWrites {
 		rec.checkGuests(t)
+		rec.checkJournal(t, rec.endJournal(t, dst, vol.Metadata.UID), requested)
 		if entry.From.After(rec.TargetStartedAt) {
 			t.Errorf("the target ran at %v, before the first OSD map that blocklists the source's client (%v)", rec.TargetStartedAt, entry.From)
 		}

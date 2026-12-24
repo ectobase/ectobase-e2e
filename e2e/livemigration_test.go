@@ -162,18 +162,7 @@ func testLiveMigration(t *testing.T) {
 		t.Fatalf("%s's mapping is %+v as %s; want a writable one of %s as a user of %s", vmL, oldMap, user, from, oldAtt)
 	}
 
-	for _, line := range harness.StartJournalScripts() {
-		run(t, src, line, time.Minute)
-	}
-	eventually(t, time.Minute, "the journal to fill", func() (bool, string, error) {
-		out := run(t, src, harness.JournalProgressScript, time.Minute)
-		f := strings.Fields(out)
-		if len(f) != 2 {
-			return false, out, nil
-		}
-		n, _ := strconv.Atoi(f[0])
-		return n >= 5*minWrites, out, nil
-	})
+	startJournal(t, src)
 	run(t, peer, fmt.Sprintf("rm -f /tmp/live.ping; ping -i %.1f %s >/tmp/live.ping 2>&1 & echo $! >/tmp/live.pid", pingInterval.Seconds(), ip), time.Minute)
 
 	rec := &moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
@@ -215,20 +204,7 @@ func testLiveMigration(t *testing.T) {
 	w.finish(rec)
 
 	// The journal, from Ceph itself.
-	stopped := run(t, dst, harness.StopJournalScript, time.Minute)
-	end, err := harness.ParseJournalEnd(stopped)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := harness.ReadJournal(ctx, vol.Metadata.UID, end.Records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := harness.CheckJournal(raw, end)
-	if err != nil {
-		t.Errorf("the disk after the move: %v", err)
-	}
-	rec.Journal = end
+	entries := rec.endJournal(t, dst, vol.Metadata.UID)
 	rec.Blocklisted = blocklistedSince(t, before)
 	rec.checkGuests(t)
 	rec.checkJournal(t, entries, requested)
@@ -407,6 +383,46 @@ func (r *moveRecord) pings(t *testing.T, out string) {
 	if r.OutageSeconds > maxOutage.Seconds() {
 		t.Errorf("the peer could not reach %s for %.1f s, more than %v", vmL, r.OutageSeconds, maxOutage)
 	}
+}
+
+// startJournal starts the guest's journal (harness.StartJournalScripts) and
+// waits until it has enough records. It is also the guest's load: one that idles
+// uses too little CPU time for harness.Executing to see that it runs.
+func startJournal(t *testing.T, g harness.Guest) {
+	t.Helper()
+	for _, line := range harness.StartJournalScripts() {
+		run(t, g, line, time.Minute)
+	}
+	eventually(t, time.Minute, "the journal to fill", func() (bool, string, error) {
+		out := run(t, g, harness.JournalProgressScript, time.Minute)
+		f := strings.Fields(out)
+		if len(f) != 2 {
+			return false, out, nil
+		}
+		n, _ := strconv.Atoi(f[0])
+		return n >= 5*minWrites, out, nil
+	})
+}
+
+// endJournal stops the journal in g and compares its list with volume uid as
+// Ceph itself has it: it fails unless every write that the disk acknowledged is
+// there, once and in order.
+func (r *moveRecord) endJournal(t *testing.T, g harness.Guest, uid string) []harness.JournalEntry {
+	t.Helper()
+	end, err := harness.ParseJournalEnd(run(t, g, harness.StopJournalScript, time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := harness.ReadJournal(ctx, uid, end.Records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := harness.CheckJournal(raw, end)
+	if err != nil {
+		t.Errorf("the disk after the move: %v", err)
+	}
+	r.Journal = end
+	return entries
 }
 
 // checkGuests fails unless the source's guest executed up to one moment and

@@ -24,6 +24,8 @@ import (
 const (
 	journalOffset = 128 << 20
 	journalRecord = 4096
+	// journalCleared is the room of 4096 records, several minutes of writing.
+	journalCleared = 16
 )
 
 // journalWriter is the guest's writer: one shell process, whose counter i
@@ -51,9 +53,11 @@ while [ ! -e /tmp/w.stop ]; do read u x </proc/uptime; echo "$n $u" >>/tmp/w.tic
 const journalChunk = 700
 
 // StartJournalScripts are the console lines, in order, that install the
-// writer and the ticker in the guest and start them.
+// writer and the ticker in the guest and start them. They first clear
+// what an earlier journal left on the disk (journalCleared MiB): a record of it
+// after the new one's last would look like one that nobody acknowledged.
 func StartJournalScripts() []string {
-	lines := []string{"rm -f /tmp/w.* /tmp/t.*"}
+	lines := []string{fmt.Sprintf("rm -f /tmp/w.* /tmp/t.* && dd if=/dev/zero of=/dev/vda bs=1M seek=%d count=%d oflag=direct conv=notrunc 2>/dev/null", journalOffset>>20, journalCleared)}
 	for name, script := range map[string]string{"w": journalWriter, "t": journalTicker} {
 		enc := base64.StdEncoding.EncodeToString([]byte(script))
 		for len(enc) > 0 {

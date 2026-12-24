@@ -241,6 +241,7 @@ Then the same VM migrates while a process holds the source's volume device open
 (`e2e/heldsource_test.go`), so that the source cannot let go within the
 volumeprovider's deadline and is cut off. There the source's client must be on
 the blocklist before the target writes, and leave it once the device is closed.
+The guest writes the same hash chain all the while.
 The guest keeps its memory if cloud-hypervisor's provider reports durable writes,
 and else starts anew from its disk; `durableWrites` in
 `artifacts/record/live-migration-held-source.json` says which it was.
