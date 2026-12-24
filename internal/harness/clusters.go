@@ -54,6 +54,9 @@ func CreateCluster(ctx context.Context, e *Env, _ *Nix) error {
 		if _, err := Run(ctx, "docker", sysRemountArgs(h)...); err != nil {
 			return err
 		}
+		if _, err := Run(ctx, "docker", debugfsArgs(h)...); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -67,7 +67,7 @@ const (
 	// ceph-test-image, tagged with nixpkgs' ceph version).
 	CephTestImage = "localhost/ectobase/ceph-test:20.2.4"
 	// HostLabel labels the hosts, and taints them (NoSchedule): only the
-	// hosts' DaemonSets and computelets tolerate it.
+	// hosts' DaemonSets, volumeplugins and computelets tolerate it.
 	HostLabel = "ectobase.dev/host"
 	// CellLabel labels each host with its cell's name: a cell's
 	// cloud-hypervisor release selects its own hosts by it.

@@ -13,9 +13,15 @@
 #   users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
 #   (6.12) cannot map; the harness lets the monitors take aes
 #   (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
-# - the krbd volumeplugin on every host. It has no API access and knows no
-#   cell. Its init container finds rbd and dm_mod loaded (the harness loads
-#   them, D2) and skips.
+# - the krbd volumeplugin, a Deployment per host. It has no API access and
+#   knows no cell. Its init container finds rbd and dm_mod loaded (the harness
+#   loads them, D2) and skips.
+#
+# The harness adds what depends on the environment (internal/harness/
+# volumeplugin.go): the hosts (volumeplugin.hosts) with the Secret of each
+# one's certificate, and the cells' CAs (volumePools[0].cellCAs), without which
+# no volume leaves a host but by a Fence. It then says on each host that it is
+# new (state init): before that the plugin stages nothing.
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf
@@ -31,6 +37,7 @@ volumePools:
 volumeprovider:
   secretNamespaces: [e2e]
 volumeplugin:
+  enabled: true
   nodeSelector:
     ectobase.dev/host: "true"
   tolerations:

@@ -97,6 +97,8 @@ func MigrationTLS(hosts map[string]string, now time.Time) (map[string][]byte, er
 const (
 	hypervisorPrefix           = "system:hypervisor:"
 	groupHypervisors           = "ectobase:hypervisors"
+	volumePluginPrefix         = "system:volumeplugin:"
+	groupVolumePlugins         = "ectobase:volume-plugins"
 	groupCellBroker            = "ectobase:cell-broker"
 	groupCellScheduler         = "ectobase:cell-scheduler"
 	groupCellControllerManager = "ectobase:cell-controller-manager"
@@ -108,10 +110,13 @@ const (
 // its own (ca.crt), the cell-apiserver's serving certificate for ips
 // (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
 // controller-manager.*), a cell admin's (admin.*) and
-// one hypervisor certificate per host (hypervisor-<host>.*). hosts maps each
-// host to its storage addresses, which its certificate names as IP SANs:
-// the only addresses the cell lets the host report on its Host (spec
-// §4.2). A host name must be a DNS-1123 label, the validation the cell
+// two certificates per host. hypervisor-<host>.* is the host's own: hosts maps
+// each host to its storage addresses, which it names as IP SANs, the only
+// addresses the cell lets the host report on its Host (spec §4.2).
+// volumeplugin-<host>.* is its volume plugin's, which signs what the host says
+// as it lets go of a volume (core docs/deployment.md, "Release statements"): it
+// is for code signing alone, and a statement under any other certificate does
+// not count. A host name must be a DNS-1123 label, the validation the cell
 // applies to Hosts and hypervisor certificates (validation.IsDNS1123Label,
 // which core's runtime.ValidateHostName is). Keys are PKCS#8.
 func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string][]byte, error) {
@@ -190,6 +195,9 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 	}
 	for h, storage := range hosts {
 		if err := issue("hypervisor-"+h, pkix.Name{CommonName: hypervisorPrefix + h, Organization: []string{groupHypervisors}}, x509.ExtKeyUsageClientAuth, storage); err != nil {
+			return nil, err
+		}
+		if err := issue("volumeplugin-"+h, pkix.Name{CommonName: volumePluginPrefix + h, Organization: []string{groupVolumePlugins}}, x509.ExtKeyUsageCodeSigning, nil); err != nil {
 			return nil, err
 		}
 	}

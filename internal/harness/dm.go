@@ -14,10 +14,10 @@ import (
 	"strings"
 )
 
-// provider-ceph's device-mapper devices, over a migration target's krbd
-// mapping: name ectobase-<attachment>, UUID ectobase-krbd-<attachment>
-// (its docs/operations.md, "Live migration: the writer handoff"). Like the
-// mappings they are the host kernel's and outlive the kind nodes.
+// provider-ceph's device-mapper devices, one over the krbd mapping of every
+// volume that a guest may write: name ectobase-<attachment>, UUID
+// ectobase-krbd-<attachment> (its docs/operations.md, "How a holder ends"). Like
+// the mappings they are the host kernel's and outlive the kind nodes.
 const (
 	dmNamePrefix = "ectobase-"
 	dmUUIDPrefix = "ectobase-krbd-"

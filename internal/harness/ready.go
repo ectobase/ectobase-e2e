@@ -14,8 +14,9 @@ import (
 )
 
 // WaitReady waits until the environment can run Machines. Central: the
-// four APIServices are Available, every Deployment is Available and every
-// DaemonSet (the hosts' evpn agents and ceph volumeplugins) rolled out, the
+// four APIServices are Available, every Deployment (each host's ceph
+// volumeplugin among them) is Available and every
+// DaemonSet (the hosts' evpn agents) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
 // here, not in the first scenario), and every central provider is

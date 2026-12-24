@@ -3,7 +3,7 @@
 #
 # EXPERIMENTAL, only with E2E_LIVE_MIGRATION=1, over ceph.yaml: advertise
 # the writer handoff of a live migration (provider-ceph
-# docs/operations.md, "Live migration: the writer handoff").
+# docs/operations.md, "Live migration (experimental)").
 volumeprovider:
   flags:
     experimental-volume-writer-handoff: true

@@ -88,7 +88,8 @@ func (e *Env) ScaleVolumeProvider(ctx context.Context, n int) error {
 	})
 }
 
-// HostAgent is a provider's DaemonSet on the hosts.
+// HostAgent is a provider's agent on the hosts: the DaemonSet Name, or a
+// Deployment Name-<host> for each (agentPerHost).
 type HostAgent struct {
 	Namespace, Name string
 	// Pods selects its pods.
@@ -101,7 +102,7 @@ var (
 	EvpnAgent = HostAgent{EvpnNamespace, "evpn-node", "app.kubernetes.io/instance=evpn,app.kubernetes.io/component=node"}
 	// CephAgent is provider-ceph's volumeplugin: every host's volume plugin
 	// of VolumeDriver.
-	CephAgent = HostAgent{SystemNamespace, "ceph-volumeplugin", "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeplugin"}
+	CephAgent = HostAgent{SystemNamespace, pluginDaemonSet, "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeplugin"}
 )
 
 // withoutHosts is the merge patch that keeps a DaemonSet's pods off hosts;
@@ -124,17 +125,35 @@ func withoutHosts(hosts []string) ([]byte, error) {
 	}})
 }
 
+// scaleArgs are kubectl's arguments that scale the Deployments of a on hosts
+// to n replicas.
+func scaleArgs(a HostAgent, hosts []string, n int) []string {
+	args := []string{"-n", a.Namespace, "scale", "deployment", "--replicas=" + strconv.Itoa(n)}
+	for _, h := range hosts {
+		args = append(args, a.Name+"-"+h)
+	}
+	return args
+}
+
 // RemoveAgent takes agent a's pods off hosts and returns once they are
 // gone, their sockets with them. RestoreAgent undoes it.
 func (e *Env) RemoveAgent(ctx context.Context, a HostAgent, hosts ...string) error {
 	if len(hosts) == 0 {
 		return fmt.Errorf("removing %s: from no host", a.Name)
 	}
-	p, err := withoutHosts(hosts)
+	perHost, err := e.agentPerHost(ctx, a)
 	if err != nil {
 		return err
 	}
-	if _, err := e.Kubectl(ctx, "-n", a.Namespace, "patch", "daemonset", a.Name, "--type=merge", "-p", string(p)); err != nil {
+	args := scaleArgs(a, hosts, 0)
+	if !perHost {
+		p, err := withoutHosts(hosts)
+		if err != nil {
+			return err
+		}
+		args = []string{"-n", a.Namespace, "patch", "daemonset", a.Name, "--type=merge", "-p", string(p)}
+	}
+	if _, err := e.Kubectl(ctx, args...); err != nil {
 		return err
 	}
 	for _, h := range hosts {
@@ -150,6 +169,21 @@ func (e *Env) RemoveAgent(ctx context.Context, a HostAgent, hosts ...string) err
 
 // RestoreAgent puts agent a back on every host.
 func (e *Env) RestoreAgent(ctx context.Context, a HostAgent) error {
+	perHost, err := e.agentPerHost(ctx, a)
+	if err != nil {
+		return err
+	}
+	if perHost {
+		if _, err := e.Kubectl(ctx, scaleArgs(a, AllHosts(), 1)...); err != nil {
+			return err
+		}
+		for _, h := range AllHosts() {
+			if _, err := e.Kubectl(ctx, "-n", a.Namespace, "rollout", "status", "deployment", a.Name+"-"+h, "--timeout=3m"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	p, err := withoutHosts(nil)
 	if err != nil {
 		return err

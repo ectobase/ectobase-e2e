@@ -25,8 +25,9 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // InstallCharts installs the charts. Central, in ectobase-system,
 // ectobase-evpn-system and ectobase-bridge-system: core (and the operator's
 // objects, the cells' ComputeCells), evpn (its controller and reflector on
-// the infra worker, its agent on every host), bridge (its controller), ceph
-// (its volumeprovider, and its volumeplugin on every host). A provider's
+// the infra worker, its agent on every host), bridge (its controller), and,
+// once the cells' certificates are issued, ceph (its volumeprovider, and its
+// volumeplugin on every host; installCeph). A provider's
 // release registers its own identity: a hook Job makes the NetworkPlugin or
 // VolumePool, naming the provider's ServiceAccount in ProvidersNamespace,
 // which core's release makes. The Job runs once the release's objects exist
@@ -37,7 +38,7 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // (cellEgressPolicy), then core as a cell (cell-apiserver, a computelet per
 // host, the cell's broker with its credential agent, the cell scheduler and
 // the cell controller manager, each under its own certificate; cellSecrets
-// issues them, cellCentralSecrets gives the broker its way to central), and
+// makes their Secrets, cellCentralSecrets gives the broker its way to central), and
 // on the cell's hosts cloud-hypervisor, with their migration certificates
 // only, and the bridge provider's agent. The cell releases are not awaited
 // either: their pods become ready once the cell-apiserver answers. Last,
@@ -48,13 +49,27 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	if err := installCentral(ctx, e, clients, originators); err != nil {
 		return fmt.Errorf("central: %w", err)
 	}
+	pkis := map[*Cell]map[string][]byte{}
+	for _, c := range Cells {
+		files, err := cellPKI(e, c)
+		if err == nil {
+			err = releaseSecrets(ctx, e, c, files)
+		}
+		if err != nil {
+			return fmt.Errorf("the certificates of %s: %w", c.Name, err)
+		}
+		pkis[c] = files
+	}
+	if err := installCeph(ctx, e); err != nil {
+		return fmt.Errorf("ceph: %w", err)
+	}
 	if e.LiveMigration {
 		if err := applyMigrationTLS(ctx, e); err != nil {
 			return fmt.Errorf("the migration certificates: %w", err)
 		}
 	}
 	for _, c := range Cells {
-		if err := installCell(ctx, e, c); err != nil {
+		if err := installCell(ctx, e, c, pkis[c]); err != nil {
 			return fmt.Errorf("%s: %w", c.Name, err)
 		}
 	}
@@ -128,17 +143,12 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err != nil {
 		return err
 	}
-	if err := e.ApplySecret(ctx, TenantNamespace, "e2e-registry", "kubernetes.io/dockerconfigjson", map[string][]byte{".dockerconfigjson": pull}); err != nil {
-		return err
-	}
-	_, err = e.Helm(ctx, append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
-		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"], "--timeout", "5m"}, e.liveValues("ceph")...)...)
-	return err
+	return e.ApplySecret(ctx, TenantNamespace, "e2e-registry", "kubernetes.io/dockerconfigjson", map[string][]byte{".dockerconfigjson": pull})
 }
 
 // installCell installs cell c's releases into its namespace, behind its
-// egress NetworkPolicy.
-func installCell(ctx context.Context, e *Env, c *Cell) error {
+// egress NetworkPolicy, with its certificates (pki, from cellPKI).
+func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) error {
 	if err := e.EnsureNamespace(ctx, c.Namespace); err != nil {
 		return err
 	}
@@ -152,7 +162,7 @@ func installCell(ctx context.Context, e *Env, c *Cell) error {
 	if err := cellCentralSecrets(ctx, e, c); err != nil {
 		return err
 	}
-	hosts, err := cellSecrets(ctx, e, c)
+	hosts, err := cellSecrets(ctx, e, c, pki)
 	if err != nil {
 		return err
 	}
@@ -186,9 +196,18 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 	}
 }
 
-// cellSecrets issues cell c's PKI (CellPKI: the serving certificate for
-// the infra node's IP, the cell's endpoint; each host's certificate for
-// its node IP, its storage address) and makes, in c's namespace, the
+// cellPKI issues cell c's PKI (CellPKI): the serving certificate for the
+// infra node's IP, the cell's endpoint; each host's certificate for its node
+// IP, its only storage address.
+func cellPKI(e *Env, c *Cell) (map[string][]byte, error) {
+	storage := map[string][]string{}
+	for _, h := range c.Hosts {
+		storage[h] = []string{e.NodeIPs[h]}
+	}
+	return CellPKI(storage, []string{e.NodeIPs[InfraNode]}, time.Now())
+}
+
+// cellSecrets makes, in cell c's namespace and from its PKI (files), the
 // Secrets the chart's cell mode mounts: ectobase-cell-tls (serving),
 // ectobase-cell-broker, ectobase-cell-scheduler,
 // ectobase-cell-controller-manager and one ectobase-hypervisor-<host> per
@@ -197,16 +216,10 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 // kubeconfig into the state directory, and returns the chart's cell.hosts
 // as JSON: each host on its own node, with its node IP as its only storage
 // address (the address its Fence cuts off).
-func cellSecrets(ctx context.Context, e *Env, c *Cell) (string, error) {
-	storage := map[string][]string{}
+func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) (string, error) {
 	var hosts []map[string]any
 	for _, h := range c.Hosts {
-		storage[h] = []string{e.NodeIPs[h]}
-		hosts = append(hosts, map[string]any{"name": h, "node": h, "storageAddresses": storage[h]})
-	}
-	files, err := CellPKI(storage, []string{e.NodeIPs[InfraNode]}, time.Now())
-	if err != nil {
-		return "", err
+		hosts = append(hosts, map[string]any{"name": h, "node": h, "storageAddresses": []string{e.NodeIPs[h]}})
 	}
 	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-broker": "broker",
 		"ectobase-cell-scheduler": "scheduler", "ectobase-cell-controller-manager": "controller-manager"}

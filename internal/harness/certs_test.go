@@ -23,20 +23,30 @@ func TestCellPKI(t *testing.T) {
 	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "scheduler.crt", "scheduler.key",
 		"controller-manager.crt", "controller-manager.key", "admin.crt", "admin.key",
 		"hypervisor-ectobase-cell-a-worker.crt", "hypervisor-ectobase-cell-a-worker.key",
-		"hypervisor-ectobase-cell-a-worker2.crt", "hypervisor-ectobase-cell-a-worker2.key"} {
+		"hypervisor-ectobase-cell-a-worker2.crt", "hypervisor-ectobase-cell-a-worker2.key",
+		"volumeplugin-ectobase-cell-a-worker.crt", "volumeplugin-ectobase-cell-a-worker.key",
+		"volumeplugin-ectobase-cell-a-worker2.crt", "volumeplugin-ectobase-cell-a-worker2.key"} {
 		if len(files[name]) == 0 {
 			t.Errorf("missing %s", name)
 		}
 	}
 	// CN/O as the cell authenticates them (cell-apiserver spec §4.1).
-	w := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker", "system:hypervisor:ectobase-cell-a-worker", "ectobase:hypervisors")
-	w2 := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker2", "system:hypervisor:ectobase-cell-a-worker2", "ectobase:hypervisors")
+	w := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker", "system:hypervisor:ectobase-cell-a-worker", "ectobase:hypervisors", x509.ExtKeyUsageClientAuth)
+	w2 := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker2", "system:hypervisor:ectobase-cell-a-worker2", "ectobase:hypervisors", x509.ExtKeyUsageClientAuth)
 	// The three controller identities: CN = O, each its own (cell-controllers
 	// spec §5.2, D-B1).
-	assertSubject(t, files, "broker", "ectobase:cell-broker", "ectobase:cell-broker")
-	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler")
-	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager")
-	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins")
+	assertSubject(t, files, "broker", "ectobase:cell-broker", "ectobase:cell-broker", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins", x509.ExtKeyUsageClientAuth)
+	// A volume plugin's signs statements and does nothing else: not even its
+	// host's, and no server takes it for a client's (core docs/deployment.md).
+	for h := range hosts {
+		p := assertSubject(t, files, "volumeplugin-"+h, "system:volumeplugin:"+h, "ectobase:volume-plugins", x509.ExtKeyUsageCodeSigning)
+		if !slices.Equal(p.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}) || len(p.IPAddresses)+len(p.DNSNames) > 0 {
+			t.Errorf("%s is for the uses %v and names %v %v; want code signing alone, and no address", p.Subject.CommonName, p.ExtKeyUsage, p.IPAddresses, p.DNSNames)
+		}
+	}
 	// A host's certificate names exactly its storage addresses (spec §4.2).
 	for _, c := range []struct {
 		cert *x509.Certificate
@@ -66,8 +76,8 @@ func TestCellPKI(t *testing.T) {
 }
 
 // assertSubject checks name's certificate: its CN, its O exactly o, a
-// matching key, and that it verifies against ca.crt for client auth.
-func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string) *x509.Certificate {
+// matching key, and that it verifies against ca.crt for usage.
+func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string, usage x509.ExtKeyUsage) *x509.Certificate {
 	t.Helper()
 	if _, err := tls.X509KeyPair(files[name+".crt"], files[name+".key"]); err != nil {
 		t.Fatalf("%s: %v", name, err)
@@ -84,8 +94,8 @@ func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string) *x
 	if !roots.AppendCertsFromPEM(files["ca.crt"]) {
 		t.Fatal("ca.crt holds no certificate")
 	}
-	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		t.Errorf("%s for client auth: %v", name, err)
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
+		t.Errorf("%s for usage %v: %v", name, usage, err)
 	}
 	return cert
 }
