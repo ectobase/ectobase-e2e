@@ -96,7 +96,7 @@ type centralLossRecord struct {
 // After the restoration, reconciliation is proven fresh by a round trip
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
-// units, epochs, instance and grant UIDs, no Fence beyond those before,
+// units, epochs, instance and grant UIDs, no Fence before or after,
 // vm-a's write reads back. Every cell's authority comes back without an
 // operator. No cell is Lost once central's Frozen window has passed: after
 // it starts, the controller manager declares nothing Lost until a whole
@@ -132,8 +132,8 @@ func testCentralLoss(t *testing.T) {
 		}
 	}
 	fences := fenceNames(t)
-	if len(fences) == 0 {
-		t.Fatal("no Fence before the outage: the offline migration's should be there")
+	if len(fences) != 0 {
+		t.Fatalf("the Fences %v before the outage: no host or cell was lost yet, and nothing else is fenced", fences)
 	}
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
 	for _, c := range harness.Cells {

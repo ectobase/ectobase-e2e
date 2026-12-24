@@ -5,6 +5,7 @@ package bench
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,37 @@ func TestSetParts(t *testing.T) {
 	r.SetParts()
 	if len(r.Parts) != 1 || r.Parts["pause-to-switch"] != 250 {
 		t.Errorf("Parts = %v", r.Parts)
+	}
+}
+
+// Both providers' logs show the same steps: the comparison reads the old one and
+// the new one.
+func TestLogSteps(t *testing.T) {
+	provider := func(msg string) string {
+		return `{"level":"info","logger":"rbdruntime","msg":"` + msg + `","volume":"v"}`
+	}
+	for name, lines := range map[string][]string{
+		"cuts the source off": {provider("writer handoff"), provider("writer handoff done: the target may write")},
+		"the source lets go":  {provider("the host let go"), provider("promoted: the target may write")},
+	} {
+		for i, s := range ProviderSteps {
+			for j, l := range lines {
+				if s.Shows(l) != (i == j) {
+					t.Errorf("%s: %s shown by %s: %v", name, s.Step, l, s.Shows(l))
+				}
+			}
+		}
+	}
+	for _, other := range []string{"advertising the writer handoff (experimental): volumes of the pool may migrate live",
+		"released a writer handoff's fence obligations: holder-released by core", "released fence obligations on the host's word"} {
+		if slices.ContainsFunc(ProviderSteps, func(s LogStep) bool { return s.Shows(provider(other)) }) {
+			t.Errorf("a step is shown by %q", other)
+		}
+	}
+	mapped := `level=INFO msg="mapped the target read-write and exclusive" attachment=a`
+	device := `level=INFO msg="promoted the migration target: its device is over the exclusive read-write mapping" attachment=a`
+	if m, d := PluginSteps[0], PluginSteps[1]; !m.Shows(mapped) || m.Shows(device) || !d.Shows(device) || d.Shows(mapped) {
+		t.Error("the plugin's steps are not told apart")
 	}
 }
 

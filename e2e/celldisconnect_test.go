@@ -49,9 +49,10 @@ type cellDisconnectRecord struct {
 }
 
 // testCellDisconnect (M2 plan §5): vm-a moves offline to cell-b (the same
-// disk and address, a new epoch there). Then cell-b is partitioned from
-// central (harness.PartitionCell: its egress policy loses central's
-// endpoint) for longer than its Lease and the cell grace:
+// disk and address, a new epoch there, no Fence of the old one and nothing
+// put on Ceph's blocklist). Then cell-b is partitioned from central
+// (harness.PartitionCell: its egress policy loses central's endpoint) for
+// longer than its Lease and the cell grace:
 //   - vm-a keeps running there: its boot id and units, a disk write, pings
 //     from vm-b;
 //   - central marks the ComputeCell cell-b Lost with a loss ID, on the
@@ -84,9 +85,11 @@ func testCellDisconnect(t *testing.T) {
 	target := cellHosts(t, harness.CellB.Name)[0]
 	before := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
+	osdMap := osdMapNow(t)
 	requestMigration(t, vmA, a.Status.Epoch, "Offline", "", harness.CellB.Name)
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
 	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
+	nothingFenced(t, osdMap, vmA, a.Status.Epoch, "vm-a's offline move to cell-b")
 	old := guest(t, vmA)
 	if ip, mac := address(t, old); ip != s.ipA || mac != s.macA {
 		t.Errorf("on cell-b vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)

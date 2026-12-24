@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +35,7 @@ const (
 	// benchMinAcked is how many writes each disk must have acknowledged
 	// before and after the pause.
 	benchMinAcked = 20
-	// benchUnlist is how long after the provider owes no fence any more a
+	// benchUnlist is how long after the provider owes no fence (any more) a
 	// blocklist entry may still be there and not count as left.
 	benchUnlist = 10 * time.Second
 	benchPeer   = "vm-p"
@@ -251,7 +252,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 			if ms, err := mappingsOf(uids[d]); err != nil || len(ms) != 1 {
 				return false, fmt.Sprintf("mappings %+v %v", ms, err)
 			}
-			left, err := handoffFences(atts[d])
+			left, err := handoverFences(atts[d])
 			if err != nil || len(left) > 0 {
 				return false, fmt.Sprintf("fence obligations %+v %v", left, err)
 			}
@@ -281,7 +282,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		}
 	}
 	for _, d := range devices {
-		left, err := handoffFences(atts[d])
+		left, err := handoverFences(atts[d])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +325,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	if rec.LongestSampleGapSeconds > 0.2 {
 		t.Logf("the vCPUs were not looked at for %.2f s", rec.LongestSampleGapSeconds)
 	}
-	b.timeline(t, r, rec.Events, src.ID, requested)
+	b.timeline(t, r, rec.Events, src.ID, slices.Collect(maps.Values(atts)), requested)
 	r.SetParts()
 	t.Logf("%s: pause %.0f ms, write stall %.0f ms, outage %.0f ms, by the host %.0f ms; parts %v; blocklist +%d", r.Case, r.PauseMS, r.WriteStallMS, r.OutageMS, r.HostPauseMS, r.Parts, len(r.BlocklistAdded))
 }
@@ -401,8 +402,8 @@ func checkRecords(uid string, run uint64, n int) (lost int, err error) {
 }
 
 // timeline fills r.Timeline from what the watches and the storage provider's
-// logs show.
-func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, srcUID string, requested time.Time) {
+// logs show. sources are the source's attachments.
+func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, srcUID string, sources []string, requested time.Time) {
 	t.Helper()
 	first := func(step string, at time.Time) {
 		if r.Timeline[step].IsZero() {
@@ -435,38 +436,29 @@ func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, src
 
 	provider := stampedLog(t, harness.ProvidersNamespace, "volumeprovider", "", requested)
 	plugin := stampedLog(t, harness.SystemNamespace, "volumeplugin", r.To, requested)
-	for _, s := range []struct {
-		step, text string
-		lines      []stamped
-		last       bool
-	}{
-		{bench.StepHandoff, `"msg":"writer handoff"`, provider, false},
-		{bench.StepHandoffDone, "writer handoff done", provider, true},
-		{bench.StepMapped, "mapped the target read-write", plugin, true},
-		{bench.StepDevice, "promoted the migration target", plugin, true},
-	} {
+	// The provider that takes the source's word names the source's attachment.
+	targets := slices.Collect(maps.Keys(promoted))
+	show := func(s bench.LogStep, lines []stamped, atts []string) {
 		n := 0
-		for _, l := range s.lines {
-			if !strings.Contains(l.text, s.text) || !slices.ContainsFunc(keysOf(promoted), func(att string) bool { return strings.Contains(l.text, att) }) {
+		for _, l := range lines {
+			if !s.Shows(l.text) || !slices.ContainsFunc(atts, func(att string) bool { return strings.Contains(l.text, att) }) {
 				continue
 			}
 			n++
-			if at := r.Timeline[s.step]; at.IsZero() || s.last == l.at.After(at) {
-				r.Timeline[s.step] = l.at
+			if at := r.Timeline[s.Step]; at.IsZero() || s.Last == l.at.After(at) {
+				r.Timeline[s.Step] = l.at
 			}
 		}
 		if n < r.Volumes {
-			t.Logf("%d log lines %q for %d volumes: the step %s may be incomplete", n, s.text, r.Volumes, s.step)
+			t.Logf("%d log lines %q for %d volumes: the step %s may be incomplete", n, s.Texts, r.Volumes, s.Step)
 		}
 	}
-}
-
-func keysOf(m map[string]bool) []string {
-	var ks []string
-	for k := range m {
-		ks = append(ks, k)
+	for _, s := range bench.ProviderSteps {
+		show(s, provider, slices.Concat(targets, sources))
 	}
-	return ks
+	for _, s := range bench.PluginSteps {
+		show(s, plugin, targets)
+	}
 }
 
 // stamped is a log line and when the container wrote it: the runtime's

@@ -33,6 +33,13 @@ sockets in `/run/ectobase/plugins`; no flag names one. A provider must
 report a host ready before anything that needs it is placed there, and Up
 ends only when every provider reports every host ready.
 
+Each host's ceph volumeplugin is a Deployment of its own with a certificate
+from its cell's CA, with which it signs that it let go of a volume. Up says
+once for each host that it is new (`ectobase-ceph-volumeplugin state init`,
+provider-ceph docs/operations.md); after that the plugin keeps its state on
+the host. An older chart's DaemonSet installs as before, for the benchmark's
+comparison.
+
 Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
 `central.e2e:6443`, their cell-apiserver's NodePort and their hosts: not
@@ -67,15 +74,17 @@ The scenarios run in order on one environment (`TestE2E` in
    volume credentials in them, and no cell changes a committed
    assignment;
 4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
-   a Machine offline;
+   a Machine offline. Neither leaves a Fence or an entry on Ceph's blocklist,
+   as no planned move, crash of a VM or deletion does;
 5. OfflineMigration, with a data volume added while the VM runs (staged,
    not plugged: there is no hot-plug yet), present after the move, then
    hot-unplugged;
 6. SameHostRecovery: the VMM of a Machine on cell-b, whose one host is the
-   only place it can go, is killed; its epoch is fenced (Terminated) and it
-   recovers on the same host incarnation, while its old krbd mapping is
-   still there when the new epoch is granted. The data is intact, and the
-   volume never has two mappings, lock owners or epochs watching it;
+   only place it can go, is killed; the host lets go of the dead epoch, whose
+   krbd mapping outlived the VMM, and only then is the next one granted on
+   the same host incarnation. There is no Fence and nothing on Ceph's
+   blocklist, the data is intact, and the volume never has two mappings,
+   lock owners or epochs watching it;
 7. BridgeNetwork: a Machine on the host's bridge gets a DHCP address there
    and reaches the bridge; one with an evpn and a bridge interface uses
    both; their taps go with them. A class that requires host fencing gets
@@ -201,8 +210,8 @@ report that they support it, and the scenario checks what the network
 provider says of its grant. It asks for `Live`, which core never turns into
 an offline move. A reused environment keeps the setting it was made with;
 the default suite refuses one with live migration on, and the scenario one
-without. A migration target's volume is staged behind a device-mapper
-device, which Down removes if a failed run left it.
+without. Every writable volume is staged behind a device-mapper device,
+which Down removes if a failed run left it.
 
 A user moves a Machine live as offline, with another mode:
 
@@ -219,10 +228,20 @@ host. It fails unless every acknowledged write is on the disk, once and in
 order (a hash chain read from Ceph itself), the guest keeps its boot id and
 its in-memory counters, a peer on a third host reaches it at the same IP
 and MAC, the two VMMs' vCPUs never run at the same time, the target's
-mapping takes no write before the source's client is blocklisted, and the
-source's fences, mapping, cephx user, units and tap go on their own. Each
-run's durations, downtime, network outage and evidence are in
+mapping takes no write before the source let go of the volume (its device and
+its writable mapping are gone from the host, and the image's lock and watch
+have passed over), no client is put on Ceph's blocklist, and the source's
+mapping, cephx user, units and tap go on their own. Each run's durations,
+downtime, network outage and evidence are in
 `artifacts/record/live-migration-<time>.json`.
+
+Then the same VM migrates while a process holds the source's volume device open
+(`e2e/heldsource_test.go`), so that the source cannot let go within the
+volumeprovider's deadline and is cut off. There the source's client must be on
+the blocklist before the target writes, and leave it once the device is closed.
+The guest keeps its memory if cloud-hypervisor's provider reports durable writes,
+and else starts anew from its disk; `durableWrites` in
+`artifacts/record/live-migration-held-source.json` says which it was.
 
 `TestLiveMigrationRefused` is the other side, for a kept default
 environment: an explicit `Live` is `Blocked` and nothing starts.
@@ -267,12 +286,16 @@ hosts. For each migration `runs.jsonl` has, among others:
 - `hostPauseMS`: between the last CPU time of the source's vCPUs and the
   first of the target's, sampled every 10 ms, on the host's clock;
 - `timeline` and `parts`: the steps the control plane and the storage
-  provider report, on the host's clock;
+  provider report, on the host's clock.
+  The part `handoff` starts with the source's cut-off or, for a provider that
+  takes the word of the source's host, with that word: then the letting go
+  itself is in `switch-to-handoff`. Compare their sum;
 - `writes`: how many numbered, checksummed records each disk acknowledged,
   and how many of them are not in Ceph afterwards;
 - `blocklisted`: every client the migration put on the OSD blocklist, with the
   times of the OSD maps that added and removed it; `blocklistAdded`: those
-  still there 10 s after the provider owed no fence any more, and until when;
+  still there 10 s after the provider owed no fence (any more), and until when.
+  With a source that lets go by itself both are empty;
 - `host`: the machine's load meanwhile.
 
 The first migration with a problem (a lost write, a reboot, a rollback) ends
@@ -286,7 +309,7 @@ Everything is in the state directory `.e2e/`:
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
 kubectl get computecells                               # the cells, as central sees them
-kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins; ectobase-providers: ceph, evpn and bridge controller
+kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins (one Deployment a host); ectobase-providers: ceph, evpn and bridge controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
 # a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:

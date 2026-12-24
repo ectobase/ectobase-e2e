@@ -29,25 +29,26 @@ const vmS = "vm-s"
 // writable Ceph volume, its data synced and a write loop running. Its VMM
 // is killed (SIGKILL); nothing else is touched, so recovery takes the path
 // a VMM crash takes: the computelet reports the machine Terminated after
-// its grace, central fences the epoch (reason Terminated, no host address:
-// the host is alive) and advances it, and cell-b's scheduler can only pick
-// the same host incarnation.
+// its grace, central releases the epoch (the host is alive: no Fence), and
+// begins the next one once the host let go of all it had of the old one.
+// Cell-b's scheduler can only pick the same host incarnation.
 //
 // From before the kill until vm-s runs again, the volume's mappings, lock
 // owners and watchers are sampled (diskWatch), and the new epoch's objects
 // in central and in the cell (epochWatch). The scenario fails unless
-//   - the mapping outlived the VMM, and the new epoch's grant existed while
-//     the old epoch's mapping was still on the host: without that overlap
-//     the run proves nothing;
-//   - the old mapping was retired by its own Unstage, its client
-//     blocklisted, before the new one was made;
+//   - the mapping outlived the VMM: else the run proves nothing;
+//   - no instance or grant of the new epoch was there, in central or in the
+//     cell, while the old mapping still was;
+//   - the old mapping was retired by its own Unstage, which vouches for every
+//     write, before the new one was made;
+//   - there is no Fence, and no client was ever put on Ceph's blocklist;
 //   - there was never more than one mapping or lock owner, nor both epochs'
 //     clients watching;
 //   - the replacement rebooted from the disk with the data and its address,
 //     and writes.
 //
-// What the new epoch showed while it waited is recorded
-// (artifacts/record/same-host-recovery.json), a Conflict included.
+// What the new epoch showed is recorded
+// (artifacts/record/same-host-recovery.json).
 func testSameHostRecovery(t *testing.T) {
 	cell := harness.CellB
 	if len(cell.Hosts) != 1 {
@@ -81,22 +82,19 @@ func testSameHostRecovery(t *testing.T) {
 	t.Cleanup(func() { record(t, "same-host-recovery.json", rec) })
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	disk := &diskWatch{volume: vol.Metadata.UID}
+	disk := &diskWatch{volume: vol.Metadata.UID, attachment: oldAtt}
 	next := &epochWatch{machineUID: m.Metadata.UID, volume: vol.Metadata.UID, above: epoch, oldClient: oldMap.ClientID}
 	disk.start(&wg, stop)
 	next.start(t, &wg, stop)
 	finish := sync.OnceFunc(func() {
 		close(stop)
 		wg.Wait()
-		rec.Mappings, rec.LockOwners, rec.Watchers = disk.mappings, disk.owners, disk.watchers
+		rec.Mappings, rec.LockOwners, rec.Watchers, rec.OldDevice = disk.mappings, disk.owners, disk.watchers, disk.device
 		rec.Seen = next.seen
-		for _, s := range next.seen {
-			rec.BoundOverOld = rec.BoundOverOld || (s.HostUID != "" && s.OldMapped)
-			rec.Conflict = rec.Conflict || strings.Contains(s.Conditions, "/Conflict:")
-		}
 	})
 	t.Cleanup(finish) // before the record's cleanup
 
+	before := osdMapNow(t)
 	rec.KilledAt = time.Now()
 	killVMM(t, old)
 	if left := onlyMapping(t, vol.Metadata.UID); left != oldMap {
@@ -109,7 +107,7 @@ func testSameHostRecovery(t *testing.T) {
 	if r.Status.Epoch != epoch+1 {
 		t.Errorf("vm-s went from epoch %d to %d; one recovery takes one", epoch, r.Status.Epoch)
 	}
-	waitEpochFence(t, fmt.Sprintf("%s.e%d", vmS, epoch), "Terminated")
+	nothingFenced(t, before, vmS, epoch, "the recovery from the VMM's death")
 
 	// The replacement: the same host incarnation, a fresh boot, the data,
 	// and a disk that takes writes.
@@ -140,26 +138,33 @@ func testSameHostRecovery(t *testing.T) {
 	rec.NewAttachment, rec.NewMapping = newAtt, newMap
 	finish()
 
-	// The newer epoch met the old mapping.
-	if len(next.seen) == 0 || !slices.ContainsFunc(next.seen, func(s epochSighting) bool { return s.Kind == "VolumeAttachment" && s.OldMapped }) {
-		t.Errorf("epoch %d's grant was never seen while epoch %d's mapping existed: the run proves nothing; seen: %+v", r.Status.Epoch, epoch, next.seen)
+	// Nothing of the new epoch was there with the old mapping, so nothing could
+	// stage the volume next to it.
+	grant := func(s epochSighting) bool { return s.Kind == "VolumeAttachment" }
+	if !slices.ContainsFunc(next.seen, grant) {
+		t.Errorf("epoch %d's grant was never seen: when it came proves nothing; seen: %+v", r.Status.Epoch, next.seen)
+	}
+	for _, s := range next.seen {
+		if s.Unread != "" {
+			t.Errorf("the mappings could not be read when epoch %d's %s %s was seen in %s: %s", r.Status.Epoch, s.Kind, s.Name, s.Scope, s.Unread)
+		}
+		if s.OldMapped {
+			t.Errorf("epoch %d's %s %s was in %s at %v, while epoch %d's mapping %+v still existed", r.Status.Epoch, s.Kind, s.Name, s.Scope, s.At, epoch, oldMap)
+			break
+		}
 	}
 	rec.checkWriters(t)
 
-	// The old mapping's retirement: by its Unstage, naming its client.
+	// The old mapping's retirement: by its Unstage, which names its client and
+	// vouches for its writes, and before the new epoch staged the volume.
 	log := volumePluginLog(t, host, rec.KilledAt)
 	rec.PluginLog = grep(log, oldAtt, newAtt)
-	if !slices.ContainsFunc(rec.PluginLog, func(l string) bool {
-		return strings.Contains(l, "retired the staging") && strings.Contains(l, oldAtt) && strings.Contains(l, oldMap.ClientAddr)
-	}) {
-		t.Errorf("%s's volumeplugin logged no retirement of %s's client %s:\n%s", host, oldAtt, oldMap.ClientAddr, strings.Join(rec.PluginLog, "\n"))
-	}
-	blocked, err := harness.Ceph(ctx, "osd", "blocklist", "ls")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(blocked, oldMap.ClientAddr) {
-		t.Errorf("the dead epoch's client %s is not blocklisted:\n%s", oldMap.ClientAddr, blocked)
+	letGo := slices.IndexFunc(rec.PluginLog, func(l string) bool { return letGoCleanly(l, oldAtt, oldMap.ClientAddr) })
+	staged := slices.IndexFunc(rec.PluginLog, func(l string) bool {
+		return strings.Contains(l, "msg=staged ") && strings.Contains(l, newAtt)
+	})
+	if letGo < 0 || staged < letGo {
+		t.Errorf("%s's volumeplugin did not log that it let go of %s, its client %s and every write settled, and after that that it staged %s:\n%s", host, oldAtt, oldMap.ClientAddr, newAtt, strings.Join(rec.PluginLog, "\n"))
 	}
 	waitUser(t, oldAtt, false)
 
@@ -172,6 +177,7 @@ func testSameHostRecovery(t *testing.T) {
 	deleteVolume(t, vmS+"-root")
 	hostIsEmpty(t, host)
 	waitMappingsOn(t, host, 0)
+	nothingFenced(t, before, vmS, r.Status.Epoch, "vm-s's deletion")
 }
 
 // sameHostRecord is artifacts/record/same-host-recovery.json.
@@ -188,95 +194,69 @@ type sameHostRecord struct {
 	RecoveredSeconds float64            `json:"recoveredSeconds"`
 	// Mappings, LockOwners and Watchers are what the volume had, each
 	// distinct state in the order it was seen.
-	Mappings   diskStates `json:"mappings"`
-	LockOwners diskStates `json:"lockOwners"`
-	Watchers   diskStates `json:"watchers"`
-	// Seen are the new epoch's objects' states, as they came. BoundOverOld:
-	// the new epoch was bound to the host, so it could Stage, while the old
-	// mapping was there; Conflict: it reported one. The cell scheduler keeps
-	// two epochs of a Machine off one host, so neither is expected; either
-	// must only pass.
-	Seen         []epochSighting `json:"seen"`
-	BoundOverOld bool            `json:"boundOverOld"`
-	Conflict     bool            `json:"conflict"`
-	PluginLog    []string        `json:"pluginLog"`
+	Mappings   harness.HolderStates `json:"mappings"`
+	LockOwners harness.HolderStates `json:"lockOwners"`
+	Watchers   harness.HolderStates `json:"watchers"`
+	// OldDevice is whether the old attachment had its device-mapper device.
+	OldDevice harness.HolderStates `json:"oldDevice"`
+	// Seen are the new epoch's objects' states, as they came.
+	Seen      []epochSighting `json:"seen"`
+	PluginLog []string        `json:"pluginLog"`
 }
 
 // checkWriters fails if two clients could have written the volume at any
-// sample, or the old client came back after the new one.
+// sample, or the old client came back after the new one, or if the old epoch
+// still had its device when the new mapping was there.
 func (r *sameHostRecord) checkWriters(t *testing.T) {
 	t.Helper()
-	oldC, newC := r.OldMapping.ClientID, r.NewMapping.ClientID
-	for what, s := range map[string]diskStates{"mappings": r.Mappings, "lock owners": r.LockOwners, "watchers": r.Watchers} {
-		if s.Samples == 0 || len(s.States) == 0 {
-			t.Errorf("no sample of the volume's %s (last error: %s)", what, s.LastError)
-			continue
-		}
-		sawOld, sawNew := false, false
-		for _, st := range s.States {
-			hasOld, hasNew := slices.Contains(st.Clients, oldC), slices.Contains(st.Clients, newC)
-			if hasOld && hasNew {
-				t.Errorf("the volume's %s held both epochs' clients at once: %+v", what, st)
-			}
-			if what != "watchers" && len(st.Clients) > 1 {
-				t.Errorf("the volume had %d %s at once: %+v", len(st.Clients), what, st)
-			}
-			if hasOld && sawNew {
-				t.Errorf("the old client is back among the volume's %s after the new one: %+v", what, st)
-			}
-			sawOld, sawNew = sawOld || hasOld, sawNew || hasNew
-		}
-		if !sawOld || !sawNew {
-			t.Errorf("the volume's %s never showed the old client %s (%v) or the new one %s (%v): %+v", what, oldC, sawOld, newC, sawNew, s.States)
-		}
+	succeeds(t, "mappings", r.Mappings, r.OldMapping, r.NewMapping, true)
+	succeeds(t, "lock owners", r.LockOwners, r.OldMapping, r.NewMapping, true)
+	succeeds(t, "watchers", r.Watchers, r.OldMapping, r.NewMapping, false)
+	deviceGoneFirst(t, r.OldDevice, r.OldAttachment, r.Mappings, r.NewMapping)
+}
+
+// succeeds fails unless s, the volume's what, went from the mapping old to the
+// mapping next, without both at once and without a way back; with single, one
+// client at a time.
+func succeeds(t *testing.T, what string, s harness.HolderStates, old, next harness.RBDMapping, single bool) {
+	t.Helper()
+	for _, wrong := range s.Succession(old.ClientID, next.ClientID, single) {
+		t.Errorf("the volume's %s: %s", what, wrong)
 	}
 }
 
-// diskState is a set of kernel clients ("client<global id>") seen from
-// First to Last.
-type diskState struct {
-	Clients     []string `json:"clients"`
-	First, Last time.Time
-}
-
-// diskStates are the distinct states of one sampled set, in order.
-type diskStates struct {
-	Samples   int         `json:"samples"`
-	Errors    int         `json:"errors"`
-	LastError string      `json:"lastError,omitempty"`
-	States    []diskState `json:"states"`
-}
-
-func (s *diskStates) add(clients []string, err error) {
-	if err != nil {
-		s.Errors++
-		s.LastError = err.Error()
-		return
+// deviceGoneFirst fails unless the host of attachment att was seen with the
+// attachment's device, the one a guest writes to, and never again once next was
+// among mappings. It returns when the device was seen last.
+func deviceGoneFirst(t *testing.T, device harness.HolderStates, att string, mappings harness.HolderStates, next harness.RBDMapping) time.Time {
+	t.Helper()
+	from, _ := mappings.Seen(next.ClientID)
+	_, until := device.Seen(att)
+	if from.IsZero() || until.IsZero() || !until.Before(from) {
+		t.Errorf("the device of %s was there until %v, the new mapping %+v from %v; want both seen, and the device gone first", att, until, next, from)
 	}
-	s.Samples++
-	now := time.Now()
-	slices.Sort(clients)
-	if n := len(s.States); n > 0 && slices.Equal(s.States[n-1].Clients, clients) {
-		s.States[n-1].Last = now
-		return
-	}
-	s.States = append(s.States, diskState{Clients: clients, First: now, Last: now})
+	return until
 }
 
 // diskWatch samples who holds a volume's image: the kernel's mappings
 // (every kind node's are the host's), and in Ceph the owners of its
-// exclusive lock and its watchers.
+// exclusive lock and its watchers. With attachment, whether that one has its
+// device on a host.
 type diskWatch struct {
-	volume string
+	volume, attachment string
 	// mappings are every mapping's clients, writable those whose mapping
 	// takes writes.
-	mappings, writable, owners, watchers diskStates
+	mappings, writable, owners, watchers harness.HolderStates
+	// device is attachment while it has its device-mapper device, over which
+	// its guest writes.
+	device harness.HolderStates
 }
 
 // start samples until stop closes; the fields are read after wg.
 func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 	image := harness.CephPool + "/" + d.volume + "/disk"
 	loop(wg, stop, 10*time.Millisecond, func() {
+		at := time.Now()
 		ms, err := mappingsOf(d.volume)
 		var clients, writable []string
 		for _, m := range ms {
@@ -285,8 +265,17 @@ func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 				writable = append(writable, m.ClientID)
 			}
 		}
-		d.mappings.add(clients, err)
-		d.writable.add(writable, err)
+		d.mappings.Add(at, clients, err)
+		d.writable.Add(at, writable, err)
+		if d.attachment == "" {
+			return
+		}
+		var device []string
+		devs, err := harness.ListDMDevices("/sys")
+		if slices.ContainsFunc(devs, func(v harness.DMDevice) bool { return v.Attachment == d.attachment }) {
+			device = []string{d.attachment}
+		}
+		d.device.Add(time.Now(), device, err)
 	})
 	loop(wg, stop, 50*time.Millisecond, func() {
 		var locks []struct {
@@ -297,7 +286,7 @@ func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 		for _, l := range locks {
 			clients = append(clients, strings.Replace(l.Locker, "client.", "client", 1))
 		}
-		d.owners.add(clients, err)
+		d.owners.Add(time.Now(), clients, err)
 	})
 	loop(wg, stop, 50*time.Millisecond, func() {
 		var status struct {
@@ -310,7 +299,7 @@ func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 		for _, w := range status.Watchers {
 			clients = append(clients, "client"+strconv.FormatInt(w.Client, 10))
 		}
-		d.watchers.add(clients, err)
+		d.watchers.Add(time.Now(), clients, err)
 	})
 }
 
@@ -338,20 +327,22 @@ func rbdJSON(into any, args ...string) error {
 
 // epochSighting is a state of one of the new epoch's objects:
 // where it was read (central or the cell), what it showed, and whether the
-// old epoch's mapping still existed when it was seen.
+// old epoch's mapping still existed when it was seen, or why that could not be
+// read.
 type epochSighting struct {
 	Scope, Kind, Name string
 	At                time.Time
 	OldMapped         bool
+	Unread            string `json:",omitempty"`
 	HostUID           string `json:",omitempty"`
 	Phase             string `json:",omitempty"`
 	Conditions        string `json:",omitempty"`
 }
 
 // epochWatch watches the instance and volume grant of a Machine's epochs
-// above one, in central and in cell-b. It watches rather than polls: the
-// new epoch's objects precede the old mapping's retirement by a few hundred
-// milliseconds only.
+// above one, in central and in cell-b. It watches rather than polls: an object
+// of the new epoch that came too early would precede the old mapping's retirement
+// by a few hundred milliseconds only.
 type epochWatch struct {
 	machineUID, volume, oldClient string
 	above                         int64
@@ -415,8 +406,14 @@ func (w *epochWatch) see(scope string, o epochObject) {
 		return
 	}
 	ms, err := mappingsOf(w.volume)
+	for i := 0; err != nil && i < 10; i++ { // a mapping that goes meanwhile fails the read
+		ms, err = mappingsOf(w.volume)
+	}
 	s := epochSighting{Scope: scope, Kind: o.Kind, Name: o.Metadata.Name, At: time.Now(), Phase: o.Status.Phase,
-		OldMapped: err == nil && slices.ContainsFunc(ms, func(m harness.RBDMapping) bool { return m.ClientID == w.oldClient })}
+		OldMapped: slices.ContainsFunc(ms, func(m harness.RBDMapping) bool { return m.ClientID == w.oldClient })}
+	if err != nil {
+		s.Unread = err.Error()
+	}
 	if o.Spec.HostRef != nil {
 		s.HostUID = o.Spec.HostRef.UID
 	}
@@ -521,6 +518,18 @@ func volumePluginLog(t *testing.T, host string, since time.Time) string {
 	pod := strings.TrimSpace(kubectl(t, "-n", harness.SystemNamespace, "get", "pods", "-l", "app.kubernetes.io/component=volumeplugin",
 		"--field-selector", "spec.nodeName="+host, "-o", "name"))
 	return kubectl(t, "-n", harness.SystemNamespace, "logs", pod, "--since-time", since.UTC().Format(time.RFC3339))
+}
+
+// letGoCleanly reports whether the volumeplugin's log line says that it let go of
+// attachment att, whose client had the address client, with every write the
+// guest was told is done flushed and every request answered.
+func letGoCleanly(line, att, client string) bool {
+	for _, want := range []string{`msg="let go of the attachment"`, "attachment=" + att, client, "unsure=false", "unsettled=false"} {
+		if !strings.Contains(line, want) {
+			return false
+		}
+	}
+	return true
 }
 
 // grep are the lines of s that contain any of subs.

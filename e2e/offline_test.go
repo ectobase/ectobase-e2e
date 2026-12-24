@@ -22,11 +22,13 @@ const dataVolume = vmA + "-data"
 //  2. vm-a migrates in Offline mode to the other cell-a host. It boots
 //     again at the next epoch with the same IP, MAC and boot disk, now
 //     with the data disk, which takes a write; vm-b reaches it; the source
-//     runs none of the old instance's units.
+//     runs none of the old instance's units. The old epoch left no Fence.
 //  3. The data volume is removed from vm-a's spec: it is hot-unplugged.
 //     The guest loses the device, the mapping, the grant (central and
 //     pool) and its cephx user go, and vm-a's boot id and epoch stay: no
 //     reboot hid behind the unplug.
+//
+// Neither the move nor the unplug put a client on Ceph's blocklist.
 //
 // Afterwards vm-a and vm-b are on different hosts again.
 func testOfflineMigration(t *testing.T) {
@@ -38,6 +40,7 @@ func testOfflineMigration(t *testing.T) {
 	to := otherCellAHost(t, from)
 	old := guest(t, vmA)
 	before := disks(t, old)
+	osdMap := osdMapNow(t)
 
 	apply(t, dataVolumeYAML(dataVolume))
 	waitVolume(t, dataVolume)
@@ -84,6 +87,7 @@ func testOfflineMigration(t *testing.T) {
 	waitMappingsOn(t, to, 2)
 	waitMappingsOn(t, from, 1)
 	waitMappings(t, 3)
+	nothingFenced(t, osdMap, vmA, a.Status.Epoch, "vm-a's offline migration")
 
 	att := readyGrant(t, dataVolume)
 	waitUser(t, att, true)
@@ -111,4 +115,5 @@ func testOfflineMigration(t *testing.T) {
 		t.Errorf("after the hot-unplug vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 	deleteVolume(t, dataVolume)
+	nothingFenced(t, osdMap, vmA, m.Status.Epoch, "the hot-unplug")
 }

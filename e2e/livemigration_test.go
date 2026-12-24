@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ectobase/ectobase-e2e/internal/bench"
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
@@ -31,7 +32,7 @@ const (
 	// pingInterval is the peer's: an outage is measured in steps of it.
 	pingInterval = 100 * time.Millisecond
 	// maxOutage bounds the network outage: far above what a move takes, and
-	// far below the guest's boot plus an epoch's fence.
+	// far below the guest's boot.
 	maxOutage = 15 * time.Second
 	// minWrites is how many journal records each part of the move (before,
 	// during, after) must have.
@@ -48,6 +49,7 @@ func TestLiveMigration(t *testing.T) {
 	}
 	runScenarios(t, []scenario{
 		{"LiveMigration", testLiveMigration},
+		{"LiveMigrationHeldSource", testHeldSource},
 		{"Cleanup", func(t *testing.T) { cleanup(t, vmL, vmP) }},
 	})
 }
@@ -124,10 +126,15 @@ func testLiveMigrationRefused(t *testing.T) {
 //     time without an answer is the outage;
 //   - at no time two running guests: the vCPU threads' CPU time of both
 //     VMMs, sampled in the host's /proc (moveWatch);
-//   - at no time two writers: one lock owner at most, and the target's
-//     mapping takes no write until the source's client is blocklisted;
-//   - the source's writer-handoff fences are released by core's
-//     holder_released, and its mapping, device, user, units and tap go;
+//   - at no time two writers: the target's mapping takes no write until the
+//     source let go. The hosts and Ceph show that, not central: the source's
+//     device and its writable mapping are gone before the target's is there,
+//     and the image's lock and watch pass from the one client to the other;
+//   - the source let go by itself: its volumeplugin vouches for every write,
+//     and no client was ever on Ceph's blocklist. A source that does not let
+//     go in time is cut off, which is another case (testHeldSource) and fails
+//     this one;
+//   - the source's mapping, device, user, units and tap go;
 //   - it was live: the attempt's phases, mode and id on the Machine, the
 //     source's report of that attempt, no Fence.
 //
@@ -175,10 +182,7 @@ func testLiveMigration(t *testing.T) {
 	t.Cleanup(func() { w.finish(rec) }) // before the record's cleanup
 	time.Sleep(3 * time.Second)
 
-	osdMap, err := harness.ReadOSDMap(ctx, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := osdMapNow(t)
 	requested := guestClock(t, src)
 	rec.RequestedAt = time.Now()
 	requestMigration(t, vmL, epoch, "Live", to, "")
@@ -186,16 +190,15 @@ func testLiveMigration(t *testing.T) {
 	dst := guest(t, vmL)
 	rec.TargetEpoch = r.Status.Epoch
 
-	// The source goes: its units, tap, mapping and user, and the fences on
-	// its client, with nobody releasing them by hand.
+	// The source goes: its units, tap, mapping and user, and nothing is owed
+	// for it.
 	instanceGone(t, from, src.ID, 5*time.Minute)
 	hostIsEmpty(t, from)
 	waitMappingsOn(t, from, 0)
 	waitUser(t, oldAtt, false)
-	eventually(t, 5*time.Minute, "the source's writer-handoff fences to be released", func() (bool, string, error) {
-		left, err := handoffFences(oldAtt)
-		return err == nil && len(left) == 0, fmt.Sprintf("%+v", left), err
-	})
+	if left, err := handoverFences(oldAtt); err != nil || len(left) != 0 {
+		t.Errorf("the volumeprovider holds fence obligations of the source: %+v (%v); its host let go", left, err)
+	}
 	rec.SourceGoneSeconds = time.Since(rec.RequestedAt).Seconds()
 
 	// The guest runs on at the target.
@@ -226,19 +229,9 @@ func testLiveMigration(t *testing.T) {
 		t.Errorf("the disk after the move: %v", err)
 	}
 	rec.Journal = end
-	maps, err := harness.OSDMapsSince(ctx, osdMap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range harness.Blocklisted(maps) {
-		if c.Addr == oldMap.ClientAddr {
-			rec.SourceBlocklistedAt = c.From
-			break
-		}
-	}
+	rec.Blocklisted = blocklistedSince(t, before)
 	rec.checkGuests(t)
 	rec.checkJournal(t, entries, requested)
-	rec.checkWriters(t)
 
 	newAtt := readyGrant(t, vmL+"-root")
 	newMap := onlyMapping(t, vol.Metadata.UID)
@@ -246,6 +239,7 @@ func testLiveMigration(t *testing.T) {
 		t.Errorf("the target's mapping is %+v as %s; want a writable one of %s as a user of %s, not %s", newMap, user, to, newAtt, oldAtt)
 	}
 	rec.TargetAttachment, rec.TargetMapping = newAtt, newMap
+	rec.checkWriters(t)
 	if g := writeData(t, dst); g != readData(t, dst) {
 		t.Errorf("what %s wrote at the target does not read back", vmL)
 	}
@@ -294,16 +288,18 @@ func fencesOf(t *testing.T, name string) []string {
 	return slices.DeleteFunc(fenceNames(t), func(f string) bool { return !strings.Contains(f, name+".e") })
 }
 
-// handoffFences are the obligations that a writer handoff left for
-// attachment att, the source's.
-func handoffFences(att string) ([]harness.FenceObligation, error) {
+// handoverFences are the volumeprovider's fence obligations of attachment att, a
+// live migration's source: from the Fence of a source that did not let go
+// (LiveHandover), or, of a provider before release statements, from every
+// handoff (WriterHandoff). The benchmark reads both.
+func handoverFences(att string) ([]harness.FenceObligation, error) {
 	out, err := env.FenceCLI(ctx, "list")
 	if err != nil {
 		return nil, err
 	}
 	_, all, err := harness.ParseFenceList(out)
 	return slices.DeleteFunc(all, func(o harness.FenceObligation) bool {
-		return o.Holder != "attachment/"+att || o.Reason != "WriterHandoff"
+		return o.Holder != "attachment/"+att || (o.Reason != "LiveHandover" && o.Reason != "WriterHandoff")
 	}), err
 }
 
@@ -384,13 +380,15 @@ type moveRecord struct {
 	WritesBefore, WritesDuring, WritesAfter int
 
 	// The volume's mappings (all, and the writable ones), its lock's owners
-	// and its watchers, each distinct state in the order it was seen, and
-	// the time of the first OSD map that blocklists the source's client.
-	Mappings, Writable, LockOwners, Watchers diskStates
-	SourceBlocklistedAt                      time.Time
-	// HandoffFences are the source's writer-handoff obligations as they were
-	// seen while they stood.
-	HandoffFences []harness.FenceObligation
+	// and its watchers, and whether the source had its device, each distinct
+	// state in the order it was seen.
+	Mappings, Writable, LockOwners, Watchers, SourceDevice harness.HolderStates
+	// SourceDeviceUntil is when the source's device was seen last,
+	// TargetWritableFrom when the target's writable mapping was seen first.
+	SourceDeviceUntil, TargetWritableFrom time.Time
+	// Blocklisted are the clients of hosts that the move put on Ceph's
+	// blocklist, by its OSD maps.
+	Blocklisted []bench.BlocklistedClient
 
 	Phases []string
 	Events []moveEvent
@@ -457,47 +455,30 @@ func (r *moveRecord) checkJournal(t *testing.T, entries []harness.JournalEntry, 
 }
 
 // checkWriters fails if two clients could have written the volume at any
-// sample. The source's mapping stays until its Unstage, after the handoff,
-// but its client is on Ceph's blocklist by then: the target's writable
-// mapping must not have been there before that.
+// sample, or if the source did not let go of it by itself. A guest writes to its
+// attachment's device, and that to a writable mapping, which owns the image's
+// lock: the source must have lost all three for good before the target had one.
 func (r *moveRecord) checkWriters(t *testing.T) {
 	t.Helper()
-	old := r.SourceMapping.ClientID
-	for what, s := range map[string]diskStates{"mappings": r.Mappings, "writable mappings": r.Writable, "lock owners": r.LockOwners} {
-		if s.Samples == 0 || len(s.States) < 2 {
-			t.Errorf("the volume's %s: %d samples, states %+v (last error: %s); the handoff was not seen", what, s.Samples, s.States, s.LastError)
-		}
+	if s := r.Mappings; s.Samples == 0 || len(s.States) < 2 {
+		t.Errorf("the volume's mappings: %d samples, states %+v (last error: %s); the handoff was not seen", s.Samples, s.States, s.LastError)
 	}
-	moved := false
-	for _, st := range r.LockOwners.States {
-		if len(st.Clients) > 1 {
-			t.Errorf("the volume had %d lock owners at once: %+v", len(st.Clients), st)
-		}
-		if slices.Contains(st.Clients, old) && moved {
-			t.Errorf("the source owned the lock again after another client: %+v", st)
-		}
-		moved = moved || (len(st.Clients) > 0 && !slices.Contains(st.Clients, old))
+	succeeds(t, "writable mappings", r.Writable, r.SourceMapping, r.TargetMapping, true)
+	succeeds(t, "lock owners", r.LockOwners, r.SourceMapping, r.TargetMapping, true)
+	succeeds(t, "watchers", r.Watchers, r.SourceMapping, r.TargetMapping, false)
+	r.TargetWritableFrom, _ = r.Writable.Seen(r.TargetMapping.ClientID)
+	r.SourceDeviceUntil = deviceGoneFirst(t, r.SourceDevice, r.SourceAttachment, r.Writable, r.TargetMapping)
+	if !r.SourceDeviceUntil.Before(r.TargetStartedAt) {
+		t.Errorf("the target ran at %v, and the source had its device until %v", r.TargetStartedAt, r.SourceDeviceUntil)
 	}
-	if !moved {
-		t.Errorf("no client but the source's %s was ever seen to own the lock: %+v", old, r.LockOwners.States)
-	}
-	for _, st := range r.Writable.States {
-		others := slices.DeleteFunc(slices.Clone(st.Clients), func(c string) bool { return c == old })
-		if len(others) > 1 {
-			t.Errorf("two writable mappings besides the source's: %+v", st)
-		}
-		if len(others) > 0 && (r.SourceBlocklistedAt.IsZero() || st.First.Before(r.SourceBlocklistedAt)) {
-			t.Errorf("the target's mapping was writable at %v, the first OSD map that blocklists the source's client %s is of %v", st.First, r.SourceMapping.ClientAddr, r.SourceBlocklistedAt)
-			break
-		}
-	}
-	if !r.TargetStartedAt.IsZero() && len(r.Writable.States) > 0 && r.SourceBlocklistedAt.After(r.TargetStartedAt) {
-		t.Errorf("the target ran at %v, before the first OSD map that blocklists the source's client (%v)", r.TargetStartedAt, r.SourceBlocklistedAt)
+	if len(r.Blocklisted) != 0 {
+		t.Errorf("the move put clients on Ceph's blocklist: %+v (the source's was %s); the source did not let go by itself, or not within the volumeprovider's deadline", r.Blocklisted, r.SourceMapping.ClientAddr)
 	}
 }
 
 // checkAttempt fails unless what central and cell-a showed is one live
-// attempt that succeeded, and core itself released the source's holder.
+// attempt that succeeded, and the source's host and the volumeprovider say that
+// the source let go.
 func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUID string) {
 	t.Helper()
 	if r.TargetEpoch != r.SourceEpoch+1 {
@@ -533,19 +514,18 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 			promotedNet = promotedNet || e.PromotedEpoch == r.TargetEpoch
 		case e.Kind == "VolumeAttachment" && e.Epoch == r.TargetEpoch:
 			promotedVol = promotedVol || e.PromotedEpoch == r.TargetEpoch
-		case e.Kind == "VolumeAttachment" && e.CentralUID == r.SourceAttachment && e.Scope == central.String():
-			released = released || e.HolderReleased
+			released = released || (e.Handover != nil && *e.Handover == volumeHandover{Source: "Released", Complete: true})
 		}
 	}
 	if !slices.Equal(r.Phases, []string{"Preparing", "Migrating", "SwitchingOver"}) {
 		t.Errorf("the attempt's phases were %v", r.Phases)
 	}
 	for what, ok := range map[string]bool{
-		"the source's report that the attempt Succeeded": reported,
-		"the target's MigrationTargetReady":              received,
-		"the network grant's promotion":                  promotedNet,
-		"the volume grant's promotion":                   promotedVol,
-		"the source grant's holder-released record":      released,
+		"the source's report that the attempt Succeeded":  reported,
+		"the target's MigrationTargetReady":               received,
+		"the network grant's promotion":                   promotedNet,
+		"the volume grant's promotion":                    promotedVol,
+		"the volume grant's record of a complete release": released,
 	} {
 		if !ok {
 			t.Errorf("never seen: %s (attempt %s)", what, r.AttemptID)
@@ -556,13 +536,15 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 	}) || len(r.Logs["relay source"]) == 0 {
 		t.Errorf("no guest memory went through the hosts' relays for attempt %s: source %q, target %q", r.AttemptID, r.Logs["relay source"], r.Logs["relay target"])
 	}
-	if len(r.HandoffFences) == 0 {
-		t.Errorf("the source's writer-handoff fences were never seen standing: that they are gone proves nothing")
+	if !slices.ContainsFunc(r.Logs["volumeplugin source"], func(l string) bool {
+		return letGoCleanly(l, r.SourceAttachment, r.SourceMapping.ClientAddr)
+	}) {
+		t.Errorf("the source's volumeplugin did not log that it let go of %s with every write settled:\n%s", r.SourceAttachment, strings.Join(r.Logs["volumeplugin source"], "\n"))
 	}
 	if !slices.ContainsFunc(r.Logs["volumeprovider"], func(l string) bool {
-		return strings.Contains(l, "holder-released by core") && strings.Contains(l, r.SourceAttachment)
+		return strings.Contains(l, `"msg":"the host let go"`) && strings.Contains(l, r.SourceAttachment) && strings.Contains(l, "FLUSHED")
 	}) {
-		t.Errorf("the volumeprovider logged no release on core's holder_released:\n%s", strings.Join(r.Logs["volumeprovider"], "\n"))
+		t.Errorf("the volumeprovider did not log that it took the source's word for %s:\n%s", r.SourceAttachment, strings.Join(r.Logs["volumeprovider"], "\n"))
 	}
 }
 
@@ -580,6 +562,7 @@ type moveObject struct {
 		PromotedEpoch        int64               `json:"promotedEpoch"`
 		Conditions           []harness.Condition `json:"conditions"`
 		Migration            *moveMigration      `json:"migration"`
+		Handover             *volumeHandover     `json:"handover"`
 	} `json:"status"`
 }
 
@@ -592,25 +575,34 @@ type moveMigration struct {
 	TargetEpoch     int64  `json:"targetEpoch,omitempty"`
 	TransferStarted bool   `json:"transferStarted,omitempty"`
 	Durable         bool   `json:"durable,omitempty"`
+	DurableWrites   bool   `json:"durableWrites,omitempty"`
 	Message         string `json:"message,omitempty"`
+}
+
+// volumeHandover is status.handover of a target's volume grant: how the source
+// ended as the volume's holder (Released or Fenced), and whether its host vouched
+// for every write.
+type volumeHandover struct {
+	Source   string `json:"source"`
+	Complete bool   `json:"complete"`
 }
 
 // moveEvent is a state of one object, as a watch in Scope (central or
 // cell-a) brought it.
 type moveEvent struct {
-	At             time.Time
-	Scope          string
-	Kind, Name     string
-	CentralUID     string
-	Epoch          int64               `json:",omitempty"`
-	State          string              `json:",omitempty"`
-	Host           string              `json:",omitempty"`
-	PromotedEpoch  int64               `json:",omitempty"`
-	HolderReleased bool                `json:",omitempty"`
-	Deleting       bool                `json:",omitempty"`
-	Machine        *moveMigration      `json:",omitempty"`
-	Report         *moveMigration      `json:",omitempty"`
-	Conditions     []harness.Condition `json:",omitempty"`
+	At            time.Time
+	Scope         string
+	Kind, Name    string
+	CentralUID    string
+	Epoch         int64               `json:",omitempty"`
+	State         string              `json:",omitempty"`
+	Host          string              `json:",omitempty"`
+	PromotedEpoch int64               `json:",omitempty"`
+	Handover      *volumeHandover     `json:",omitempty"`
+	Deleting      bool                `json:",omitempty"`
+	Machine       *moveMigration      `json:",omitempty"`
+	Report        *moveMigration      `json:",omitempty"`
+	Conditions    []harness.Condition `json:",omitempty"`
 }
 
 // moveWatch samples a move from before the request until finish.
@@ -625,7 +617,6 @@ type moveWatch struct {
 	source []harness.VCPUSample
 	target []harness.VCPUSample
 	looked []time.Time
-	fences []harness.FenceObligation
 
 	mu     sync.Mutex
 	dstUID string
@@ -636,22 +627,17 @@ type moveWatch struct {
 // volume is mapped by oldMap for the grant oldAtt, and whose source instance
 // is srcUID:
 //   - every 10 ms the vCPU threads' CPU time of both VMMs, and the
-//     volume's krbd mappings (diskWatch), without a process of its own;
-//   - as fast as the CLIs answer, the lock's owners, the watchers and the
-//     provider's fences;
+//     volume's krbd mappings and the source's device (diskWatch), without a
+//     process of its own;
+//   - as fast as the CLIs answer, the lock's owners and the watchers;
 //   - by watches, the Machine, its instances and grants, in central and in
 //     cell-a.
 func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string) *moveWatch {
 	t.Helper()
 	w := watchGuests(t, vmL, machineUID, srcUID)
 	stop := w.ctx.Done()
-	w.disk.volume = volume
+	w.disk.volume, w.disk.attachment = volume, oldAtt
 	w.disk.start(&w.wg, stop)
-	loop(&w.wg, stop, 500*time.Millisecond, func() {
-		if seen, err := handoffFences(oldAtt); err == nil && len(seen) > len(w.fences) {
-			w.fences = seen
-		}
-	})
 	return w
 }
 
@@ -732,8 +718,8 @@ func (w *moveWatch) see(scope, srcUID string, o moveObject) {
 	l := o.Metadata.Labels
 	e := moveEvent{At: time.Now(), Scope: scope, Kind: o.Kind, Name: o.Metadata.Name, CentralUID: o.Metadata.UID,
 		State: o.Status.State + o.Status.Phase, Host: o.Status.Host, PromotedEpoch: o.Status.PromotedEpoch,
-		HolderReleased: o.Metadata.Annotations["runtime.ectobase.dev/holder-released"] == "true",
-		Deleting:       o.Metadata.DeletionTimestamp != "", Conditions: o.Status.Conditions}
+		Handover: o.Status.Handover,
+		Deleting: o.Metadata.DeletionTimestamp != "", Conditions: o.Status.Conditions}
 	if uid := l["runtime.ectobase.dev/central-uid"]; uid != "" {
 		e.CentralUID = uid
 	}
@@ -762,7 +748,7 @@ func (w *moveWatch) finish(rec *moveRecord) {
 		slices.SortStableFunc(w.events, func(a, b moveEvent) int { return a.At.Compare(b.At) })
 		rec.Events = w.events
 		rec.Mappings, rec.Writable, rec.LockOwners, rec.Watchers = w.disk.mappings, w.disk.writable, w.disk.owners, w.disk.watchers
-		rec.HandoffFences = w.fences
+		rec.SourceDevice = w.disk.device
 		rec.SourceSamples, rec.TargetSamples = len(w.source), len(w.target)
 		rec.SourceRan, rec.TargetRan = harness.Executing(w.source, w.origin), harness.Executing(w.target, w.origin)
 		for i := 1; i < len(w.looked); i++ {

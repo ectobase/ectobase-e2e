@@ -136,6 +136,36 @@ const (
 	StepSourceGone     = "sourceGone"
 )
 
+// LogStep is a step that a line of the storage provider's log shows, by any of
+// Texts: those of the provider that cuts a migration's source off, and of the one
+// whose source lets go. With Last it ends with the last volume's line, else it
+// starts with the first one's.
+type LogStep struct {
+	Step  string
+	Texts []string
+	Last  bool
+}
+
+// Shows reports whether the log line is one of the step's.
+func (s LogStep) Shows(line string) bool {
+	return slices.ContainsFunc(s.Texts, func(t string) bool { return strings.Contains(line, t) })
+}
+
+// ProviderSteps are in the volumeprovider's log, PluginSteps in the volumeplugin's
+// on the target's host. The handoff is what the volumeprovider does in between:
+// it blocklists the source, or takes its host's word. So where the source lets
+// go, the time its host takes for that is in the part before, switch-to-handoff.
+var (
+	ProviderSteps = []LogStep{
+		{StepHandoff, []string{`"msg":"writer handoff"`, `"msg":"the host let go"`}, false},
+		{StepHandoffDone, []string{`"msg":"writer handoff done`, `"msg":"promoted: the target may write"`}, true},
+	}
+	PluginSteps = []LogStep{
+		{StepMapped, []string{"mapped the target read-write"}, true},
+		{StepDevice, []string{"promoted the migration target"}, true},
+	}
+)
+
 // PartNames are the parts of the downtime the control plane sees, in order,
 // each from one step to another. With several volumes a step starts with the
 // first and ends with the last.

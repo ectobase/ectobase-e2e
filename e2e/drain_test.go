@@ -33,17 +33,22 @@ const machineUIDLabel = "runtime.ectobase.dev/machine-uid"
 // for vm-c's migration (Auto), core's mode table refuses Live (the
 // grant's pinned policy, and no provider qualified for live migration)
 // and goes Offline. vm-c runs at the next epoch on the other cell-a host
-// with its IP, MAC and data; the old epoch is fenced (Migration); no
-// attempt ran live; the grant at the new epoch still pins liveMigration
-// false; the host reports Drained=True. The host is then undrained and
-// vm-c deleted with everything it held, so that the later scenarios find
-// vm-a and vm-b together on one host.
+// with its IP, MAC and data; the old epoch left no Fence, since its host let
+// go; no attempt ran live; the grant at the new epoch still pins
+// liveMigration false; the host reports Drained=True. The host is then
+// undrained and vm-c deleted with everything it held, so that the later
+// scenarios find vm-a and vm-b together on one host. From vm-a's move to
+// vm-c's deletion no client is put on Ceph's blocklist.
 func testDrainOffline(t *testing.T) {
+	before, moved := osdMapNow(t), machine(t, vmA)
 	colocate(t)
 	a, b := machine(t, vmA), machine(t, vmB)
 	shared := a.Status.Host
 	if b.Status.Host != shared {
 		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", shared, b.Status.Host)
+	}
+	if a.Status.Epoch != moved.Status.Epoch {
+		nothingFenced(t, before, vmA, moved.Status.Epoch, "vm-a's offline move")
 	}
 	drained := otherCellAHost(t, shared)
 	hostIsEmpty(t, drained)
@@ -136,7 +141,7 @@ func testDrainOffline(t *testing.T) {
 	if len(seen) > 0 && !seen["Drain/Offline"] {
 		t.Errorf("vm-c's attempts were %v; the drain's is Drain/Offline", rec.Attempts)
 	}
-	waitEpochFence(t, fmt.Sprintf("%s.e%d", vmC, c.Status.Epoch), "Migration")
+	nothingFenced(t, before, vmC, c.Status.Epoch, "the drain")
 
 	g := guest(t, vmC)
 	if g.Node != shared {
@@ -204,6 +209,7 @@ func testDrainOffline(t *testing.T) {
 		before := slices.Sorted(slices.Values(usersBefore))
 		return slices.Equal(users, before), fmt.Sprintf("now %v, before %v", users, before), nil
 	})
+	nothingFenced(t, before, vmC, m.Status.Epoch, "vm-c's deletion")
 }
 
 // drainRecord is artifacts/record/drain-offline.json: what the drain of
@@ -273,23 +279,6 @@ func pinnedGrant(t *testing.T, m harness.Machine) {
 	if p := copies.Items[0]; p.Spec.ClassName != harness.PinnedNetworkClass || p.Spec.LiveMigration {
 		t.Errorf("%s's copy of the grant %s is of class %q with liveMigration %v, want %q and false", cell, name, p.Spec.ClassName, p.Spec.LiveMigration, harness.PinnedNetworkClass)
 	}
-}
-
-// waitEpochFence waits until the Fence name, of an epoch whose host is alive,
-// has reason, names both providers as enforcers and no host address, and is
-// Complete with both Enforced.
-func waitEpochFence(t *testing.T, name, reason string) {
-	t.Helper()
-	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (%s) to be enforced", name, reason), func() (bool, string, error) {
-		var f harness.Fence
-		if err := env.Get(ctx, &f, "-n", ns, harness.ResFence, name); err != nil {
-			return false, "", err
-		}
-		ok := f.Spec.Reason == reason && len(f.Spec.HostAddresses) == 0 &&
-			slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
-			f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
-		return ok, fmt.Sprintf("spec %+v status %+v", f.Spec, f.Status), nil
-	})
 }
 
 // heldBy lists what is left of the Machine name with uid in central
