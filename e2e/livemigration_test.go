@@ -171,10 +171,14 @@ func testLiveMigration(t *testing.T) {
 
 	rec := &moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
 	t.Cleanup(func() { record(t, "live-migration-"+time.Now().UTC().Format("20060102T150405Z")+".json", rec) })
-	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt, oldMap)
+	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt)
 	t.Cleanup(func() { w.finish(rec) }) // before the record's cleanup
 	time.Sleep(3 * time.Second)
 
+	osdMap, err := harness.ReadOSDMap(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	requested := guestClock(t, src)
 	rec.RequestedAt = time.Now()
 	requestMigration(t, vmL, epoch, "Live", to, "")
@@ -222,6 +226,16 @@ func testLiveMigration(t *testing.T) {
 		t.Errorf("the disk after the move: %v", err)
 	}
 	rec.Journal = end
+	maps, err := harness.OSDMapsSince(ctx, osdMap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range harness.Blocklisted(maps) {
+		if c.Addr == oldMap.ClientAddr {
+			rec.SourceBlocklistedAt = c.From
+			break
+		}
+	}
 	rec.checkGuests(t)
 	rec.checkJournal(t, entries, requested)
 	rec.checkWriters(t)
@@ -371,7 +385,7 @@ type moveRecord struct {
 
 	// The volume's mappings (all, and the writable ones), its lock's owners
 	// and its watchers, each distinct state in the order it was seen, and
-	// when the source's client was first seen on Ceph's blocklist.
+	// the time of the first OSD map that blocklists the source's client.
 	Mappings, Writable, LockOwners, Watchers diskStates
 	SourceBlocklistedAt                      time.Time
 	// HandoffFences are the source's writer-handoff obligations as they were
@@ -473,12 +487,12 @@ func (r *moveRecord) checkWriters(t *testing.T) {
 			t.Errorf("two writable mappings besides the source's: %+v", st)
 		}
 		if len(others) > 0 && (r.SourceBlocklistedAt.IsZero() || st.First.Before(r.SourceBlocklistedAt)) {
-			t.Errorf("the target's mapping was writable at %v, the source's client %s was first seen blocklisted at %v", st.First, r.SourceMapping.ClientAddr, r.SourceBlocklistedAt)
+			t.Errorf("the target's mapping was writable at %v, the first OSD map that blocklists the source's client %s is of %v", st.First, r.SourceMapping.ClientAddr, r.SourceBlocklistedAt)
 			break
 		}
 	}
 	if !r.TargetStartedAt.IsZero() && len(r.Writable.States) > 0 && r.SourceBlocklistedAt.After(r.TargetStartedAt) {
-		t.Errorf("the target ran at %v, before the source's client was seen blocklisted (%v)", r.TargetStartedAt, r.SourceBlocklistedAt)
+		t.Errorf("the target ran at %v, before the first OSD map that blocklists the source's client (%v)", r.TargetStartedAt, r.SourceBlocklistedAt)
 	}
 }
 
@@ -607,12 +621,11 @@ type moveWatch struct {
 	once   sync.Once
 	origin time.Time
 
-	disk          *diskWatch
-	source        []harness.VCPUSample
-	target        []harness.VCPUSample
-	looked        []time.Time
-	blocklistedAt time.Time
-	fences        []harness.FenceObligation
+	disk   *diskWatch
+	source []harness.VCPUSample
+	target []harness.VCPUSample
+	looked []time.Time
+	fences []harness.FenceObligation
 
 	mu     sync.Mutex
 	dstUID string
@@ -624,24 +637,16 @@ type moveWatch struct {
 // is srcUID:
 //   - every 10 ms the vCPU threads' CPU time of both VMMs, and the
 //     volume's krbd mappings (diskWatch), without a process of its own;
-//   - as fast as the CLIs answer, the lock's owners, the watchers, Ceph's
-//     blocklist and the provider's fences;
+//   - as fast as the CLIs answer, the lock's owners, the watchers and the
+//     provider's fences;
 //   - by watches, the Machine, its instances and grants, in central and in
 //     cell-a.
-func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, oldMap harness.RBDMapping) *moveWatch {
+func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string) *moveWatch {
 	t.Helper()
 	w := watchGuests(t, vmL, machineUID, srcUID)
 	stop := w.ctx.Done()
 	w.disk.volume = volume
 	w.disk.start(&w.wg, stop)
-	loop(&w.wg, stop, 50*time.Millisecond, func() {
-		if !w.blocklistedAt.IsZero() {
-			return
-		}
-		if out, err := harness.Ceph(w.ctx, "osd", "blocklist", "ls"); err == nil && strings.Contains(out, oldMap.ClientAddr) {
-			w.blocklistedAt = time.Now()
-		}
-	})
 	loop(&w.wg, stop, 500*time.Millisecond, func() {
 		if seen, err := handoffFences(oldAtt); err == nil && len(seen) > len(w.fences) {
 			w.fences = seen
@@ -757,7 +762,7 @@ func (w *moveWatch) finish(rec *moveRecord) {
 		slices.SortStableFunc(w.events, func(a, b moveEvent) int { return a.At.Compare(b.At) })
 		rec.Events = w.events
 		rec.Mappings, rec.Writable, rec.LockOwners, rec.Watchers = w.disk.mappings, w.disk.writable, w.disk.owners, w.disk.watchers
-		rec.SourceBlocklistedAt, rec.HandoffFences = w.blocklistedAt, w.fences
+		rec.HandoffFences = w.fences
 		rec.SourceSamples, rec.TargetSamples = len(w.source), len(w.target)
 		rec.SourceRan, rec.TargetRan = harness.Executing(w.source, w.origin), harness.Executing(w.target, w.origin)
 		for i := 1; i < len(w.looked); i++ {

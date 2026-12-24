@@ -4,9 +4,6 @@
 package harness
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -78,17 +75,4 @@ func psiTotal(psi string) float64 {
 	_, s, _ := strings.Cut(line, "total=")
 	n, _ := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	return n
-}
-
-// Blocklist are the entries on Ceph's OSD blocklist.
-func Blocklist(ctx context.Context) ([]bench.BlocklistEntry, error) {
-	out, err := Ceph(ctx, "osd", "blocklist", "ls", "--format", "json")
-	if err != nil {
-		return nil, err
-	}
-	var entries []bench.BlocklistEntry
-	if err := json.Unmarshal([]byte(out), &entries); err != nil {
-		return nil, fmt.Errorf("osd blocklist ls: %w: %q", err, out)
-	}
-	return entries, nil
 }

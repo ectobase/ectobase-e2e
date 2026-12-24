@@ -200,11 +200,11 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		}
 		uids[d], atts[d] = v.Metadata.UID, readyGrant(t, volumes[d])
 	}
-	before, err := harness.Blocklist(ctx)
+	before, err := harness.ReadOSDMap(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.BlocklistBefore = len(before)
+	r.BlocklistBefore = len(before.Blocklist)
 
 	id := uint64(time.Now().UnixNano())
 	run(t, src, fmt.Sprintf("e2e-guest load %x %s %s", id, c.load, strings.Join(devices, " ")), time.Minute)
@@ -257,14 +257,15 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		return harness.IsNotFound(err), fmt.Sprintf("its MachineInstance: %v", err)
 	})
 	r.Timeline[bench.StepSourceGone] = time.Now()
-	after, err := harness.Blocklist(ctx)
+	maps, err := harness.OSDMapsSince(ctx, before)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.BlocklistAfter = len(after)
-	for _, e := range after {
-		if !slices.ContainsFunc(before, func(o bench.BlocklistEntry) bool { return o.Addr == e.Addr }) {
-			r.BlocklistAdded = append(r.BlocklistAdded, e)
+	r.BlocklistAfter = len(maps[len(maps)-1].Blocklist)
+	r.Blocklisted = harness.Blocklisted(maps)
+	for _, c := range r.Blocklisted {
+		if c.Removed.IsZero() {
+			r.BlocklistAdded = append(r.BlocklistAdded, c.BlocklistEntry)
 		}
 	}
 	for _, d := range devices {

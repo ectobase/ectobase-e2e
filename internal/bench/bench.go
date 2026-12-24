@@ -65,6 +65,9 @@ type Run struct {
 	BlocklistBefore int              `json:"blocklistBefore"`
 	BlocklistAfter  int              `json:"blocklistAfter"`
 	BlocklistAdded  []BlocklistEntry `json:"blocklistAdded"`
+	// Blocklisted are the clients the migration put on the blocklist at any
+	// time, by Ceph's OSD maps.
+	Blocklisted []BlocklistedClient `json:"blocklisted"`
 	// Obligations are the provider's fence obligations of the source's
 	// attachments that were left.
 	Obligations int `json:"obligations"`
@@ -87,10 +90,18 @@ type Writes struct {
 	PerSecond  float64 `json:"perSecond"`
 }
 
-// BlocklistEntry is one of Ceph's `osd blocklist ls`.
+// BlocklistEntry is one of Ceph's OSD blocklist.
 type BlocklistEntry struct {
 	Addr  string `json:"addr"`
 	Until string `json:"until"`
+}
+
+// BlocklistedClient is an entry with the times of the first OSD map that has
+// it and of the first one after that has it no more (zero: none yet).
+type BlocklistedClient struct {
+	BlocklistEntry
+	From    time.Time `json:"from"`
+	Removed time.Time `json:"removed"`
 }
 
 // HostLoad is the machine's load from the request to Succeeded.
@@ -273,21 +284,21 @@ func Report(out io.Writer, runs []Run) {
 	names, by := byCase(runs)
 	for _, name := range names {
 		rs := by[name]
-		var acked, lost, added, obligations, failed int
+		var acked, lost, added, listed, obligations, failed int
 		perRun := map[int]int{}
 		for _, r := range rs {
 			for _, w := range r.Writes {
 				acked, lost = acked+w.Acked, lost+w.Lost
 			}
-			added += len(r.BlocklistAdded)
+			added, listed = added+len(r.BlocklistAdded), listed+len(r.Blocklisted)
 			perRun[len(r.BlocklistAdded)]++
 			obligations += r.Obligations
 			if len(r.Problems) > 0 {
 				failed++
 			}
 		}
-		_, _ = fmt.Fprintf(out, "%s: %d migrations, %d with problems; %d acknowledged writes, %d lost; %d blocklist entries left (entries per migration: %v), %d fence obligations left\n",
-			name, len(rs), failed, acked, lost, added, perRun, obligations)
+		_, _ = fmt.Fprintf(out, "%s: %d migrations, %d with problems; %d acknowledged writes, %d lost; %d clients blocklisted, %d entries left (left per migration: %v), %d fence obligations left\n",
+			name, len(rs), failed, acked, lost, listed, added, perRun, obligations)
 		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', tabwriter.AlignRight)
 		_, _ = fmt.Fprintln(w, "ms\tn\tmedian\t95 % CI\tp95\t95 % CI\tmin\tmax\tsd\t")
 		row := func(what string, xs []float64) {
