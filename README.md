@@ -105,12 +105,12 @@ The scenarios run in order on one environment (`TestE2E` in
 10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
     nothing else): the Fence and recovery, and a leftover VM that is cut off:
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
-    disk's clients and not the host. The host comes back by itself, under
-    another generation, lets go of what it had, and takes Machines again; which
+    disk's clients and not the host. The host comes back by itself, lets go of
+    the VM that was recovered elsewhere, and takes Machines again; which
     fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`.
     A Machine on the hosts' bridge, which nothing can cut off, waits for the lost
-    host (`HostFencingUnavailable`): no other host runs a unit of it. It runs again
-    once the host is back;
+    host (`HostFencingUnavailable`): no other host runs a unit of it. Once the host
+    is back, the same guest runs on;
 11. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b

@@ -33,12 +33,12 @@ import (
 //     recovered side.
 //
 // Once the partition heals, the host comes back by itself (hostReturns): its
-// computelet removes the leftover and takes another host generation.
+// computelet removes the leftover, and nothing else.
 // artifacts/record/host-loss.json records what the leftover could still do.
 //
 // A Machine on the hosts' bridge is on the lost host too (vmBr). Nothing can cut
 // that host off the bridge, so the Machine waits for it and starts nowhere else
-// (waitsForItsHost), and runs again once the host is back. It has no disk, so the
+// (waitsForItsHost). Once the host is back, the same guest runs on. It has no disk, so the
 // checks of mappings and of Ceph's blocklist are vm-a's and vm-b's alone, and it is
 // deleted before the scenario ends.
 func testHostLoss(t *testing.T) {
@@ -49,6 +49,7 @@ func testHostLoss(t *testing.T) {
 	}
 	br := bridgeMachineOn(t, lost)
 	brVM := guest(t, vmBr)
+	brBoot := bootID(t, brVM)
 	old := guest(t, vmA)
 	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
 	gB := guest(t, vmB)
@@ -93,19 +94,25 @@ func testHostLoss(t *testing.T) {
 		return err == nil, out, err
 	})
 	hostReturns(t, lost, generation)
-	instanceGone(t, lost, old.ID, time.Minute)
-	noMappingsOf(t, lost)
+	instanceGone(t, lost, old.ID, 5*time.Minute)
 	waitMappings(t, 2)
+	noMappingsOf(t, lost)
 	rec.Obligations = obligationsLeft(t, oldAtt)
 
-	// The host ended its VMs, as vm-a was recovered from it. So the Machine starts
-	// again, on either host of cell-a, and by itself.
-	instanceGone(t, lost, brVM.ID, time.Minute)
-	waitMachine(t, vmBr, 5*time.Minute, vmBr+" to run again once its host is back", func(m harness.Machine) (bool, error) {
-		ok, _ := running(cellHosts(t, harness.CellA.Name)...)(m)
-		return ok && m.Status.Epoch > br.Status.Epoch, nil
+	// The host lets go of vm-a alone, which was recovered elsewhere. vm-br was not: its
+	// guest runs on, and nothing starts it anew.
+	waitMachine(t, vmBr, 5*time.Minute, vmBr+" to be in order once its host is back", func(m harness.Machine) (bool, error) {
+		if m.Status.Epoch != br.Status.Epoch {
+			return false, fmt.Errorf("it went from epoch %d to %d, and nobody recovered it", br.Status.Epoch, m.Status.Epoch)
+		}
+		ok, _ := running(lost)(m)
+		c := harness.ConditionOf(m.Status.Conditions, "Recovery")
+		return ok && (c == nil || c.Reason != "HostFencingUnavailable"), nil
 	})
 	again := guest(t, vmBr)
+	if boot := bootID(t, again); again.ID != brVM.ID || boot != brBoot {
+		t.Errorf("%s runs as instance %s with boot ID %s, want the one from before the loss: %s with %s", vmBr, again.ID, boot, brVM.ID, brBoot)
+	}
 	oneExecution(t, vmBr, again, vmUnits(t, again.Node, again.ID))
 	deleteMachines(t, vmBr)
 	kubectl(t, "-n", ns, "delete", harness.ResBridgeNetwork, lan, "--wait=false")
@@ -489,14 +496,14 @@ func hostGeneration(t *testing.T, host string) string {
 
 // hostReturns waits until the Lost host is back in service, which it does by
 // itself once it reaches its cell (core docs/deployment.md, "A host that comes
-// back"): its computelet lets go of everything it had under the generation lost,
-// which the Fence ended, and takes another; then the hostwatch takes Lost off the
-// Host and the marker off its Lease. Nobody restarts or clears anything. From then
-// on the host takes Machines again.
-func hostReturns(t *testing.T, host, lost string) {
+// back"): the hostwatch takes Lost off the Host and the marker off its Lease. The host
+// did not restart, so it works on under its generation. Nobody restarts or clears
+// anything. It takes Machines again once it let go of those that were recovered
+// elsewhere.
+func hostReturns(t *testing.T, host, generation string) {
 	t.Helper()
 	c := cellOf(t, host)
-	eventually(t, 10*time.Minute, "the Host "+host+" back: Ready, not Lost, under another generation", func() (bool, string, error) {
+	eventually(t, 10*time.Minute, "the Host "+host+" back: Ready, not Lost, under its generation", func() (bool, string, error) {
 		var h harness.Host
 		if err := env.CellGet(ctx, c, &h, harness.ResHost, host); err != nil {
 			return false, "", err
@@ -507,7 +514,7 @@ func hostReturns(t *testing.T, host, lost string) {
 		}
 		was, marker := harness.ConditionOf(h.Status.Conditions, "Lost"), l.Metadata.Annotations[lostMarker]
 		return harness.IsTrue(h.Status.Conditions, "Ready") && was != nil && was.Status == "False" && was.Reason == "HostReturned" &&
-				marker == "" && h.Status.HostGeneration.Name != lost,
-			fmt.Sprintf("generation %s (lost %s), marker %q, %+v", h.Status.HostGeneration.Name, lost, marker, h.Status.Conditions), nil
+				marker == "" && h.Status.HostGeneration.Name == generation,
+			fmt.Sprintf("generation %s (before the loss %s), marker %q, %+v", h.Status.HostGeneration.Name, generation, marker, h.Status.Conditions), nil
 	})
 }
