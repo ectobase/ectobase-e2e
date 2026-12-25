@@ -185,7 +185,7 @@ func (r *heldSourceRecord) checkCutOff(t *testing.T, cutOff time.Time) {
 	for _, st := range r.Writable.States {
 		others := slices.DeleteFunc(slices.Clone(st.Clients), func(c string) bool { return c == old })
 		if len(others) > 1 {
-			t.Errorf("two writable mappings besides the source's: %+v", st)
+			t.Errorf("two writable mappings besides the source's: %+v; the volume's clients: %v", st, r.Clients)
 		}
 		if len(others) > 0 && st.First.Before(cutOff) {
 			t.Errorf("the target's mapping was writable at %v, the first OSD map that blocklists the source's client %s is of %v", st.First, r.SourceMapping.ClientAddr, cutOff)

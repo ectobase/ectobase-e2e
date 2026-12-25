@@ -247,6 +247,8 @@ type diskWatch struct {
 	// mappings are every mapping's clients, writable those whose mapping
 	// takes writes.
 	mappings, writable, owners, watchers harness.HolderStates
+	// clients is what each of the mappings' clients was.
+	clients harness.MappingStates
 	// device is attachment while it has its device-mapper device, over which
 	// its guest writes.
 	device harness.HolderStates
@@ -258,15 +260,12 @@ func (d *diskWatch) start(wg *sync.WaitGroup, stop <-chan struct{}) {
 	loop(wg, stop, 10*time.Millisecond, func() {
 		at := time.Now()
 		ms, err := mappingsOf(d.volume)
-		var clients, writable []string
+		var clients []string
 		for _, m := range ms {
 			clients = append(clients, m.ClientID)
-			if !m.ReadOnly {
-				writable = append(writable, m.ClientID)
-			}
 		}
 		d.mappings.Add(at, clients, err)
-		d.writable.Add(at, writable, err)
+		d.writable.Add(at, d.clients.Writable(at, ms), err)
 		if d.attachment == "" {
 			return
 		}

@@ -4,11 +4,13 @@
 package harness
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStaleClusters(t *testing.T) {
@@ -96,12 +98,59 @@ func TestListRBDMappings(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].ID != "2" || got[1].ID != "10" {
 		t.Fatalf("ListRBDMappings = %+v, %v; want ids 2 and 10, in order", got, err)
 	}
-	if got[1] != (RBDMapping{ID: "10", Pool: "ectobase", Namespace: "v-abc", Image: "img", ClientID: "client410", ClientAddr: "172.18.0.4:0/3178886610"}) {
+	if got[1] != (RBDMapping{ID: "10", Pool: "ectobase", Namespace: "v-abc", Image: "img", ClientID: "client410", ClientAddr: "172.18.0.4:0/3178886610", NoDevice: true}) {
 		t.Errorf("mapping 10 = %+v", got[1])
 	}
 	suite := SuiteMappings(got)
 	if len(suite) != 1 || suite[0].ID != "10" {
 		t.Errorf("SuiteMappings = %+v, want only id 10 (pool %s)", suite, CephPool)
+	}
+}
+
+// A live migration's target unmaps its read-only mapping once it has the
+// writable one. The block device goes first: that sample is no second writer.
+func TestWritableWithoutDevice(t *testing.T) {
+	sysfs := t.TempDir()
+	add := func(id, client, ro string) {
+		for path, content := range map[string]string{"bus/rbd/devices/" + id + "/client_id": client, "block/rbd" + id + "/ro": ro} {
+			p := filepath.Join(sysfs, path)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(content+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	remove := func(id string) {
+		if err := os.RemoveAll(filepath.Join(sysfs, "block", "rbd"+id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s MappingStates
+	at := time.Date(2026, 12, 25, 6, 0, 0, 0, time.UTC)
+	check := func(what string, want ...string) {
+		t.Helper()
+		ms, err := ListRBDMappings(sysfs)
+		at = at.Add(10 * time.Millisecond)
+		if got := s.Writable(at, ms); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: the clients that write are %v (%v), want %v", what, got, err, want)
+		}
+	}
+	add("0", "client1", "0")
+	add("1", "client2", "1")
+	check("a source and a read-only target", "client1")
+	remove("0")
+	remove("1")
+	check("both are being unmapped", "client1")
+	add("2", "client3", "0")
+	remove("2")
+	check("a mapping never seen with a device", "client1", "client3")
+	const want = "[client1 () writable 06:00:00.010 to 06:00:00.010 client2 () read-only 06:00:00.010 to 06:00:00.010" +
+		" client1 () without a device 06:00:00.020 to 06:00:00.030 client2 () without a device 06:00:00.020 to 06:00:00.030" +
+		" client3 () without a device 06:00:00.030 to 06:00:00.030]"
+	if got := fmt.Sprintf("%v", s); got != want {
+		t.Errorf("the clients were %s, want %s", got, want)
 	}
 }
 

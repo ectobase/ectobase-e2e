@@ -359,6 +359,8 @@ type moveRecord struct {
 	// and its watchers, and whether the source had its device, each distinct
 	// state in the order it was seen.
 	Mappings, Writable, LockOwners, Watchers, SourceDevice harness.HolderStates
+	// Clients is what each mapping's client was: writable, read-only, without a device.
+	Clients harness.MappingStates
 	// SourceDeviceUntil is when the source's device was seen last,
 	// TargetWritableFrom when the target's writable mapping was seen first.
 	SourceDeviceUntil, TargetWritableFrom time.Time
@@ -479,7 +481,9 @@ func (r *moveRecord) checkWriters(t *testing.T) {
 	if s := r.Mappings; s.Samples == 0 || len(s.States) < 2 {
 		t.Errorf("the volume's mappings: %d samples, states %+v (last error: %s); the handoff was not seen", s.Samples, s.States, s.LastError)
 	}
-	succeeds(t, "writable mappings", r.Writable, r.SourceMapping, r.TargetMapping, true)
+	for _, wrong := range r.Writable.Succession(r.SourceMapping.ClientID, r.TargetMapping.ClientID, true) {
+		t.Errorf("the volume's writable mappings: %s; its clients: %v", wrong, r.Clients)
+	}
 	succeeds(t, "lock owners", r.LockOwners, r.SourceMapping, r.TargetMapping, true)
 	succeeds(t, "watchers", r.Watchers, r.SourceMapping, r.TargetMapping, false)
 	r.TargetWritableFrom, _ = r.Writable.Seen(r.TargetMapping.ClientID)
@@ -764,7 +768,7 @@ func (w *moveWatch) finish(rec *moveRecord) {
 		slices.SortStableFunc(w.events, func(a, b moveEvent) int { return a.At.Compare(b.At) })
 		rec.Events = w.events
 		rec.Mappings, rec.Writable, rec.LockOwners, rec.Watchers = w.disk.mappings, w.disk.writable, w.disk.owners, w.disk.watchers
-		rec.SourceDevice = w.disk.device
+		rec.SourceDevice, rec.Clients = w.disk.device, w.disk.clients
 		rec.SourceSamples, rec.TargetSamples = len(w.source), len(w.target)
 		rec.SourceRan, rec.TargetRan = harness.Executing(w.source, w.origin), harness.Executing(w.target, w.origin)
 		for i := 1; i < len(w.looked); i++ {

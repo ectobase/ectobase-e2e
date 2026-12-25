@@ -5,6 +5,7 @@ package harness
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/netip"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // StaleClusters returns the names among `kind get clusters`' lines that
@@ -95,6 +97,60 @@ type RBDMapping struct {
 	// ReadOnly: the mapping takes no write (a migration target's until its
 	// promotion).
 	ReadOnly bool
+	// NoDevice: the mapping has no block device, so ReadOnly is not known. The
+	// kernel adds the device after the mapping and removes it before.
+	NoDevice bool
+}
+
+// MappingState is what a client's mapping was from First to Last: "writable",
+// "read-only" or "without a device".
+type MappingState struct {
+	Client, Addr, State string
+	First, Last         time.Time
+}
+
+func (s MappingState) String() string {
+	const clock = "15:04:05.000"
+	return fmt.Sprintf("%s (%s) %s %s to %s", s.Client, s.Addr, s.State, s.First.Format(clock), s.Last.Format(clock))
+}
+
+// MappingStates are what the clients of a volume's mappings were over many samples.
+type MappingStates []MappingState
+
+// Writable takes the sample ms of at, and returns the clients of those mappings
+// that take writes. One without a block device counts as what it was last seen to
+// be, and as one that does if it never was.
+func (s *MappingStates) Writable(at time.Time, ms []RBDMapping) []string {
+	var out []string
+	for _, m := range ms {
+		state := "writable"
+		if m.NoDevice {
+			state = "without a device"
+		} else if m.ReadOnly {
+			state = "read-only"
+		}
+		last, readOnly := -1, false
+		for i, was := range *s {
+			if was.Client == m.ClientID {
+				last = i
+				if was.State != "without a device" {
+					readOnly = was.State == "read-only"
+				}
+			}
+		}
+		if last >= 0 && (*s)[last].State == state {
+			(*s)[last].Last = at
+		} else {
+			*s = append(*s, MappingState{Client: m.ClientID, Addr: m.ClientAddr, State: state, First: at, Last: at})
+		}
+		if !m.NoDevice {
+			readOnly = m.ReadOnly
+		}
+		if !readOnly {
+			out = append(out, m.ClientID)
+		}
+	}
+	return out
 }
 
 // BlockEntry is the entry on Ceph's blocklist that cuts off every client of m's
@@ -130,7 +186,8 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 	var out []RBDMapping
 	for _, e := range entries {
 		id := e.Name()
-		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr"), ReadOnly: readOnlyRBD(sysfs, id)})
+		ro, known := readOnlyRBD(sysfs, id)
+		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr"), ReadOnly: ro, NoDevice: !known})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, _ := strconv.Atoi(out[i].ID)
@@ -141,10 +198,10 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 }
 
 // readOnlyRBD reports whether the block device of the krbd mapping id is
-// read-only.
-func readOnlyRBD(sysfs, id string) bool {
+// read-only; known is false if there is no such device.
+func readOnlyRBD(sysfs, id string) (ro, known bool) {
 	b, err := os.ReadFile(filepath.Join(sysfs, "block", "rbd"+id, "ro"))
-	return err == nil && strings.TrimSpace(string(b)) == "1"
+	return err == nil && strings.TrimSpace(string(b)) == "1", err == nil
 }
 
 // SuiteMappings are the mappings of the suite's Ceph pool.
