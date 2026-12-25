@@ -672,7 +672,7 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 			}
 			r.AttemptID = mig.AttemptID
 		}
-		if c := harness.ConditionOf(e.Conditions, "Migration"); e.Machine != nil && c != nil && c.Reason == "Succeeded" && r.DurationSeconds == 0 {
+		if c := harness.ConditionOf(e.Conditions, "Migration"); e.Machine != nil && c != nil && c.Message == want && r.DurationSeconds == 0 {
 			r.DurationSeconds = e.At.Sub(r.RequestedAt).Seconds()
 		}
 		switch {
@@ -686,6 +686,9 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 			promotedVol = promotedVol || e.PromotedEpoch == r.TargetEpoch
 			released = released || (e.Handover != nil && *e.Handover == volumeHandover{Source: "Released", Complete: true})
 		}
+	}
+	if r.DurationSeconds <= 0 {
+		t.Errorf("the move took %.3f s from the request until central said %q", r.DurationSeconds, want)
 	}
 	if !slices.Equal(r.Phases, []string{"Preparing", "Migrating", "SwitchingOver"}) {
 		t.Errorf("the attempt's phases were %v", r.Phases)
