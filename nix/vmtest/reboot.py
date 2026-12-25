@@ -505,7 +505,7 @@ with subtest("case 3: as case 2, for a Machine that its cell recovers"):
     assert machine("vm-d")["status"]["epoch"] == m["status"]["epoch"], "central gave vm-d a new range of epochs: the cell did not recover it"
     grant = get(f"-n {NS} volumeattachments.runtime.ectobase.dev {lost.objects}.root", cell=True)
     print(f"RESULT case 3: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user {lost.user};"
-          f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'status': grant.get('status')}}", flush=True)
+          f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'conditions': grant['status'].get('conditions')}}", flush=True)
 
 with subtest("case 3: the host comes back, and its word ends the lost run's user"):
     comes_back("case 3", generation)
