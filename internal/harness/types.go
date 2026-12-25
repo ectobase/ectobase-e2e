@@ -148,7 +148,6 @@ type Host struct {
 	} `json:"spec"`
 	Status struct {
 		Addresses []string `json:"addresses"`
-		LostAt    string   `json:"lostAt"`
 		// HostGeneration names the present stretch of the host's work.
 		HostGeneration struct {
 			Name string `json:"name"`

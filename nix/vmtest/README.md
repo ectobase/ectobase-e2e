@@ -53,6 +53,7 @@ After every crash:
   host is back and let go of it. So no user may be left some minutes later (case 3 has
   no exception), and no Fence either. The block stays.
 - *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
+  evpn's records go too, also that of the delegated Machine.
 - *The network.* The VM keeps its address, and a VM that never stopped reaches it.
 
 The `RESULT` lines have the times: crash, host back, VM back, and when a host

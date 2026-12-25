@@ -9,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
 // dataVolume is the empty Volume this scenario adds to vm-a.
@@ -16,6 +18,7 @@ const dataVolume = vmA + "-data"
 
 // testOfflineMigration (spec §4.3 and §8.1). vm-a and vm-b share a cell-a
 // host (colocate, at the start of the drain).
+//  0. An operator reschedules vm-a, and it is brought back (rescheduled).
 //  1. An empty data Volume is added to the running vm-a. Its grant is
 //     Ready and it is staged on vm-a's host (a third mapping there), but
 //     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
@@ -32,6 +35,7 @@ const dataVolume = vmA + "-data"
 //
 // Afterwards vm-a and vm-b are on different hosts again.
 func testOfflineMigration(t *testing.T) {
+	rescheduled(t)
 	a, b := machine(t, vmA), machine(t, vmB)
 	from := a.Status.Host
 	if b.Status.Host != from {
@@ -116,4 +120,44 @@ func testOfflineMigration(t *testing.T) {
 	}
 	deleteVolume(t, dataVolume)
 	nothingFenced(t, osdMap, vmA, m.Status.Epoch, "the hot-unplug")
+}
+
+// rescheduled asks for a new place for vm-a without naming one (core
+// docs/operations.md, "A new place for Machines"). Its host works, so this is a
+// planned move: one epoch, the same IP, MAC and data on any other host, of either
+// cell, and nobody is cut off. Then vm-a moves back next to vm-b, with the
+// annotation still on it: a value asks once.
+func rescheduled(t *testing.T) {
+	t.Helper()
+	before, osdMap := machine(t, vmA), osdMapNow(t)
+	hosts := slices.DeleteFunc(harness.AllHosts(), func(h string) bool { return h == before.Status.Host })
+	arrived := func(m harness.Machine, from harness.Machine, old harness.Guest) {
+		t.Helper()
+		if m.Status.Epoch != from.Status.Epoch+1 {
+			t.Errorf("vm-a went from epoch %d to %d; an offline move takes one", from.Status.Epoch, m.Status.Epoch)
+		}
+		g := guest(t, vmA)
+		if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
+			t.Errorf("on %s vm-a has %s and %s, want %s and %s", m.Status.Host, ip, mac, s.ipA, s.macA)
+		}
+		if got := readData(t, g); got != s.dataHash {
+			t.Errorf("on %s vm-a's data area hashes to %s, want %s", m.Status.Host, got, s.dataHash)
+		}
+		ping(t, guest(t, vmB), s.ipA)
+		instanceGone(t, from.Status.Host, old.ID, 5*time.Minute)
+		nothingFenced(t, osdMap, vmA, from.Status.Epoch, "vm-a's move to "+m.Status.Host)
+	}
+
+	old := guest(t, vmA)
+	asked := time.Now()
+	patch(t, vmA, map[string]any{"metadata": map[string]any{"annotations": map[string]any{"compute.ectobase.dev/reschedule": "e2e"}}})
+	m := waitMigrated(t, vmA, before.Status.Epoch, hosts...)
+	t.Logf("rescheduled, vm-a went from %s to %s in %.0f s", before.Status.Host, m.Status.Host, time.Since(asked).Seconds())
+	arrived(m, before, old)
+
+	b := machine(t, vmB).Status.Host
+	old = guest(t, vmA)
+	requestMigration(t, vmA, m.Status.Epoch, "Offline", b, cellOf(t, b).Name)
+	arrived(waitMigrated(t, vmA, m.Status.Epoch, b), m, old)
+	waitMappings(t, 2)
 }

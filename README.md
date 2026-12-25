@@ -73,9 +73,10 @@ The scenarios run in order on one environment (`TestE2E` in
 4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
    a Machine offline. Neither leaves a Fence or an entry on Ceph's blocklist,
    as no planned move, crash of a VM or deletion does;
-5. OfflineMigration, with a data volume added while the VM runs (staged,
-   not plugged: there is no hot-plug yet), present after the move, then
-   hot-unplugged;
+5. OfflineMigration: vm-a is rescheduled (`compute.ectobase.dev/reschedule`), which
+   moves it to any other host of either cell, and brought back; then it moves
+   with a data volume added while the VM runs (staged, not plugged: there is no
+   hot-plug yet), present after the move, then hot-unplugged;
 6. SameHostRecovery: the VMM of a Machine on cell-b, whose one host is the
    only place it can go, is killed; the host lets go of the dead epoch, whose
    krbd mapping outlived the VMM, and only then is the next one granted on
@@ -85,8 +86,7 @@ The scenarios run in order on one environment (`TestE2E` in
 7. BridgeNetwork: a Machine on the host's bridge gets a DHCP address there
    and reaches the bridge; one with an evpn and a bridge interface uses
    both; their taps go with them. The class requires host fencing, which the
-   bridge provider does not have. So a Machine would wait for its lost host
-   (`HostFencingUnavailable`); the scenario loses none;
+   bridge provider does not have: HostLoss shows what follows;
 8. ProviderIndependence: an outage of one provider blocks exactly the
    fresh Machines that need it. Ceph cut off its volumeprovider, the evpn
    agents gone from the hosts, each against four Machines (diskless without
@@ -107,7 +107,10 @@ The scenarios run in order on one environment (`TestE2E` in
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
     disk's clients and not the host. The host comes back by itself, under
     another generation, lets go of what it had, and takes Machines again; which
-    fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`;
+    fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`.
+    A Machine on the hosts' bridge, which nothing can cut off, waits for the lost
+    host (`HostFencingUnavailable`): no other host runs a unit of it. It runs again
+    once the host is back;
 11. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b
@@ -120,7 +123,7 @@ The scenarios run in order on one environment (`TestE2E` in
     and a readmission gives cell-b its authority back and the pinned Machine
     runs there;
 12. Cleanup: no leaked holders, in central, the cells' allocation records,
-    Ceph and the hosts.
+    evpn's records, Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.

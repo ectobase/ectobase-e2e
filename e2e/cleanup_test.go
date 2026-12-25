@@ -24,14 +24,16 @@ import (
 //   - no krbd mapping of the suite's pool is left;
 //   - no VM unit or tap is left on any host;
 //   - Ceph holds no volume namespace and no client.ecto* user (attachment
-//     or import), including the data volumes' of Tasks 17 and 17a.
+//     or import), including the data volumes' of Tasks 17 and 17a;
+//   - evpn's controller holds no FabricSubject. It deletes those of gone Machines
+//     by itself, at an interval (--collect-interval, a minute by default).
 //
 // It only observes: it deletes the tenant's objects and waits for their
 // release, and never cleans up anything itself. Down runs after it, so
 // Down's forced cleanup cannot hide a leak this check would see.
 //
-// evpn's FabricSubjects are not checked: its controller deletes those of gone
-// Machines at an interval of its own (provider-evpn docs/operations.md).
+// No Machine of the suite is delegated to its cell; the record of one that was is
+// the reboot test's (nix/vmtest).
 func testCleanup(t *testing.T) { cleanup(t, vmA, vmB, vmD) }
 
 // cleanup is testCleanup for the given Machines and their boot Volumes.
@@ -86,6 +88,17 @@ func cleanup(t *testing.T, machines ...string) {
 	for _, w := range harness.AllHosts() {
 		hostIsEmpty(t, w)
 	}
+	eventually(t, 5*time.Minute, "evpn to hold no FabricSubject", func() (bool, string, error) {
+		var l harness.List[harness.Object]
+		if err := env.Get(ctx, &l, "-A", harness.ResFabricSubject); err != nil {
+			return false, "", err
+		}
+		var left []string
+		for _, o := range l.Items {
+			left = append(left, o.Metadata.Name)
+		}
+		return len(left) == 0, fmt.Sprint(left), nil
+	})
 	eventually(t, 5*time.Minute, "Ceph to hold no volume namespace and no client.ecto* user", func() (bool, string, error) {
 		nsOut, err := harness.RBD(ctx, "namespace", "ls", harness.CephPool, "--format", "json")
 		if err != nil {

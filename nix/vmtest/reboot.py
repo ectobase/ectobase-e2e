@@ -526,6 +526,8 @@ with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
         wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
         for name in hosts:
             wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+    with noted("the end: evpn has no record of a gone Machine, vm-d's included, which was delegated"):
+        wait("evpn's records to go", 300, lambda: not items("-A fabricsubjects.evpn.ectobase.dev"))
     list_left("after the VMs are deleted")
     assert not users(), f"Ceph still has the users {[u['entity'] for u in users()]}"
     entries, _ = blocked()
