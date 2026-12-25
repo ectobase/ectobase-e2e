@@ -20,8 +20,8 @@ const (
 type Image struct {
 	// Attr is the flake output (a docker-archive, gzipped).
 	Attr string
-	// Repo is its repository's key in Env.Tags: ectobase, ceph, ch, evpn,
-	// bridge, or e2e (this repository's).
+	// Repo is its repository's key in Env.Tags: ectobase, ceph, ch, evpn
+	// or e2e (this repository's).
 	Repo string
 	// Where is where it runs.
 	Where Placement
@@ -45,8 +45,6 @@ var Images = []Image{
 	{"image-ectobase-evpn-controller", "evpn", Infra},
 	{"image-ectobase-evpn-rr", "evpn", Infra},
 	{"image-ectobase-evpn-node", "evpn", Hosts},
-	{"image-ectobase-bridge-controller", "bridge", Infra},
-	{"image-ectobase-bridge-node", "bridge", Hosts},
 	{"image-e2e-hostkit", "e2e", Infra},
 }
 

@@ -35,21 +35,12 @@ import (
 // Once the partition heals, the host comes back by itself (hostReturns): its
 // computelet removes the leftover, and nothing else.
 // artifacts/record/host-loss.json records what the leftover could still do.
-//
-// A Machine on the hosts' bridge is on the lost host too (vmBr). Nothing can cut
-// that host off the bridge, so the Machine waits for it and starts nowhere else
-// (waitsForItsHost). Once the host is back, the same guest runs on. It has no disk, so the
-// checks of mappings and of Ceph's blocklist are vm-a's and vm-b's alone, and it is
-// deleted before the scenario ends.
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
 	if lost == peer {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
-	br := bridgeMachineOn(t, lost)
-	brVM := guest(t, vmBr)
-	brRun := vmRun(t, brVM)
 	old := guest(t, vmA)
 	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
 	gB := guest(t, vmB)
@@ -77,7 +68,6 @@ func testHostLoss(t *testing.T) {
 		t.Errorf("after the recovery vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 	ping(t, gB, s.ipA)
-	waitsForItsHost(t, br, brVM, g, gB)
 
 	// The leftover: alive, unable to reach vm-b and to write the disk. The
 	// record is written however the checks end.
@@ -86,7 +76,6 @@ func testHostLoss(t *testing.T) {
 	run(t, old, "echo alive", time.Minute)
 	leftoverIsCutOff(t, old, g, gB, lost, rec)
 	leftoverWrite(t, old, g, lost, rec)
-	waitsForItsHost(t, br, brVM, g, gB) // still, minutes later
 
 	heal()
 	eventually(t, time.Minute, lost+" to reach its cell-apiserver again", func() (bool, string, error) {
@@ -98,73 +87,6 @@ func testHostLoss(t *testing.T) {
 	waitMappings(t, 2)
 	noMappingsOf(t, lost)
 	rec.Obligations = obligationsLeft(t, oldAtt)
-
-	// The host lets go of vm-a alone, which was recovered elsewhere. vm-br was not: its
-	// guest runs on, and nothing starts it anew.
-	waitMachine(t, vmBr, 5*time.Minute, vmBr+" to be in order once its host is back", func(m harness.Machine) (bool, error) {
-		if m.Status.Epoch != br.Status.Epoch {
-			return false, fmt.Errorf("it went from epoch %d to %d, and nobody recovered it", br.Status.Epoch, m.Status.Epoch)
-		}
-		ok, _ := running(lost)(m)
-		c := harness.ConditionOf(m.Status.Conditions, "Recovery")
-		return ok && (c == nil || c.Reason != "HostFencingUnavailable"), nil
-	})
-	again := guest(t, vmBr)
-	if run := vmRun(t, again); again.ID != brVM.ID || run != brRun {
-		t.Errorf("%s runs as instance %s, started as %s, want the one from before the loss: %s, started as %s", vmBr, again.ID, run, brVM.ID, brRun)
-	}
-	oneExecution(t, vmBr, again, vmUnits(t, again.Node, again.ID))
-	deleteMachines(t, vmBr)
-	kubectl(t, "-n", ns, "delete", harness.ResBridgeNetwork, lan, "--wait=false")
-	instanceGone(t, again.Node, again.ID, time.Minute)
-}
-
-// vmBr is the Machine whose one interface is on the hosts' bridge.
-const vmBr = "vm-br"
-
-// bridgeMachineOn makes vmBr, without a disk, and has it run on host.
-func bridgeMachineOn(t *testing.T, host string) harness.Machine {
-	t.Helper()
-	apply(t, bridgeNetworkYAML()+"---\n"+machineManifest(vmBr, cellOf(t, host).Name, false, nic{harness.BridgeClass, lanRef}))
-	m := waitMachine(t, vmBr, 10*time.Minute, vmBr+" to run", running())
-	if m.Status.Host != host {
-		requestMigration(t, vmBr, m.Status.Epoch, "Offline", host, "")
-		m = waitMigrated(t, vmBr, m.Status.Epoch, host)
-	}
-	return m
-}
-
-// waitsForItsHost waits until m, whose host is lost and whose network cannot cut
-// that off, says so, and checks on the hosts that nobody started it elsewhere:
-// every other host runs units of others' VMs only, whatever central and the cell
-// say. Its own VM g runs on where it was, at the same epoch and without a Fence.
-func waitsForItsHost(t *testing.T, m harness.Machine, g harness.Guest, others ...harness.Guest) {
-	t.Helper()
-	name := m.Metadata.Name
-	waitMachine(t, name, 2*time.Minute, name+" to wait for its lost host", func(now harness.Machine) (bool, error) {
-		if now.Status.Epoch != m.Status.Epoch {
-			return false, fmt.Errorf("it went from epoch %d to %d while its host is lost", m.Status.Epoch, now.Status.Epoch)
-		}
-		c := harness.ConditionOf(now.Status.Conditions, "Recovery")
-		return c != nil && c.Status == "False" && c.Reason == "HostFencingUnavailable", nil
-	})
-	if f := fmt.Sprintf("%s.e%d", name, m.Status.Epoch); slices.Contains(fenceNames(t), f) {
-		t.Errorf("%s has the Fence %s; nobody ordered one, and nothing can enforce it on the bridge", name, f)
-	}
-	for _, h := range harness.AllHosts() {
-		units := vmUnits(t, h, "")
-		if h == g.Node {
-			if !slices.Contains(units, vmUnit(g.ID)) {
-				t.Errorf("%s runs %v, without %s's VM unit %s: only the cell's API is cut off", h, units, name, vmUnit(g.ID))
-			}
-			continue
-		}
-		for _, u := range units {
-			if !slices.ContainsFunc(others, func(o harness.Guest) bool { return strings.Contains(u, o.ID) }) {
-				t.Errorf("%s runs the unit %s of no known VM while %s waits for its lost host %s", h, u, name, g.Node)
-			}
-		}
-	}
 }
 
 // onlyBlocked fails unless what put the address of m's client on Ceph's blocklist

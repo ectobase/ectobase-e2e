@@ -13,17 +13,15 @@ ifeq ($(LOCAL),1)
 E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
 	--override-input provider-ceph git+file://$(WORKSPACE)/ectobase-provider-ceph \
 	--override-input provider-ch git+file://$(WORKSPACE)/ectobase-provider-cloud-hypervisor \
-	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn \
-	--override-input provider-bridge git+file://$(WORKSPACE)/ectobase-provider-bridge
+	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn
 endif
 # CORE_DIR=<path> builds core from that checkout (a linked worktree too)
-# instead of its pin, and CEPH_DIR, CH_DIR, EVPN_DIR and BRIDGE_DIR a
-# provider; the others keep theirs (or LOCAL=1's). For a revision that is on
+# instead of its pin, and CEPH_DIR, CH_DIR and EVPN_DIR a provider; the
+# others keep theirs (or LOCAL=1's). For a revision that is on
 # no remote branch yet.
 override_dir = $(if $($(1)),--override-input $(2) git+file://$(abspath $($(1))))
 E2E_NIX_FLAGS += $(call override_dir,CORE_DIR,ectobase) $(call override_dir,CEPH_DIR,provider-ceph) \
-	$(call override_dir,CH_DIR,provider-ch) $(call override_dir,EVPN_DIR,provider-evpn) \
-	$(call override_dir,BRIDGE_DIR,provider-bridge)
+	$(call override_dir,CH_DIR,provider-ch) $(call override_dir,EVPN_DIR,provider-evpn)
 export E2E_NIX_FLAGS
 
 # e2e-env is built into bin/ and exec'd, not go run: go run does not pass
@@ -194,7 +192,7 @@ e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts
 
 .PHONY: bump-inputs
 bump-inputs: ## Move the repositories' pins to their main branches' heads
-	nix flake update ectobase provider-ceph provider-ch provider-evpn provider-bridge
+	nix flake update ectobase provider-ceph provider-ch provider-evpn
 
 .PHONY: help
 help: ## List the targets

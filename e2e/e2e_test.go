@@ -26,7 +26,7 @@ func TestE2E(t *testing.T) {
 		{"DrainOffline", testDrainOffline},
 		{"OfflineMigration", testOfflineMigration},
 		{"SameHostRecovery", testSameHostRecovery},
-		{"BridgeNetwork", testBridgeNetwork},
+		{"TwoNetworks", testTwoNetworks},
 		{"ProviderIndependence", testProviderIndependence},
 		{"CentralLoss", testCentralLoss},
 		{"HostLoss", testHostLoss},

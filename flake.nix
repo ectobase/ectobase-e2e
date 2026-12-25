@@ -15,10 +15,9 @@
     provider-ceph.url = "github:ectobase/ectobase-provider-ceph";
     provider-ch.url = "github:ectobase/ectobase-provider-cloud-hypervisor";
     provider-evpn.url = "github:ectobase/ectobase-provider-evpn";
-    provider-bridge.url = "github:ectobase/ectobase-provider-bridge";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, provider-bridge, ... }:
+  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, ... }:
     # kind, KVM and the images are x86_64 Linux only.
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
@@ -27,7 +26,6 @@
         ceph = provider-ceph.packages.${system};
         ch = provider-ch.packages.${system};
         evpn = provider-evpn.packages.${system};
-        bridge = provider-bridge.packages.${system};
         # The suite's own images, tagged with this repository's revision.
         e2eImages = import ./nix/images.nix {
           inherit pkgs;
@@ -50,7 +48,6 @@
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
-          inherit (bridge) image-ectobase-bridge-controller image-ectobase-bridge-node;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe
           # it into docker load).
           inherit (ceph) ceph-test-image;
@@ -66,7 +63,6 @@
             { name = "ceph"; path = "${provider-ceph}/deploy/helm/ectobase-provider-ceph"; }
             { name = "ch"; path = "${provider-ch}/deploy/helm/ectobase-provider-cloud-hypervisor"; }
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }
-            { name = "bridge"; path = "${provider-bridge}/deploy/helm/ectobase-provider-bridge"; }
           ];
         };
 

@@ -43,7 +43,7 @@ func TestNames(t *testing.T) {
 // namespace is none of central's: two cells sharing one would collide on
 // the chart's fixed Secret names and the cluster-wide NodePort.
 func TestCellsAreDisjoint(t *testing.T) {
-	namespaces := map[string]bool{SystemNamespace: true, EvpnNamespace: true, BridgeNamespace: true, ProvidersNamespace: true, TenantNamespace: true, CellNamespace: true}
+	namespaces := map[string]bool{SystemNamespace: true, EvpnNamespace: true, ProvidersNamespace: true, TenantNamespace: true, CellNamespace: true}
 	ports := map[int]bool{}
 	hosts := map[string]bool{}
 	for _, c := range Cells {

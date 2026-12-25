@@ -23,8 +23,7 @@ import (
 // registered and Ready (waitCentralProviders). Each cell: the
 // cell-apiserver answers its authenticated
 // /readyz (cell-admin client), the Deployments of its namespace (each host's
-// computelet and cloud-hypervisor among them) are
-// Available, its DaemonSet (the bridge agent) rolled out, every host's
+// computelet and cloud-hypervisor among them) are Available, every host's
 // Host is Ready (read through the cell; its computelet reaches the machine
 // runtime), has every plugin and is reported Ready by every provider
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,
@@ -92,9 +91,6 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 	}
 	log.Printf("ready: %s's cell-apiserver answers /readyz (after %s)", c.Name, time.Since(start).Round(time.Second))
 	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "wait", "--for=condition=Available", "--timeout=5m", "deployment", "--all"); err != nil {
-		return err
-	}
-	if err := e.rolloutDaemonSets(ctx, c.Namespace); err != nil {
 		return err
 	}
 	for _, h := range c.Hosts {
@@ -180,7 +176,7 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 // SuiteNamespaces are the namespaces of the suite's pods: central's and
 // every cell's.
 func SuiteNamespaces() []string {
-	ns := []string{SystemNamespace, EvpnNamespace, BridgeNamespace, ProvidersNamespace}
+	ns := []string{SystemNamespace, EvpnNamespace, ProvidersNamespace}
 	for _, c := range Cells {
 		ns = append(ns, c.Namespace)
 	}

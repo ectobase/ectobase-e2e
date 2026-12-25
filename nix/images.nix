@@ -7,8 +7,6 @@
 #   image's (the NixOS module tree links into it). The harness runs it
 #   privileged to load modules, to force-unmap krbd mappings and, after a
 #   run with live migration, to remove device-mapper devices (dmsetup).
-#   Its dnsmasq is the DHCP server on each host's bridge; it looks its
-#   user, root, up in /etc/passwd.
 # - registry: CNCF distribution's registry, configured by the harness
 #   (/etc/registry/config.yml, mounted).
 { pkgs, rev }:
@@ -27,10 +25,6 @@ in
       for a in sh cat echo ls ip test sleep grep; do ln -s busybox opt/e2e/bin/$a; done
       cp ${kmod}/bin/kmod opt/e2e/bin/kmod
       ln -s kmod opt/e2e/bin/modprobe
-      ln -s ${pkgs.lib.getBin pkgs.dnsmasq}/bin/dnsmasq opt/e2e/bin/dnsmasq
-      mkdir etc
-      echo 'root:x:0:0::/:/opt/e2e/bin/sh' >etc/passwd
-      echo 'root:x:0:' >etc/group
     '';
     config = {
       Entrypoint = [ "/opt/e2e/bin/sh" ];

@@ -45,10 +45,9 @@ const (
 	// ContainerLabel labels every container the harness starts.
 	ContainerLabel = "dev.ectobase.e2e"
 	// The namespaces: central's (core, provider-ceph's release),
-	// provider-evpn's, provider-bridge's, the tenant's. Each cell has its own (Cell.Namespace).
+	// provider-evpn's, the tenant's. Each cell has its own (Cell.Namespace).
 	SystemNamespace = "ectobase-system"
 	EvpnNamespace   = "ectobase-evpn-system"
-	BridgeNamespace = "ectobase-bridge-system"
 	TenantNamespace = "e2e"
 	// ProvidersNamespace holds central's provider identities: the
 	// ServiceAccounts a VolumePool or NetworkPlugin registers by name and
@@ -70,7 +69,7 @@ const (
 	// hosts' DaemonSets, volumeplugins and computelets tolerate it.
 	HostLabel = "ectobase.dev/host"
 	// CellLabel labels each host with its cell's name: a cell's computelets
-	// and bridge agent select its own hosts by it.
+	// select its own hosts by it.
 	CellLabel = "ectobase.dev/cell"
 	// ConsolePath is where e2e-console is installed on every host.
 	ConsolePath = "/opt/e2e/bin/e2e-console"
@@ -86,11 +85,6 @@ const (
 	NetworkClass       = "evpn"
 	PinnedNetworkClass = "evpn-pinned"
 	NetworkPlugin      = "evpn.ectobase.dev"
-	// BridgeClass is the NetworkAttachmentClass of an interface on the
-	// hosts' own bridge (bridge.go); BridgePlugin its plugin,
-	// provider-bridge's.
-	BridgeClass  = "bridge"
-	BridgePlugin = "bridge.ectobase.dev"
 )
 
 // CentralServer is central's kube-apiserver URL as the cells reach it

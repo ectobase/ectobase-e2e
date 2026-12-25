@@ -28,9 +28,7 @@ func TestIsEctobaseLink(t *testing.T) {
 		"br-10000":         true,
 		"vx-10000":         true,
 		"ecto0123456789a":  true,
-		"ebt0123456789ab":  true,
-		"ebt0123456789a":   false, // eleven hex digits
-		"br0":              false, // the operator's bridge
+		"br0":              false,
 		"br-6669384359b5":  false, // Docker's network bridge
 		"br-123456789012":  false, // Docker's, all digits
 		"ecto0123":         false,

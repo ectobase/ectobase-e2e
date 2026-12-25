@@ -29,8 +29,7 @@ func CellLease(cell string) string { return "cell-" + cell }
 const CellNameLabel = "e2e.ectobase.dev/cell"
 
 // cellManifest is the operator's ComputeCell cell, labelled for the evpn
-// fabric (provider-evpn docs/operations.md, Step 6), for the bridge its
-// hosts have (BridgeCellLabel) and with its name (CellNameLabel). Its host
+// fabric (provider-evpn docs/operations.md, Step 6) and with its name (CellNameLabel). Its host
 // ranges are hostRanges (Env.hostRanges).
 func cellManifest(cell string, hostRanges []string) []byte {
 	var ranges strings.Builder
@@ -43,11 +42,10 @@ metadata:
   name: %[1]s
   labels:
     evpn.ectobase.dev/fabric: default
-    %[3]s: ""
     %[2]s: %[1]s
 spec:
   hostRanges:
-%[4]s`, cell, CellNameLabel, BridgeCellLabel, ranges.String())
+%[3]s`, cell, CellNameLabel, ranges.String())
 }
 
 // hostRanges are the addresses of c's hosts, their storage addresses, each as a

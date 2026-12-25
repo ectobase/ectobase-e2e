@@ -25,8 +25,8 @@ const machineGrace = 5 * time.Minute
 //     so that the host reaches its control plane again (best effort);
 //  2. the Machines, gracefully, while central answers (best effort);
 //  3. on every running host: the VM and relay units (systemd stops
-//     cloud-hypervisor's slice), the network agents' devices and the
-//     bridge agent's state (best effort);
+//     cloud-hypervisor's slice), the evpn agent's devices (best
+//     effort);
 //  4. the krbd mappings of the suite, forced, while the hosts' network
 //     namespaces still reach Ceph (best effort);
 //  5. the kind cluster;
@@ -207,8 +207,7 @@ func deleteMachines(ctx context.Context, e *Env) error {
 }
 
 // cleanHosts stops every VM and relay unit (cloud-hypervisor's slice) and
-// deletes the network agents' devices and the bridge agent's state on each
-// running host.
+// deletes the evpn agent's devices on each running host.
 func cleanHosts(ctx context.Context) error {
 	var errs []error
 	for _, node := range AllHosts() {
@@ -230,9 +229,6 @@ func cleanHosts(ctx context.Context) error {
 			if _, err := Run(ctx, "docker", "exec", node, "ip", "link", "del", l); err != nil && !strings.Contains(Stderr(err), "Cannot find device") {
 				errs = append(errs, err)
 			}
-		}
-		if _, err := Run(ctx, "docker", "exec", node, "rm", "-rf", bridgeStateDir); err != nil {
-			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

@@ -11,9 +11,9 @@
 #   force-unmapped from a privileged container (they are the host
 #   kernel's);
 # - the containers labelled dev.ectobase.e2e (Ceph, the registry, central's
-#   external endpoint, the hosts' DHCP servers);
-# - the network agents' devices (br-<vni>, vx-<vni>, ecto<11 hex>,
-#   ebt<12 hex>) in the host's network namespace;
+#   external endpoint);
+# - the evpn agent's devices (br-<vni>, vx-<vni>, ecto<11 hex>) in the host's
+#   network namespace;
 # - the state directory .e2e, and the decompressed image archives a killed
 #   Up left in /tmp/ectobase-e2e-images-*.
 # It removes no image: `docker images 'localhost/ectobase-e2e/*'` lists
@@ -58,7 +58,7 @@ fi
 
 for l in /sys/class/net/*; do
   n=${l##*/}
-  if [[ $n =~ ^(br-[0-9]{1,5}|vx-[0-9]{1,5}|ecto[0-9a-f]{11}|ebt[0-9a-f]{12})$ ]]; then
+  if [[ $n =~ ^(br-[0-9]{1,5}|vx-[0-9]{1,5}|ecto[0-9a-f]{11})$ ]]; then
     docker run --rm --privileged --network host --entrypoint ip "$helper" link del "$n"
   fi
 done

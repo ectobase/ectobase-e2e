@@ -21,11 +21,11 @@ type Env struct {
 	Dir string `json:"-"`
 	// Repo is the repository's root.
 	Repo string `json:"-"`
-	// Tags are the image tags per repository: ectobase, ceph, ch, evpn,
-	// bridge (each input's revision) and e2e (this repository's).
+	// Tags are the image tags per repository: ectobase, ceph, ch, evpn
+	// (each input's revision) and e2e (this repository's).
 	Tags map[string]string `json:"tags,omitempty"`
 	// Charts holds the charts (flake output charts): ectobase, ceph,
-	// ch, evpn and bridge.
+	// ch and evpn.
 	Charts string `json:"charts,omitempty"`
 	// Guest holds the guest's disk.raw (flake output guest).
 	Guest string `json:"guest,omitempty"`

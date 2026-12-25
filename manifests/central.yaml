@@ -3,9 +3,8 @@
 #
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
-# tenant namespace, the MachineClass, the evpn and bridge
-# NetworkAttachmentClasses (which must exist before any Machine names them)
-# and the Ceph VolumeClass (live
+# tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
+# must exist before any Machine names them) and the Ceph VolumeClass (live
 # migration: krbd attachments can be held from two hosts). The harness
 # makes the ComputeCells (internal/harness/cells.go).
 apiVersion: v1
@@ -51,17 +50,6 @@ spec:
     - cel:
         expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
   liveMigration: false
-  deviceKinds: [TAP]
----
-# An interface on the hosts' own bridge (provider-bridge). The provider
-# cannot cut a lost host off, and hostFencing keeps its default, Required: a
-# Machine waits for its lost host.
-apiVersion: networking.ectobase.dev/v1alpha1
-kind: NetworkAttachmentClass
-metadata:
-  name: bridge
-spec:
-  plugin: bridge.ectobase.dev
   deviceKinds: [TAP]
 ---
 apiVersion: storage.ectobase.dev/v1alpha1

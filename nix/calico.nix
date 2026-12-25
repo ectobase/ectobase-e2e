@@ -16,7 +16,7 @@
 #   4789 on the hosts); CrossSubnet, so the nodes, all on the kind
 #   network, route to each other's pods unencapsulated anyway;
 # - a node's address is its Kubernetes InternalIP, not that of the first
-#   interface found, which may be the bridge provider's br0;
+#   interface found, which need not be the kind network's;
 # - the images are loaded into the nodes (harness.InstallNetwork) and
 #   never pulled.
 { pkgs }:

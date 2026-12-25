@@ -29,7 +29,7 @@ const (
 	// vmA is the Machine the scenarios move; vmB its peer, which pings it.
 	vmA = "vm-a"
 	vmB = "vm-b"
-	// network is the tenant's evpn Network; iface every Machine's interface.
+	// network is the evpn Network of most of them; iface every Machine's first interface.
 	network = "e2e-net"
 	iface   = "net0"
 )
@@ -44,15 +44,18 @@ var s struct {
 	dataHash string
 }
 
-func networkYAML() string {
+func networkYAML() string { return networkYAMLOf(network, "10.20.0.0/24") }
+
+// networkYAMLOf is the evpn Network name with the range cidr.
+func networkYAMLOf(name, cidr string) string {
 	return fmt.Sprintf(`apiVersion: evpn.ectobase.dev/v1alpha1
 kind: Network
 metadata:
   namespace: %s
   name: %s
 spec:
-  cidr: 10.20.0.0/24
-`, ns, network)
+  cidr: %s
+`, ns, name, cidr)
 }
 
 // volumeYAML is Machine name's boot volume, imported from the guest
@@ -422,22 +425,7 @@ func vmUnits(t *testing.T, node, id string) []string {
 	return units
 }
 
-// vmRun identifies the run of g's VM unit: it is another one once the VM was started again,
-// also for a VM without a disk, whose guest cannot be asked.
-func vmRun(t *testing.T, g harness.Guest) string {
-	t.Helper()
-	out, err := harness.Run(ctx, "docker", "exec", g.Node, "systemctl", "show", "-p", "InvocationID", "--value", vmUnit(g.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := strings.TrimSpace(out)
-	if run == "" {
-		t.Fatalf("%s runs no VM unit of instance %s", g.Node, g.ID)
-	}
-	return run
-}
-
-// taps are the network agents' taps on node.
+// taps are the evpn agent's taps on node.
 func taps(t *testing.T, node string) []string {
 	t.Helper()
 	out, err := harness.Run(ctx, "docker", "exec", node, "ip", "-o", "link", "show")
@@ -479,19 +467,25 @@ func noMappingsOf(t *testing.T, node string) {
 	}
 }
 
-// leaseOf is the NetworkLease of Machine uid's interface.
+// leaseOf is the NetworkLease of Machine uid's first interface.
 func leaseOf(t *testing.T, uid string) harness.NetworkLease {
+	t.Helper()
+	return leaseOfInterface(t, uid, iface)
+}
+
+// leaseOfInterface is the NetworkLease of Machine uid's interface name.
+func leaseOfInterface(t *testing.T, uid, name string) harness.NetworkLease {
 	t.Helper()
 	var leases harness.List[harness.NetworkLease]
 	if err := env.Get(ctx, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
 		t.Fatal(err)
 	}
 	for _, l := range leases.Items {
-		if l.Spec.MachineID == uid && l.Spec.Interface == iface {
+		if l.Spec.MachineID == uid && l.Spec.Interface == name {
 			return l
 		}
 	}
-	t.Fatalf("no NetworkLease for machine %s's %s among %d", uid, iface, len(leases.Items))
+	t.Fatalf("no NetworkLease for machine %s's %s among %d", uid, name, len(leases.Items))
 	return harness.NetworkLease{}
 }
 
