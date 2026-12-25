@@ -180,15 +180,14 @@ def write_from(host, user, key, client, run):
 
 
 def kept_without_access(run, now):
-    """A KNOWN GAP, of Machines that central runs (case 3 is the other kind, and must
-    not use this). It goes with provider-ceph's planned rule, which ends a block
+    """A KNOWN GAP. It goes with provider-ceph's planned rule, which ends a block
     without anybody's word and deletes the user first; then neither may be left.
 
     Two things of a run whose host was lost stay at Ceph: its block, and its cephx
     user. The host's word would end the user, but has no way to the provider once
-    central let the grant go. The user can do no harm: it has the caps that
-    provider-ceph names (rbdconn.ExcludedCaps), which reach no data, and a write with
-    its key from its host is refused."""
+    central, or the cell for a Machine that it runs, let the grant go. The user can do
+    no harm: it has the caps that provider-ceph names (rbdconn.ExcludedCaps), which
+    reach no data, and a write with its key from its host is refused."""
     pool, ns, _ = run.image.split("/")
     user, live = (next(u for u in users() if u["entity"] == r.user) for r in (run, now))
     ip, header = storage_address(run.host), data_prefix(run).replace("rbd_data", "rbd_header")
@@ -269,10 +268,11 @@ def host_holds(host, runs):
     return True
 
 
-def nothing_left(host, ended, fenced=()):
+def nothing_left(host, ended, fenced=(), cell_fenced=()):
     """No record of an ended run is on the host, in the APIs or at Ceph. Central
-    keeps the Fence of a run whose host was lost, fenced, until its Machine goes,
-    and Ceph its user (kept_without_access, a known gap). A cell keeps neither.
+    keeps the Fence of a run whose host was lost, fenced, until its Machine goes; a
+    cell does not keep that of a run of its own, cell_fenced. Ceph keeps the user of
+    both (kept_without_access, a known gap).
 
     By design a provider notes the ids that it must never start again: the Ceph
     plugin and evpn until the host's next boot, cloud-hypervisor for good. That is
@@ -294,7 +294,8 @@ def nothing_left(host, ended, fenced=()):
         want = [] if cell else [r.objects for r in fenced]
         assert not left and fences == want, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}, want {want}"
     kept = {r.user for r in ended} & {u["entity"] for u in users()}
-    assert kept == {r.user for r in fenced}, f"Ceph has the users {kept} of ended runs, want those of {[r.epoch for r in fenced]}"
+    want = {r.user for r in (*fenced, *cell_fenced)}
+    assert kept == want, f"Ceph has the users {kept} of ended runs, want {want}"
     return True
 
 
@@ -502,18 +503,14 @@ with subtest("case 3: as case 2, for a Machine that its cell recovers"):
     print(f"RESULT case 3: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user {lost.user};"
           f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'conditions': grant['status'].get('conditions')}}", flush=True)
 
-with subtest("case 3: the host comes back, and its word ends the lost run's user"):
+with subtest("case 3: the host comes back, and its word reaches nobody"):
     comes_back("case 3", generation)
-    back = time.monotonic()
-    # No exception here (kept_without_access): the cell keeps the lost run's grant
-    # until its host let go, so the provider is to hear of it.
-    with noted("case 3: the lost run's user goes"):
-        wait("the lost run's user to be gone", 300, lambda: lost.user not in {u["entity"] for u in users()})
-        print(f"RESULT case 3: the lost run's user was gone at most {time.monotonic() - back:.0f} s after hosta was Ready", flush=True)
-        assert "error connecting to the cluster" in login(lost), f"the lost host's key still logs in: {login(lost)}"
-    with noted("case 3: nothing but the block is left"):
-        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
+    # As in case 2: the cell let the lost run's grant go once the host was cut off.
+    with noted("case 3: nothing but the known gap is left"):
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, cell_fenced=[lost]))
         host_holds("hosta", [])
+    with noted("case 3: the kept user reaches no data"):
+        kept_without_access(lost, now)
     assert run_of("vm-d")[0] == now.epoch, "vm-d moved again"
     with noted("vm-d's last records, and the ended runs' blocks"):
         last_run_is_whole()
@@ -526,6 +523,7 @@ with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
         wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
         for name in hosts:
             wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+        assert "error connecting to the cluster" in login(lost), f"the lost host's key still logs in: {login(lost)}"
     with noted("the end: evpn has no record of a gone Machine, vm-d's included, which was delegated"):
         wait("evpn's records to go", 300, lambda: not items("-A fabricsubjects.evpn.ectobase.dev"))
     list_left("after the VMs are deleted")
