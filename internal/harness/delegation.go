@@ -13,23 +13,19 @@ import (
 )
 
 // Every Machine of the suite is delegated: central gives it to a cell, and the cell
-// runs and recovers it by itself. That takes, besides core:
-//   - ceph's volumeprovider and evpn's controller offer delegation
-//     (enableDelegation in values/ceph.yaml and values/evpn.yaml) and serve every
-//     cell directly, which they find in central. Each has one certificate for all of
-//     them, of the providers' CA (providerSecrets);
-//   - the MachineClass asks for it (manifests/central.yaml).
-//
-// WaitReady fails unless the providers do so (waitDelegation).
+// runs and recovers it by itself. For that ceph's volumeprovider and evpn's controller
+// serve every cell directly, which they find in central. Each has one certificate for all
+// of them, of the providers' CA (providerSecrets). WaitReady fails unless they do so
+// (waitServing).
 
-// cellProvider is a provider that serves the cells directly: the CN of its
-// certificate for them, the certificate's Secret in ProvidersNamespace (the name is
-// the chart's), and the Lease that it renews in each cell's ElectionNamespace.
-type cellProvider struct{ user, secret, lease string }
+// cellProvider is a provider that serves the cells directly: its object in central, the CN
+// of its certificate for the cells, and the certificate's Secret in ProvidersNamespace (the
+// name is the chart's).
+type cellProvider struct{ kind, name, user, secret string }
 
 var cellProviders = []cellProvider{
-	{"system:provider:volumepool/" + VolumePool, "ceph-volumeprovider-" + VolumePool + "-cells", "volume-pool." + VolumePool},
-	{"system:provider:" + NetworkPlugin, "evpn-controller-cells", "network-plugin." + NetworkPlugin},
+	{KindVolumePool, VolumePool, "system:provider:volumepool/" + VolumePool, "ceph-volumeprovider-" + VolumePool + "-cells"},
+	{KindNetworkPlugin, NetworkPlugin, "system:provider:" + NetworkPlugin, "evpn-controller-cells"},
 }
 
 // providerCASecret has the providers' CA in ProvidersNamespace, for central's
@@ -55,59 +51,34 @@ func providerSecrets(ctx context.Context, e *Env) error {
 	return nil
 }
 
-// delegationCapability is what a VolumePool or a NetworkPlugin has that takes part
-// in delegation.
-const delegationCapability = "delegation"
-
-// waitDelegation waits until both providers offer delegation and serve every cell.
-// Without it a delegated Machine would not start, or wait in its cell for a
-// provider.
-func (e *Env) waitDelegation(ctx context.Context) error {
-	err := Wait(ctx, 5*time.Minute, 3*time.Second, "the providers to offer delegation and to serve every cell", func(ctx context.Context) (bool, error) {
-		var pool, plugin ProviderObject
-		if err := errors.Join(e.Get(ctx, &pool, ResVolumePool, VolumePool), e.Get(ctx, &plugin, ResNetworkPlugin, NetworkPlugin)); err != nil {
-			return false, err
-		}
-		leases := map[string][]Lease{}
+// waitServing waits until central has every provider as one that serves each cell: its
+// Lease in the cell is live, and it is well on a healthy host there. Central gives a cell
+// no Machine before.
+func (e *Env) waitServing(ctx context.Context) error {
+	if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the providers to serve every cell", func(ctx context.Context) (bool, error) {
+		var errs []error
 		for _, c := range Cells {
-			var l List[Lease]
-			if err := e.CellGet(ctx, c, &l, "-n", ElectionNamespace, ResLease); err != nil {
+			var cc ComputeCell
+			if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
 				return false, err
 			}
-			leases[c.Name] = l.Items
+			errs = append(errs, notServing(cc))
 		}
-		err := delegationMissing([]ProviderObject{pool, plugin}, leases, time.Now())
+		err := errors.Join(errs...)
 		return err == nil, err
-	})
-	if err != nil {
-		return fmt.Errorf("delegation: %w", err)
+	}); err != nil {
+		return err
 	}
-	log.Printf("ready: %s and %s offer delegation and serve every cell", VolumePool, NetworkPlugin)
+	log.Printf("ready: %s and %s serve every cell", VolumePool, NetworkPlugin)
 	return nil
 }
 
-// delegationMissing names which of providers does not offer delegation, and which
-// provider has no Lease in a cell (leases, by the cell's name) or none that is
-// fresh at now. It is nil when nothing is missing.
-func delegationMissing(providers []ProviderObject, leases map[string][]Lease, now time.Time) error {
+// notServing names the providers that cc does not list as serving it, nil for none.
+func notServing(cc ComputeCell) error {
 	var errs []error
-	for _, p := range providers {
-		if !slices.Contains(p.Status.Capabilities, delegationCapability) {
-			errs = append(errs, fmt.Errorf("%s does not offer %s: it has %v", p.Metadata.Name, delegationCapability, p.Status.Capabilities))
-		}
-	}
-	for _, c := range Cells {
-		for _, p := range cellProviders {
-			i := slices.IndexFunc(leases[c.Name], func(l Lease) bool { return l.Metadata.Name == p.lease })
-			if i < 0 {
-				errs = append(errs, fmt.Errorf("%s has no Lease %s/%s: %s does not serve it", c.Name, ElectionNamespace, p.lease, p.user))
-				continue
-			}
-			s := leases[c.Name][i].Spec
-			renewed, err := time.Parse(time.RFC3339Nano, s.RenewTime)
-			if err != nil || s.HolderIdentity == "" || now.Sub(renewed) > time.Duration(s.LeaseDurationSeconds)*time.Second {
-				errs = append(errs, fmt.Errorf("%s's Lease %s is not fresh: %+v", c.Name, p.lease, s))
-			}
+	for _, p := range cellProviders {
+		if !slices.Contains(cc.Status.ServingProviders, ServingProvider{Kind: p.kind, Name: p.name}) {
+			errs = append(errs, fmt.Errorf("the %s %s does not serve %s, by its ComputeCell: %+v", p.kind, p.name, cc.Metadata.Name, cc.Status.ServingProviders))
 		}
 	}
 	return errors.Join(errs...)

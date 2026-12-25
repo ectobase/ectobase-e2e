@@ -263,8 +263,16 @@ type ComputeCell struct {
 				Name string `json:"name"`
 			} `json:"plugins"`
 		} `json:"networkProfiles"`
-		Conditions []Condition `json:"conditions"`
+		// ServingProviders are the providers that serve the cell by its own word.
+		ServingProviders []ServingProvider `json:"servingProviders"`
+		Conditions       []Condition       `json:"conditions"`
 	} `json:"status"`
+}
+
+// ServingProvider is a provider that serves a cell: its kind and name in central.
+type ServingProvider struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 // Allocatable is how many more Machines of class the cell reports it can

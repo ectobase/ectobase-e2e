@@ -21,7 +21,7 @@
 # volumeplugin.go): the hosts (volumeplugin.hosts) with the Secret of each
 # one's certificate, without which no volume leaves a host but by a Fence. The
 # volumeprovider finds the cells and their CAs in central, and serves each cell
-# directly (enableDelegation): the cells run the Machines themselves.
+# directly, as the cells run the Machines themselves.
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf
@@ -35,7 +35,6 @@ volumePools:
       plain-http-registry: [registry.e2e:5000]
       attachment-key-type: aes
 volumeprovider:
-  enableDelegation: true
   secretNamespaces: [e2e]
 volumeplugin:
   enabled: true

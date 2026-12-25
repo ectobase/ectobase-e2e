@@ -93,7 +93,7 @@ def install_central():
     control.succeed("systemctl start central-controllers")
     control.wait_until_succeeds("kubectl apply -f /etc/vmtest-manifests/central.yaml", timeout=120)
     apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "MachineClass", "metadata": {"name": "tiny"},
-           "spec": {"resources": {"cpu": "1", "memory": "256Mi"}, "recovery": {"delegated": True}}})
+           "spec": {"resources": {"cpu": "1", "memory": "256Mi"}}})
     ips = {name: m.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip() for name, m in hosts.items()}
     apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "ComputeCell",
            "metadata": {"name": "cell-a", "labels": {"evpn.ectobase.dev/fabric": "default"}},

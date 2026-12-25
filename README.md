@@ -137,9 +137,9 @@ central was down) are written to `artifacts/record/`.
 The timing the outage and the disconnection rely on (core
 `docs/deployment.md`): a
 heartbeat Lease of 30s (the broker's `heartbeat-duration`, central's
-`cell-lease-duration-max`), a cell grace of 90s and an assumed clock
-skew of 2s (`values/`). Central declares a cell Lost about two minutes after its last
-heartbeat. That stops nothing in the cell: only a confirmed loss fences what it runs.
+`cell-lease-duration-max`) and a cell grace of 90s (`values/`).
+Central declares a cell Lost about two minutes after its last heartbeat. That stops
+nothing in the cell: only a confirmed loss fences what it runs.
 
 ### Who runs a Machine
 
@@ -156,11 +156,9 @@ gave the Machine back. `status.responsible` names the cell.
 | `migrate` or `reschedule` | central | a new assignment, in another cell or in the same one |
 | a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, and a new assignment |
 
-What the environment sets for it (`internal/harness/delegation.go`): the host ranges of
-each cell, `enableDelegation` of ceph and evpn (each serves every cell directly, with one
-certificate from the providers' CA), and a MachineClass that asks for it
-(`manifests/central.yaml`). Up fails unless both providers offer `delegation` and renew
-their Lease in each cell.
+What the environment sets for it: the host ranges of each cell, and one certificate for
+ceph and one for evpn, from the providers' CA, with which they serve every cell directly
+(`internal/harness/delegation.go`). Up fails unless each cell lists both as serving it.
 
 ## Requirements
 

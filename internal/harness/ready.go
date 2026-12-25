@@ -29,7 +29,7 @@ import (
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,
 // HealthReported, SchedulingReady, Trusted and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
-// Leases fresh (cellProcessesNotReady), both providers serve the cell (waitDelegation),
+// Leases fresh (cellProcessesNotReady), both providers serve the cell (waitServing),
 // and central's ComputeCell reports room for the class. Last, every pod of the suite's namespaces is Ready
 // and none restarts for stableFor, and every Host stays Ready: the cell
 // releases are not awaited, and their computelets and brokers crash-loop
@@ -68,7 +68,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 	}
-	if err := e.waitDelegation(ctx); err != nil {
+	if err := e.waitServing(ctx); err != nil {
 		return err
 	}
 	return e.waitStable(ctx)

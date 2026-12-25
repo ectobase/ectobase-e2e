@@ -4,9 +4,8 @@
 # Core in central (ectobase-system, on the infra worker): etcd without
 # persistence (tests only, docs/deployment.md) and short cell timing for
 # the outage and disconnection scenarios: a heartbeat Lease central trusts
-# for at most 30s, a cell Lost once it stayed expired 90s more, and an
-# assumed clock skew of 2s (the controller manager checks the three at its
-# start; core docs/deployment.md). The cells' brokers reach central with their cells'
+# for at most 30s, and a cell Lost once it stayed expired 90s more
+# (core docs/deployment.md). The cells' brokers reach central with their cells'
 # certificates through its external endpoint (harness.CentralServer).
 etcd:
   persistence:
@@ -15,4 +14,3 @@ controllerManager:
   flags:
     cell-lease-duration-max: 30s
     cell-grace: 90s
-    max-clock-skew: 2s
