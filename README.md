@@ -447,6 +447,8 @@ branches.
   build tag.
 - `make guest-smoke` boots the guest (`nix/guest.nix`) in cloud-hypervisor
   as you.
+- `make test-vm` crashes and reboots a host under a VM, in NixOS VMs
+  ([nix/vmtest](nix/vmtest/README.md)).
 
 The harness is `internal/harness`, the scenarios `e2e/` (build tag
 `e2e`), and the serial-console client `cmd/e2e-console`.

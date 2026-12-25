@@ -1,0 +1,190 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The reboot test's machines: hosts that crash and boot again, which kind's
+# containers cannot do. "control" runs Ceph, central (a kube-apiserver with
+# core's apiserver, its controllers and the providers' central parts) and the
+# control plane of one cell; "hosta" and "hostb" run what a host runs: the
+# computelet, provider-ceph's volumeplugin, cloud-hypervisor and the evpn agent.
+# The binaries, the charts and the values are the kind suite's, at the pins.
+#
+# What stands in for something else: systemd units for the pods (their command
+# lines and central's RBAC come from the charts, charts.nix), openssl for the
+# certificates (pki.sh). The host's units start by themselves at every boot, once
+# the test gave the host its certificates; nothing else is done to a host.
+#
+# The developer's machine needs /dev/kvm only: the VMs are the user's processes,
+# and nested KVM runs the guests. make test-vm runs the driver outside the Nix
+# sandbox, where the script can copy bin/e2e-console into the hosts.
+{ pkgs, charts, core, ceph, ch, evpn, guest, cephTest }:
+let
+  lib = pkgs.lib;
+  # runNixOSTest's addresses: 192.168.1.<n> in the order of the names.
+  control = "192.168.1.1";
+  hosts = { hosta = "192.168.1.2"; hostb = "192.168.1.3"; };
+  chart = import ./charts.nix {
+    inherit pkgs charts control hosts;
+    binaries = lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "ectobase-" n && n != "ectobase-ch-host-bundle") (core // ceph // ch // evpn));
+  };
+  tool = name: runtimeInputs: file: pkgs.writeShellApplication { inherit name runtimeInputs; text = builtins.readFile file; };
+
+  common = {
+    networking.firewall.enable = false;
+    networking.extraHosts = "${control} central.e2e registry.e2e";
+    documentation.enable = false;
+    virtualisation.cores = 2;
+  };
+  service = extra: attrs: lib.recursiveUpdate {
+    startLimitIntervalSec = 0;
+    serviceConfig = { Restart = "always"; RestartSec = 2; };
+  } attrs // extra;
+
+  controlNode = { config, ... }:
+    let
+      pki = "/srv/pki";
+      kube = "${pki}/kube";
+      # A unit that is up from boot, once the certificates are there.
+      boot = attrs: service { wantedBy = [ "multi-user.target" ]; after = [ "pki.service" ]; requires = [ "pki.service" ]; } attrs;
+      # A pod's container: its command line, the files it finds at the paths of
+      # its mounts and, with sa, the identity of a ServiceAccount, as in a pod.
+      # The script starts it.
+      pod = start: { sa ? null, mounts ? { }, path ? [ ], environment ? { }, once ? false }: service { } {
+        inherit path;
+        environment = environment // lib.optionalAttrs (sa != null) {
+          KUBERNETES_SERVICE_HOST = "127.0.0.1";
+          KUBERNETES_SERVICE_PORT = "6443";
+        };
+        serviceConfig = lib.optionalAttrs once { Type = "oneshot"; Restart = "no"; } // {
+          ExecStart = "${chart}/start/${start}";
+          BindReadOnlyPaths = lib.mapAttrsToList (to: from: "${from}:${to}") mounts
+            ++ lib.optional (sa != null) "/srv/sa/${sa}:/run/secrets/kubernetes.io/serviceaccount";
+        };
+      };
+      inCell = certificate: { "/etc/ectobase/cell" = "${pki}/cell/mount/${certificate}"; };
+    in
+    {
+      imports = [ common ];
+      virtualisation.memorySize = 3072;
+      virtualisation.diskSize = 12288;
+      environment.systemPackages = (with pkgs; [ pkgs.ceph kubernetes jq openssl oras ]) ++ [ ceph.ectobase-ceph-volumeprovider ];
+      environment.variables.KUBECONFIG = "${kube}/admin.kubeconfig";
+      systemd.tmpfiles.rules = [
+        "d /srv/sa 0700" "d /run/ectobase 0755" "d /run/ectobase/central 0700" "d /var/lib/ectobase-ceph 0700" "d /var/lib/registry 0755"
+        "L+ /etc/ectobase/central-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-central-kubeconfig"
+        "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
+        "L+ /etc/ectobase/central-ca/ca.crt - - - - ${kube}/ca.crt"
+      ];
+      environment.etc."vmtest".source = chart;
+      environment.etc."vmtest-manifests".source = ../../manifests;
+      environment.etc."vmtest-guest".source = guest;
+
+      systemd.services = {
+        ceph-test = {
+          wantedBy = [ "multi-user.target" ];
+          environment = { MON_IP = control; CEPH_POOL = "ectobase"; CEPH_OUT = "/var/lib/ceph-test"; CEPH_DATA = "/var/lib/ceph"; OSD_SIZE_BYTES = toString (6 * 1024 * 1024 * 1024); };
+          serviceConfig.ExecStart = "${tool "ceph-test-bootstrap" [ pkgs.ceph pkgs.coreutils pkgs.gnugrep ] cephTest}/bin/ceph-test-bootstrap";
+        };
+        pki = {
+          wantedBy = [ "multi-user.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = "${tool "vmtest-pki" [ pkgs.openssl pkgs.coreutils ] ./pki.sh}/bin/vmtest-pki ${pki} ${control} ${lib.concatStringsSep " " (lib.mapAttrsToList (n: ip: "${n}=${ip}") hosts)}";
+          };
+        };
+        registry = service { wantedBy = [ "multi-user.target" ]; } {
+          environment.OTEL_TRACES_EXPORTER = "none";
+          serviceConfig.ExecStart = "${pkgs.distribution}/bin/registry serve ${pkgs.writeText "registry.yml" (builtins.toJSON {
+            version = "0.1"; storage.filesystem.rootdirectory = "/var/lib/registry"; http.addr = "0.0.0.0:5000";
+          })}";
+        };
+
+        # Central's Kubernetes. Core's apiserver keeps its objects in the same
+        # etcd, under groups of its own.
+        etcd-central = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --data-dir=/var/lib/etcd-central --listen-client-urls=http://127.0.0.1:2379 --advertise-client-urls=http://127.0.0.1:2379 --listen-peer-urls=http://127.0.0.1:2380"; };
+        kube-apiserver = boot {
+          serviceConfig.ExecStart = lib.concatStringsSep " " [
+            "${pkgs.kubernetes}/bin/kube-apiserver --etcd-servers=http://127.0.0.1:2379 --secure-port=6443 --authorization-mode=RBAC"
+            "--service-cluster-ip-range=10.96.0.0/16 --client-ca-file=${kube}/ca.crt --tls-cert-file=${kube}/apiserver.crt --tls-private-key-file=${kube}/apiserver.key"
+            "--service-account-issuer=https://central.e2e --service-account-key-file=${kube}/sa.key --service-account-signing-key-file=${kube}/sa.key"
+            "--proxy-client-cert-file=${kube}/front-proxy.crt --proxy-client-key-file=${kube}/front-proxy.key --requestheader-client-ca-file=${kube}/ca.crt"
+            "--requestheader-allowed-names=front-proxy --requestheader-username-headers=X-Remote-User --requestheader-group-headers=X-Remote-Group"
+            # As in kind/e2e.yaml: core sees a provider's UID.
+            "--requestheader-extra-headers-prefix=X-Remote-Extra- --requestheader-uid-headers=X-Remote-Uid"
+          ];
+        };
+        kube-controller-manager = boot {
+          serviceConfig.ExecStart = "${pkgs.kubernetes}/bin/kube-controller-manager --kubeconfig=${kube}/admin.kubeconfig --leader-elect=false"
+            + " --service-account-private-key-file=${kube}/sa.key --root-ca-file=${kube}/ca.crt"
+            + " --controllers=garbage-collector-controller,namespace-controller,serviceaccount-controller,clusterrole-aggregation-controller";
+        };
+
+        central-apiserver = pod "central-ectobase-apiserver-apiserver" { sa = "ectobase-apiserver"; mounts."/etc/ectobase/tls" = "${chart}/secret/ectobase-apiserver-tls"; };
+        central-controllers = pod "central-ectobase-controller-manager-controller-manager" { sa = "ectobase-controller-manager"; };
+        evpn-rr = pod "evpn-evpn-rr-rr" { environment.HOST_IP = control; };
+        evpn-register = pod "evpn-evpn-register-register" { sa = "evpn-register"; once = true; };
+        ceph-register = pod "ceph-ceph-register-ceph-a-register" { sa = "ceph-register"; once = true; };
+        evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
+        ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
+
+        etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
+        cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
+        credential-agent = pod "cell-ectobase-broker-credential-agent" { };
+        broker = pod "cell-ectobase-broker-broker" { mounts = inCell "broker"; };
+        cell-scheduler = pod "cell-ectobase-cell-scheduler-cell-scheduler" { mounts = inCell "scheduler"; };
+        cell-controllers = pod "cell-ectobase-cell-controller-manager-cell-controller-manager" { mounts = inCell "controller-manager"; };
+      };
+    };
+
+  hostNode = name: { ... }:
+    let
+      # Up at every boot, from the first one after the host has its files.
+      daemon = attrs: service {
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" ];
+        wants = [ "network-online.target" ];
+        unitConfig.ConditionPathExists = "/etc/ectobase/ready";
+      } attrs;
+      start = script: "${chart}/start/${script}";
+    in
+    {
+      imports = [ common ];
+      virtualisation.memorySize = 1536;
+      virtualisation.diskSize = 3072;
+      # Nested KVM for cloud-hypervisor; krbd; what the evpn agent uses.
+      boot.kernelModules = [ "kvm-amd" "kvm-intel" "rbd" "dm_mod" "vxlan" "bridge" "tun" "sch_ingress" "cls_bpf" "act_gact" "nf_tables" "nft_ct" "nft_meta_bridge" ];
+      networking.dhcpcd.denyInterfaces = [ "ecto*" "br-*" "vx-*" ];
+      environment.systemPackages = with pkgs; [ iproute2 jq lvm2 util-linux ];
+      systemd.tmpfiles.rules = [
+        "d /var/lib/ectobase/computelet/journal 0700"
+        "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
+      ];
+      systemd.services = {
+        evpn-node = daemon {
+          environment.HOST_IP = hosts.${name};
+          path = [ pkgs.kmod ];
+          serviceConfig = { ExecStart = start "evpn-evpn-node-node"; KillMode = "process"; BindPaths = "/proc/sys/net:/host/proc/sys/net"; };
+        };
+        volumeplugin = daemon {
+          path = with pkgs; [ kmod lvm2 util-linux ];
+          serviceConfig = { ExecStart = start "ceph-ceph-volumeplugin-${name}-volumeplugin"; KillMode = "process"; };
+        };
+        machineruntime = daemon {
+          environment = { HOST_IP = hosts.${name}; NODE_NAME = name; };
+          path = with pkgs; [ dosfstools mtools ];
+          serviceConfig = { ExecStartPre = start "ch-ch-machineruntime-install-host"; ExecStart = start "ch-ch-machineruntime-machineruntime"; KillMode = "process"; };
+        };
+        computelet = daemon {
+          serviceConfig = { ExecStartPre = start "cell-ectobase-computelet-${name}-journal-init"; ExecStart = start "cell-ectobase-computelet-${name}-computelet"; };
+        };
+      };
+    };
+in
+pkgs.testers.runNixOSTest {
+  name = "ectobase-reboot";
+  nodes = { control = controlNode; } // lib.mapAttrs (name: _: hostNode name) hosts;
+  testScript = builtins.readFile ./setup.py + "\n" + builtins.readFile ./reboot.py;
+  passthru.charts = chart;
+  # Script helpers that lint cannot see across the two files.
+  skipTypeCheck = true;
+}

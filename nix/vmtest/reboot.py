@@ -1,0 +1,366 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# What a host's crash does to its VMs, with a real reboot (README.md: what this
+# shows and what it cannot). vm-a, the VM under test, writes a journal; hosta,
+# where it runs, crashes. From install() on the script only makes and deletes a
+# tenant's objects, crashes hosts and turns them on, and reads.
+import base64
+import hashlib
+from datetime import datetime
+
+JOURNAL = 128 << 20  # where the journal starts on the disk, past the guest's image
+RECORD = 4096
+CRASHES = 3  # of case 1
+
+# The guest's writer: record i is "<i> <boot id> <hash of record i-1> <hash>",
+# written once with O_DIRECT and, once Ceph acknowledged it, told to the witness.
+WRITER = """b=$(cat /proc/sys/kernel/random/boot_id); i=0; p=0
+while [ ! -e /tmp/stop ]; do
+l="$i $b $p"; h=$(echo "$l" | sha256sum); h=${h%% *}
+echo "$l $h" | dd of=/dev/vda bs=4096 seek=$((32768+i)) count=1 oflag=direct conv=sync,notrunc 2>/dev/null || exit 1
+echo "$l $h"; p=$h; i=$((i+1)); sleep 0.05
+done | nc WITNESS PORT
+"""
+
+
+# --- A tenant's objects and guests.
+
+def tenant(name):
+    """A Machine with a boot disk and an interface. A delegated Machine would be
+    a second row of the cases below: the same, of another class."""
+    apply({"apiVersion": "storage.ectobase.dev/v1alpha1", "kind": "Volume", "metadata": {"namespace": NS, "name": f"{name}-root"},
+           "spec": {"volumeClassRef": {"name": "ceph"}, "size": "1Gi", "source": {"image": {"reference": "registry.e2e:5000/e2e/guest:v1"}}}})
+    apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "Machine", "metadata": {"namespace": NS, "name": name},
+           "spec": {"power": "On", "machineClassRef": {"name": "tiny"},
+                    "interfaces": [{"name": "net0", "attachment": {"className": "evpn", "ref": {"apiGroup": "evpn.ectobase.dev", "kind": "Network", "name": "net"}}}],
+                    "volumes": [{"name": "root", "volumeRef": {"name": f"{name}-root"}}]}})
+
+
+def delete(name):
+    central(f"-n {NS} delete machines.compute.ectobase.dev {name} --timeout=300s", timeout=310)
+    central(f"-n {NS} delete volumes.storage.ectobase.dev {name}-root --timeout=300s", timeout=310)
+
+
+def machine(name):
+    return get(f"-n {NS} machines.compute.ectobase.dev {name}")
+
+
+def running(name, on, after=0, timeout=600):
+    """Wait for a run of the Machine later than epoch after; it must be on host on.
+    The run itself says that it runs: the Machine's state is the last run's for a
+    moment after its epoch went up."""
+    def check():
+        s = machine(name).get("status", {})
+        if s.get("epoch", 0) <= after or s.get("state") != "Running":
+            return None
+        run = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{s['epoch']}")
+        return s if run and run.get("status", {}).get("state") == "Running" else None
+    s = wait(f"{name} to run after epoch {after}", timeout, check, every=0.5)
+    assert s["host"] == on, f"{name} runs on {s['host']}, want {on}"
+    return s
+
+
+def guest(name, script, timeout=60):
+    """A command's output on the serial console of the Machine's present run."""
+    m = machine(name)
+    epoch = m["status"]["epoch"]
+    run = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}")
+    command = (f"PATH=$PATH:/usr/local/bin; e2e-console --id {run['metadata']['uid']} --machine-id {m['metadata']['uid']}"
+               f" --epoch {epoch} --timeout {timeout}s -- {shlex.quote(script)}")
+    for _ in range(30):
+        rc, out = hosts[m["status"]["host"]].execute(command)
+        if rc != 254:  # nothing was typed yet
+            break
+        time.sleep(1)
+    assert rc == 0, f"{name}: {script!r} ended with {rc}: {out}"
+    return out.replace("\r", "").strip()
+
+
+def address(name):
+    return wait(f"{name}'s address", 60, lambda: guest(name, "ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1"))
+
+
+# --- One run of a Machine: what it holds on its host and at Ceph.
+
+class Run:
+    def __init__(self, name):
+        m = machine(name)
+        self.name, self.epoch, self.host = name, m["status"]["epoch"], m["status"]["host"]
+        self.image = f"ectobase/{get(f'-n {NS} volumes.storage.ectobase.dev {name}-root')['metadata']['uid']}/disk"
+        self.instance = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{self.epoch}")["metadata"]["uid"]
+        self.disk = get(f"-n {NS} volumeattachments.runtime.ectobase.dev {name}.e{self.epoch}.root")["metadata"]["uid"]
+        self.nic = get(f"-n {NS} networkattachments.runtime.ectobase.dev {name}.e{self.epoch}.net0")["metadata"]["uid"]
+        user = [u for u in users() if u["entity"].startswith(f"client.ecto-{self.disk}.")]
+        assert len(user) == 1, f"{name} has the users {user}"
+        self.user, self.key = user[0]["entity"], user[0]["key"]
+        # Its own client address: "allow r network <address>/32" (provider-ceph).
+        self.address = user[0]["caps"]["mon"].split("network ")[1].split("/")[0]
+
+
+def users():
+    return [u for u in json.loads(ceph("auth ls -f json"))["auth_dump"] if u["entity"].startswith("client.ecto-")]
+
+
+def blocked(epoch=""):
+    """The blocklist of the OSD map (of the latest one)."""
+    m = json.loads(ceph(f"osd dump {epoch} -f json"))
+    return set(m["blocklist"]) | set(m.get("range_blocklist", {})), m
+
+
+def login(run):
+    """What Ceph says to somebody who logs in with the run's key now."""
+    control.succeed(f"umask 077; printf '[{run.user}]\\nkey = {run.key}\\n' >/tmp/key")
+    return control.execute(f"ceph -c /var/lib/ceph-test/ceph.conf --name {run.user} --keyring /tmp/key --connect-timeout 10 mon stat 2>&1")[1]
+
+
+# --- The journal.
+
+def start_journal(name, witness, port):
+    """Start writing at the journal's first record, over whatever an earlier run
+    wrote there; the witness, another VM, keeps the last record it was told of."""
+    guest(witness, f"rm -f /tmp/r{port}; (setsid nc -l -p {port} >/tmp/r{port} 2>/dev/null &)")
+    guest(name, f"dd if=/dev/zero of=/dev/vda bs=1M seek={JOURNAL >> 20} count=16 oflag=direct conv=notrunc 2>/dev/null")
+    script = base64.b64encode(WRITER.replace("WITNESS", address(witness)).replace("PORT", str(port)).encode()).decode()
+    guest(name, f"rm -f /tmp/stop; echo {script} | base64 -d >/tmp/w.sh; (setsid sh /tmp/w.sh </dev/null >/dev/null 2>&1 &)")
+    wait(f"{name}'s journal to grow", 60, lambda: int(guest(witness, f"wc -l </tmp/r{port}")) > 50)
+
+
+def check_journal(run, witness, port, boot):
+    """The disk, read from Ceph past every host, holds one unbroken chain of
+    records of the guest's boot, up to the last one that the witness was told of
+    or later, and nothing of another boot. Returns how many."""
+    last = guest(witness, f"tail -n 1 /tmp/r{port}")
+    control.succeed(f"rm -f /tmp/disk && rbd {CEPH} --no-progress export {run.image} /tmp/disk")
+    raw = base64.b64decode(control.succeed(f"dd if=/tmp/disk bs=1M skip={JOURNAL >> 20} count=16 2>/dev/null | gzip -c | base64 -w0 && rm /tmp/disk"))
+    import gzip
+    raw = gzip.decompress(raw)
+    n, before, seen = 0, "0", False
+    while text := raw[n * RECORD:(n + 1) * RECORD].rstrip(b"\0").decode():
+        line, own = text.rstrip("\n").rsplit(" ", 1)
+        assert line == f"{n} {boot} {before}", f"record {n} is {text!r}, want one of boot {boot} after {before}"
+        assert own == hashlib.sha256((line + "\n").encode()).hexdigest(), f"record {n} is damaged: {text!r}"
+        seen = seen or text.rstrip("\n") == last
+        n, before = n + 1, own
+    assert seen, f"the disk ends with record {n - 1}, but Ceph had acknowledged {last!r}"
+    assert not raw[n * RECORD:].strip(b"\0"), f"something follows record {n - 1}"
+    return n
+
+
+# --- What must be left of ended runs: nothing but their blocks.
+
+def host_holds(host, runs):
+    """The host's mappings, devices, taps, processes and records are those of
+    runs, all of them, and no others. (The computelet's journal is a history, and
+    is not looked at.)"""
+    h = hosts[host]
+
+    def of(command):
+        return sorted(h.succeed(command).split())
+    want = {
+        "krbd clients": (sorted(r.address for r in runs), of("cat /sys/bus/rbd/devices/*/client_addr 2>/dev/null | cut -d: -f1 || true")),
+        "dm devices": (sorted(f"ectobase-{r.disk}" for r in runs), of("dmsetup ls | grep -o '^ectobase-[^[:space:]]*' || true")),
+        "VM units": (sorted(f"ectobase-vm-{r.instance}.service" for r in runs), of("systemctl list-units --all --plain --no-legend 'ectobase-vm-*' | awk '{print $1}'")),
+        "VM directories": (sorted(r.instance for r in runs), of("ls /var/lib/ectobase-ch/vm")),
+        "hypervisors": (len(runs), len(of("pgrep '^cloud-hyp' || true"))),
+        "taps": (len(runs), len(of("ls /sys/class/net | grep '^ecto' || true"))),
+    }
+    for what, (expected, found) in want.items():
+        assert found == expected, f"{host}'s {what}: {found}, want {expected}"
+    return True
+
+
+def nothing_left(host, ended, fenced=()):
+    """No record of an ended run is on the host, in the APIs or at Ceph. Central
+    keeps the Fence of a run whose host was lost, fenced, until its Machine goes.
+
+    By design a provider notes the ids that it must never start again: the Ceph
+    plugin and evpn until the host's next boot, cloud-hypervisor for good. That is
+    all they may have: those of the latest ended run in the first two, and nothing
+    but the mark in any."""
+    for state in ["ectobase-ch", "ectobase/ceph-volumeplugin", "ectobase-evpn"]:
+        found = hosts[host].succeed(f"cd /var/lib/{state} && find . -type f ! -name node.json -exec cat {{}} +; find . -name '*-*'")
+        node = json.loads(hosts[host].succeed(f"cat /var/lib/{state}/node.json"))
+        marks = json.dumps([node.pop("released", None), [s.pop("releasedIDs", None) for s in (node.get("subjects") or {}).values()]])
+        for r in ended:
+            for uid in (r.instance, r.disk, r.nic):
+                assert uid not in found and uid not in json.dumps(node), f"{host}'s {state} still has {uid} of {r.name}'s epoch {r.epoch}: {node}"
+                assert uid not in marks or r is ended[-1] or state == "ectobase-ch", f"{host}'s {state} has the mark of {r.name}'s epoch {r.epoch} from an earlier boot: {marks}"
+    old = {r.instance for r in ended} | {r.disk for r in ended} | {r.nic for r in ended}
+    kinds = "machineinstances.runtime.ectobase.dev,volumeattachments.runtime.ectobase.dev,networkattachments.runtime.ectobase.dev"
+    for cell in (False, True):
+        left = [o["metadata"]["name"] for o in items(f"-A {kinds}", cell) if o["metadata"]["uid"] in old
+                or o["metadata"].get("labels", {}).get("runtime.ectobase.dev/central-uid") in old]
+        fences = [o["metadata"]["name"] for o in items("-A fences.runtime.ectobase.dev", cell)]
+        want = [] if cell else [f"{r.name}.e{r.epoch}" for r in fenced]
+        assert not left and fences == want, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}, want {want}"
+    assert not {r.user for r in ended} & {u["entity"] for u in users()}, "an ended run still has a user at Ceph"
+    return True
+
+
+def ended_for_good(ended, now):
+    """At Ceph: the image is the present run's alone, the ended runs are blocked,
+    each by one entry, and nobody else is."""
+    status = json.loads(control.succeed(f"rbd {CEPH} status {now.image} --format json"))
+    locks = json.loads(control.succeed(f"rbd {CEPH} lock ls {now.image} --format json"))
+    clients = [w["address"] for w in status["watchers"]] + [l["address"] for l in locks]
+    assert clients and all(c.split(":")[0] == now.address for c in clients), f"the image has the clients {clients}, want {now.address}'s"
+    want = {f"{r.address}:0/0" for r in ended}
+    entries, _ = blocked()
+    assert len(want) == len(ended) and entries == want, f"the blocklist has {entries}, want {want}"
+
+
+def blocked_before(old, new):
+    """The old run's OPEN session is what the block is for: the first OSD map
+    that has it is older than the new run's key, without which nobody opens the
+    disk. (A key carries the time at which it was made.)"""
+    _, m = blocked()
+    epoch = m["epoch"]
+    while f"{old.address}:0/0" in blocked(epoch - 1)[0]:
+        epoch -= 1
+    at = datetime.strptime(blocked(epoch)[1]["modified"], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+    raw = base64.b64decode(new.key)
+    made = int.from_bytes(raw[2:6], "little") + int.from_bytes(raw[6:10], "little") / 1e9
+    assert at < made, f"epoch {old.epoch}'s client was blocked at {at}, after epoch {new.epoch} got its key at {made}"
+    return made - at
+
+
+def list_left(when):
+    """Print what Ceph and evpn hold now, ended runs' and present ones' alike."""
+    sessions = ceph("tell 'mon.*' sessions 2>/dev/null")
+    known = {r.user: f"{r.name}.e{r.epoch}" for r in ended}
+    print(f"RESULT left {when}: {len(blocked()[0])} blocks; users {[u['entity'] for u in users()]};"
+          f" monitor sessions of ended runs {[n for u, n in known.items() if u.removeprefix('client.') in sessions]}", flush=True)
+    records = control.succeed("ectobase-ceph-volumeprovider fence list --ceph-conf=/etc/ceph/ceph.conf --ceph-keyring=/etc/ceph/keyring --ceph-user=ectobase --ceph-pool=ectobase 2>&1").strip()
+    print(f"RESULT left {when}, the Ceph provider's fence records:\n{records}", flush=True)
+    for kind in ["networkleases", "networkaddressclaims", "fabricsubjects"]:
+        print(f"RESULT left {when}, evpn's {kind}: {[o['metadata']['name'] for o in items(f'-A {kind}.evpn.ectobase.dev')]}", flush=True)
+
+
+def host_object(name):
+    return get(f"hosts.runtime.ectobase.dev {name}", cell=True)
+
+
+install()
+apply({"apiVersion": "evpn.ectobase.dev/v1alpha1", "kind": "Network", "metadata": {"namespace": NS, "name": "net"}, "spec": {"cidr": "10.20.0.0/24"}})
+
+# A host has room for two. The witness and another tenant's VM fill hostb, so that
+# vm-a runs on hosta, and has nowhere else to go until the other VM is deleted.
+with subtest("vm-a on hosta, the witness and another VM on hostb"):
+    apply_drain = f"kubectl --kubeconfig={CELL_ADMIN} patch hosts.runtime.ectobase.dev hosta --type=merge -p "
+    control.succeed(apply_drain + "'{\"spec\":{\"drain\":true}}'")
+    for name in ["witness", "other"]:
+        tenant(name)
+    for name in ["witness", "other"]:
+        running(name, "hostb")
+    control.succeed(apply_drain + "'{\"spec\":{\"drain\":false}}'")
+    tenant("vm-a")
+    running("vm-a", "hosta")
+    ip, witness_boot = address("vm-a"), guest("witness", "cat /proc/sys/kernel/random/boot_id")
+    port, ended, now = 9000, [], Run("vm-a")
+    boot = guest("vm-a", "cat /proc/sys/kernel/random/boot_id")
+    start_journal("vm-a", "witness", port)
+    host_holds("hosta", [now])
+    assert blocked()[0] == set(), f"the blocklist has {blocked()[0]} before any crash"
+
+
+def recovered(on, crashed_at, how):
+    """vm-a runs again on host on, by itself, with all that the crashed run was
+    told is written; the crashed run's access is over. The new run writes on."""
+    global port, now, boot
+    old, old_boot = now, boot
+    s = running("vm-a", on, after=old.epoch)
+    took = time.monotonic() - crashed_at
+    assert s["epoch"] == old.epoch + 1, f"vm-a went from epoch {old.epoch} to {s['epoch']}"
+    now, boot = Run("vm-a"), guest("vm-a", "cat /proc/sys/kernel/random/boot_id")
+    assert boot != old_boot
+    records = check_journal(old, "witness", port, old_boot)
+    before = blocked_before(old, now)
+    ended.append(old)
+    ended_for_good(ended, now)
+    # The old KEY: nobody logs in with it any more. This says nothing about a
+    # session that was open, which only the block ends (blocked_before).
+    wait("the old run's user to be gone", 300, lambda: old.user not in {u["entity"] for u in users()}) if on == old.host else None
+    if on == old.host:
+        assert "error connecting to the cluster" in login(old), f"the old key still logs in: {login(old)}"
+    assert "access denied" in login(now), f"the present key does not log in, so this check says nothing: {login(now)}"
+    # The network: the same address, reached from a VM that never stopped.
+    assert address("vm-a") == ip
+    wait("the witness to reach vm-a", 60, lambda: guest("witness", f"ping -c 3 -W 2 {ip} >/dev/null && echo yes"))
+    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and machine("witness")["status"]["epoch"] == 1
+    print(f"RESULT {how}: vm-a ran again {took:.0f} s after the crash, at epoch {now.epoch} on {on}; {records} records intact;"
+          f" the old client was blocked {before:.1f} s before the new run got its key; {len(ended)} blocks", flush=True)
+    port += 1
+    start_journal("vm-a", "witness", port)
+
+
+def crash(name):
+    """Pull the host's plug. What it had not synced is gone."""
+    generation = host_object(name)["status"]["hostGeneration"]["name"]
+    at = time.monotonic()
+    hosts[name].crash()
+    return at, generation
+
+
+for i in range(1, CRASHES + 1):
+    with subtest(f"case 1, crash {i}: the host is back at once"):
+        crashed, generation = crash("hosta")
+        hosta.start()
+        hosta.wait_for_unit("computelet.service")
+        back = time.monotonic() - crashed
+        recovered("hosta", crashed, f"case 1, crash {i}")
+        h = host_object("hosta")
+        assert h["status"]["hostGeneration"]["name"] != generation
+        # What this case is about is a host that nobody gave up on: with a Lost
+        # condition it took case 2's way (a machine too slow for the grace period?).
+        print(f"RESULT case 1, crash {i}: the host was back {back:.0f} s after the crash; it counts as lost after {40 + GRACE} s", flush=True)
+        assert condition(h, "Lost")["status"] == "", f"hosta was declared lost: {condition(h, 'Lost')}"
+        wait("hosta to hold the new run only", 120, lambda: host_holds("hosta", [now]))
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
+
+with subtest("case 2: the host stays away, and vm-a moves"):
+    delete("other")
+    assert len(blocked()[0]) == CRASHES, f"a deleted VM's client was blocked: {blocked()[0]}"
+    crashed, generation = crash("hosta")
+    wait("hosta to be declared lost", 40 + GRACE + 120, lambda: condition(host_object("hosta"), "Lost")["status"] == "True")
+    print(f"RESULT case 2: hosta was declared lost {time.monotonic() - crashed:.0f} s after the crash", flush=True)
+    recovered("hostb", crashed, "case 2")
+
+with subtest("case 2: the host comes back"):
+    started = time.monotonic()
+    hosta.start()
+
+    def returned():
+        h = host_object("hosta")
+        return h if condition(h, "Lost")["status"] == "False" and condition(h, "Ready")["status"] == "True" else None
+    h = wait("hosta to return", 600, returned)
+    assert condition(h, "Lost")["reason"] == "HostReturned" and h["status"]["hostGeneration"]["name"] != generation, h["status"]
+    print(f"RESULT case 2: hosta returned {time.monotonic() - started:.0f} s after its start", flush=True)
+    host_holds("hosta", [])
+    wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=ended[-1:]))
+    assert "error connecting to the cluster" in login(ended[-1]), f"the old key still logs in: {login(ended[-1])}"
+    assert machine("vm-a")["status"]["epoch"] == now.epoch, "vm-a moved again"
+    list_left("after four crashes")
+    # The only room is on hosta.
+    tenant("new")
+    running("new", "hosta")
+    new = address("new")
+    wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
+    host_holds("hosta", [Run("new")])
+
+with subtest("the last run's records are whole, and no earlier run's is among them"):
+    guest("vm-a", "touch /tmp/stop; sleep 1")
+    print(f"RESULT the last run wrote {check_journal(now, 'witness', port, boot)} records", flush=True)
+    ended_for_good(ended, now)
+    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and machine("witness")["status"]["epoch"] == 1
+
+with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
+    for name in ["vm-a", "new", "witness"]:
+        delete(name)
+    wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
+    for name in hosts:
+        wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+    assert not users(), f"Ceph still has the users {[u['entity'] for u in users()]}"
+    entries, _ = blocked()
+    assert entries == {f"{r.address}:0/0" for r in ended}, f"the blocklist has {entries}"
+    list_left("after the VMs are deleted")

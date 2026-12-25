@@ -1,0 +1,60 @@
+# The reboot test
+
+`make test-vm` crashes a host under a running VM and turns it on again, which
+kind's containers cannot do. Three NixOS VMs on your machine stand in for the
+cluster: `control` (Ceph, central, the cell's control plane), `hosta` and
+`hostb`. It needs `/dev/kvm` with nesting, 6 GiB of memory and about 15 minutes,
+and no root. Run one at a time.
+
+The binaries, charts and values are the suite's, at the pins of `flake.lock`
+(`CORE_DIR=` and the others work here too). Only the wrapping differs: systemd
+units run the containers' command lines (`charts.nix`), and openssl issues the
+certificates (`pki.sh`). `setup.py` installs, `reboot.py` is the test.
+
+## What it shows
+
+After the installation the script makes and deletes a tenant's objects, pulls the
+plug of a host, turns it on, and reads. All recovery is the system's own, with
+the timings of the kind suite.
+
+1. **The host is back at once, three times.** The VM runs again on it, at the next
+   epoch. The test fails if the host was declared lost, as that is case 2.
+2. **The host stays away until it is declared lost.** The VM moves to the other
+   host. Then the host comes back by itself, starts nothing old and takes a new
+   VM. One of two hosts does not trip the mass-loss brake.
+
+After every crash:
+
+- *The data.* The VM writes a chain of records, each with the hash of the one
+  before. Another VM is told of every record that Ceph acknowledged. All of them
+  are on the image, read from Ceph itself, and nothing else is.
+- *The old run's open session.* What ends it is the entry on Ceph's blocklist. The
+  entry is older than the new run's key, so it was there before anybody could
+  open the disk again.
+- *The old run's key.* It opens no new session. This says nothing about an open one.
+- *What is left.* On the host no mapping, device, tap, process or record of the old
+  run; at Ceph no user, watcher or lock of it; in the APIs no object of it.
+  Only the Fence of a run whose host was lost stays, until its Machine is deleted.
+  The blocklist has one entry per ended run and nobody else's.
+- *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
+- *The network.* The VM keeps its address, and a VM that never stopped reaches it.
+
+The `RESULT` lines have the times: crash, host back, VM back, and when a host
+counts as lost. So a slow machine can be told from a fault.
+
+The VM is back about 30 s after the first crash and later after the next ones. That is
+core's back-off (`--advance-backoff`): a VM that is lost again soon waits twice the
+time between the two losses, 5 minutes at most.
+
+## What it does not show
+
+- **A write that is still on its way inside Ceph** when the host dies. The test has
+  no means to hold one there.
+- **That the blocklist entries go away.** They last until 2106 today.
+- **A host without any trace.** Each provider notes the ids of ended runs, so that it
+  never starts them again. The Ceph plugin and evpn drop these marks at the next boot,
+  and the test checks that. Cloud-hypervisor keeps them for good (its README says
+  so), and they add up. The computelet's journal is a history too, and is not read.
+- **Pods.** After an outage of the ectobase API, evpn's controller works again
+  at once, but its pod shows not ready for three more minutes. No Service and no
+  rollout rule depends on that today.

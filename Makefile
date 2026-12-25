@@ -64,6 +64,18 @@ tidy: ## Tidy go.mod
 guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check its init
 	p=$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#guest) && hack/guest-smoke.sh "$$p"
 
+# The driver runs outside the Nix sandbox. It keeps the VMs' disks and its
+# network's sockets in a directory of its own under VMTEST_DIR, a short path, and
+# removes that itself.
+VMTEST_DIR ?= /tmp/ectobase-vmtest
+
+.PHONY: test-vm
+test-vm: ## Crash and reboot a host under a VM, in NixOS VMs (nix/vmtest; needs /dev/kvm, no root, 6 GiB)
+	CGO_ENABLED=0 GOWORK=off $(GO) build -o bin/vmtest/ ./cmd/e2e-console
+	mkdir -p $(VMTEST_DIR)
+	driver="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#checks.$$(uname -m)-linux.vm-reboot.driver)" && \
+		XDG_RUNTIME_DIR=$(VMTEST_DIR) ECTOBASE_VMTEST_BIN=$(CURDIR)/bin/vmtest "$$driver/bin/nixos-test-driver" -o $(VMTEST_DIR)
+
 .PHONY: e2e-preflight
 e2e-preflight: ## Check the host: tools, /dev/kvm, Docker, free disk, stale state
 	$(E2E_ENV_BUILD) && exec bin/e2e-env preflight

@@ -37,6 +37,9 @@
         calico = import ./nix/calico.nix { inherit pkgs; };
       in
       {
+        # The reboot test (nix/vmtest): make test-vm runs its driver.
+        checks.vm-reboot = import ./nix/vmtest { inherit pkgs core ceph ch evpn; inherit (self.packages.${system}) charts guest; cephTest = "${provider-ceph}/hack/ceph-test/ceph-test-bootstrap.sh"; };
+
         packages = {
           # The component images, tagged with their input's revision
           # (nix eval --raw .#<image>.imageTag).
