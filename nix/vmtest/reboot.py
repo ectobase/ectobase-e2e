@@ -114,6 +114,67 @@ def login(run):
     return control.execute(f"ceph -c /var/lib/ceph-test/ceph.conf --name {run.user} --keyring /tmp/key --connect-timeout 10 mon stat 2>&1")[1]
 
 
+def storage_address(host):
+    return get(f"hosts.runtime.ectobase.dev {host}", cell=True)["status"]["addresses"][0]
+
+
+def data_prefix(run):
+    return json.loads(control.succeed(f"rbd {CEPH} info {run.image} --format json"))["block_name_prefix"]
+
+
+def write_from(host, user, key, client, run):
+    """Try, on the host, to write an object of the run's image with a key: the
+    command's status, what it said, and whether the object is there. It is past
+    the image's end, so no guest sees it. The client states the address client, as
+    the host's kernel would: librados states the one that the first monitor sees,
+    so the connection to the monitor (port 3300) comes from it, and the one to the
+    OSD from the host's own."""
+    h, (pool, ns, _) = hosts[host], run.image.split("/")
+    obj = data_prefix(run) + ".ffffffffffffffff"
+    conf = control.succeed("grep -E 'fsid|mon_host' /var/lib/ceph-test/ceph.conf")
+    h.succeed(f"umask 077; printf '[global]\n%s\n' {shlex.quote(conf)} >/tmp/probe.conf; printf '[{user}]\nkey = {key}\n' >/tmp/probe.key; echo probe >/tmp/probe")
+    control.succeed(f"ip route add {client}/32 via {storage_address(host)}")
+    h.succeed(f"ip addr add {client}/32 dev lo && ip route add 192.168.1.1 dev eth1 src {client} table 77"
+              " && ip rule add to 192.168.1.1 ipproto tcp dport 3300 table 77")
+    rc, out = h.execute(f"timeout 60 rados -c /tmp/probe.conf --name {user} --keyring /tmp/probe.key -p {pool} -N {ns} put {obj} /tmp/probe 2>&1")
+    h.succeed(f"ip rule del table 77 && ip route flush table 77 && ip addr del {client}/32 dev lo && rm /tmp/probe.conf /tmp/probe.key /tmp/probe")
+    control.succeed(f"ip route del {client}/32")
+    return rc, out.strip(), obj in control.succeed(f"rados {CEPH} -p {pool} -N {ns} ls").split()
+
+
+def kept_without_access(run, now):
+    """A KNOWN GAP. It goes with provider-ceph's planned rule, which ends a block
+    without anybody's word and deletes the user first; then neither may be left.
+
+    Two things of a run whose host was lost stay at Ceph: its block, and its cephx
+    user. The host's word would end the user, but has no way to the provider once
+    central let the grant go. The user can do no harm: it has the caps that
+    provider-ceph names (rbdconn.ExcludedCaps), which reach no data, and a write with
+    its key from its host is refused."""
+    pool, ns, _ = run.image.split("/")
+    user, live = (next(u for u in users() if u["entity"] == r.user) for r in (run, now))
+    ip, header = storage_address(run.host), data_prefix(run).replace("rbd_data", "rbd_header")
+    want = {"mon": f"allow r network {run.address}/32",
+            "osd": f"allow pool={pool} namespace={ns} object_prefix {header} class rbd get_size network {ip}/32"}
+    assert user["caps"] == want, f"{run.user} has the caps {user['caps']}, want {want}"
+    assert f"{run.address}:0/0" in blocked()[0], f"{run.address} is not blocked"
+    # The counter-check: the same write from the same host, by a user with the caps
+    # of the run that is alive, for this host and an address that is not blocked.
+    probe = "240.0.0.9"
+    mon = live["caps"]["mon"].replace(now.address, probe)
+    osd = live["caps"]["osd"].replace(f"network {storage_address(now.host)}/32", f"network {ip}/32")
+    ceph(f"auth get-or-create client.probe mon {shlex.quote(mon)} osd {shlex.quote(osd)}")
+    rc, out, written = write_from(run.host, "client.probe", ceph("auth get-key client.probe").strip(), probe, run)
+    ceph("auth rm client.probe")
+    assert rc == 0 and written, f"a live run's caps cannot write either, so this check says nothing: {rc}, {out}"
+    control.succeed(f"rados {CEPH} -p {pool} -N {ns} rm {data_prefix(run)}.ffffffffffffffff")
+    # 124 is no answer within a minute, which is no refusal.
+    rc, out, written = write_from(run.host, run.user, run.key, run.address, run)
+    assert rc not in (0, 124) and not written, f"a write with {run.user}'s key was not refused: {rc}, {out}"
+    print(f"RESULT known gap, {run.name}'s epoch {run.epoch}, whose host was lost: Ceph keeps the block of {run.address} and the user {run.user},"
+          f" which reaches no data; a write with its key from {run.host} was refused: {out}", flush=True)
+
+
 # --- The journal.
 
 def start_journal(name, witness, port):
@@ -172,7 +233,8 @@ def host_holds(host, runs):
 
 def nothing_left(host, ended, fenced=()):
     """No record of an ended run is on the host, in the APIs or at Ceph. Central
-    keeps the Fence of a run whose host was lost, fenced, until its Machine goes.
+    keeps the Fence of a run whose host was lost, fenced, until its Machine goes,
+    and Ceph its user (kept_without_access, a known gap).
 
     By design a provider notes the ids that it must never start again: the Ceph
     plugin and evpn until the host's next boot, cloud-hypervisor for good. That is
@@ -194,7 +256,8 @@ def nothing_left(host, ended, fenced=()):
         fences = [o["metadata"]["name"] for o in items("-A fences.runtime.ectobase.dev", cell)]
         want = [] if cell else [f"{r.name}.e{r.epoch}" for r in fenced]
         assert not left and fences == want, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}, want {want}"
-    assert not {r.user for r in ended} & {u["entity"] for u in users()}, "an ended run still has a user at Ceph"
+    kept = {r.user for r in ended} & {u["entity"] for u in users()}
+    assert kept == {r.user for r in fenced}, f"Ceph has the users {kept} of ended runs, want those of {[r.epoch for r in fenced]}"
     return True
 
 
@@ -280,8 +343,9 @@ def recovered(on, crashed_at, how):
     ended_for_good(ended, now)
     # The old KEY: nobody logs in with it any more. This says nothing about a
     # session that was open, which only the block ends (blocked_before).
-    wait("the old run's user to be gone", 300, lambda: old.user not in {u["entity"] for u in users()}) if on == old.host else None
+    # A lost host's is another matter (kept_without_access).
     if on == old.host:
+        wait("the old run's user to be gone", 300, lambda: old.user not in {u["entity"] for u in users()})
         assert "error connecting to the cluster" in login(old), f"the old key still logs in: {login(old)}"
     assert "access denied" in login(now), f"the present key does not log in, so this check says nothing: {login(now)}"
     # The network: the same address, reached from a VM that never stopped.
@@ -338,7 +402,7 @@ with subtest("case 2: the host comes back"):
     print(f"RESULT case 2: hosta returned {time.monotonic() - started:.0f} s after its start", flush=True)
     host_holds("hosta", [])
     wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=ended[-1:]))
-    assert "error connecting to the cluster" in login(ended[-1]), f"the old key still logs in: {login(ended[-1])}"
+    kept_without_access(ended[-1], now)
     assert machine("vm-a")["status"]["epoch"] == now.epoch, "vm-a moved again"
     list_left("after four crashes")
     # The only room is on hosta.
@@ -360,6 +424,7 @@ with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
     wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
     for name in hosts:
         wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+    assert "error connecting to the cluster" in login(ended[-1]), f"the lost host's key still logs in: {login(ended[-1])}"
     assert not users(), f"Ceph still has the users {[u['entity'] for u in users()]}"
     entries, _ = blocked()
     assert entries == {f"{r.address}:0/0" for r in ended}, f"the blocklist has {entries}"

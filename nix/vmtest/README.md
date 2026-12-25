@@ -36,6 +36,12 @@ After every crash:
   run; at Ceph no user, watcher or lock of it; in the APIs no object of it.
   Only the Fence of a run whose host was lost stays, until its Machine is deleted.
   The blocklist has one entry per ended run and nobody else's.
+- *A lost host's run: a known gap.* Its cephx user stays until the volume is deleted,
+  as the host's word that would end it has no way to the provider any more. The test
+  accepts this one user only, with the caps that provider-ceph names, and tries a
+  write with its key from the returned host. Ceph has to refuse it, and to take the
+  same write from a user with a live run's caps. The run's block stays too. Once
+  provider-ceph ends blocks without anybody's word, this exception goes.
 - *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
 - *The network.* The VM keeps its address, and a VM that never stopped reaches it.
 

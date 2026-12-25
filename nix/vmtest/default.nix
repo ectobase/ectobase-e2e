@@ -154,7 +154,7 @@ let
       # Nested KVM for cloud-hypervisor; krbd; what the evpn agent uses.
       boot.kernelModules = [ "kvm-amd" "kvm-intel" "rbd" "dm_mod" "vxlan" "bridge" "tun" "sch_ingress" "cls_bpf" "act_gact" "nf_tables" "nft_ct" "nft_meta_bridge" ];
       networking.dhcpcd.denyInterfaces = [ "ecto*" "br-*" "vx-*" ];
-      environment.systemPackages = with pkgs; [ iproute2 jq lvm2 util-linux ];
+      environment.systemPackages = with pkgs; [ pkgs.ceph iproute2 jq lvm2 util-linux ];
       systemd.tmpfiles.rules = [
         "d /var/lib/ectobase/computelet/journal 0700"
         "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
