@@ -15,8 +15,9 @@ import (
 // TestE2E runs the scenarios in order on one environment; each builds on
 // the state the one before leaves, so the first failure ends the run.
 func TestE2E(t *testing.T) {
-	if env.LiveMigration {
-		t.Fatalf("the suite tests the supported configuration; this environment was made with %s=1", harness.LiveMigrationEnv)
+	if env.LiveMigration || env.Delegation {
+		t.Fatalf("the suite tests the supported configuration; this environment was made with live migration %v (%s) and delegation %v (%s)",
+			env.LiveMigration, harness.LiveMigrationEnv, env.Delegation, harness.DelegationEnv)
 	}
 	runScenarios(t, []scenario{
 		{"Environment", testEnvironment},

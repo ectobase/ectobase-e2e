@@ -54,7 +54,7 @@ func testHeldSource(t *testing.T) {
 
 	rec := &heldSourceRecord{moveRecord: moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}}
 	t.Cleanup(func() { record(t, "live-migration-held-source.json", rec) })
-	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt, harness.CellA)
+	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src, oldAtt, harness.CellA)
 	t.Cleanup(func() { w.finish(&rec.moveRecord) }) // before the record's cleanup
 	letGo := holdDevice(t, from, oldAtt)
 	before := osdMapNow(t)

@@ -72,6 +72,9 @@ func benchCases() []benchCase {
 // first; and at the first migration that has a problem, with the environment
 // as it was then.
 func TestLiveMigrationBenchmark(t *testing.T) {
+	if env.Delegation {
+		t.Fatalf("delegation is on in this environment; the benchmark needs one without %s", harness.DelegationEnv)
+	}
 	if !env.LiveMigration {
 		t.Fatalf("live migration is off in this environment; %s=1 makes one with it (make e2e-bench)", harness.LiveMigrationEnv)
 	}
@@ -213,7 +216,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	id := uint64(time.Now().UnixNano())
 	run(t, src, fmt.Sprintf("e2e-guest load %x %s %s", id, c.load, strings.Join(devices, " ")), time.Minute)
 	run(t, b.peer, "e2e-guest probe "+b.ip[c.machine], time.Minute)
-	w := watchGuests(t, c.machine, m.Metadata.UID, src.ID, harness.CellA)
+	w := watchGuests(t, c.machine, m.Metadata.UID, src, harness.CellA)
 	defer w.finish(&moveRecord{}) // when the run is given up
 	time.Sleep(benchLead)
 

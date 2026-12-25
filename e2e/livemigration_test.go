@@ -44,6 +44,9 @@ const (
 // not part of the default suite (TestE2E) and needs an environment made
 // with the opt-in (make e2e-live-migration, harness.LiveMigrationEnv).
 func TestLiveMigration(t *testing.T) {
+	if env.Delegation {
+		t.Fatalf("delegation is on in this environment; the scenario needs one without %s", harness.DelegationEnv)
+	}
 	if !env.LiveMigration {
 		t.Fatalf("live migration is off in this environment; %s=1 makes one with it (make e2e-live-migration)", harness.LiveMigrationEnv)
 	}
@@ -60,6 +63,9 @@ func TestLiveMigration(t *testing.T) {
 // starts. By hand, on a kept environment: make e2e-test
 // E2E_RUN='^TestLiveMigrationRefused$$'.
 func TestLiveMigrationRefused(t *testing.T) {
+	if env.Delegation {
+		t.Fatalf("delegation is on in this environment; the scenario needs one without %s", harness.DelegationEnv)
+	}
 	if env.LiveMigration {
 		t.Fatalf("live migration is on in this environment; the scenario needs one without %s", harness.LiveMigrationEnv)
 	}
@@ -168,12 +174,8 @@ var withinCell *moveRecord
 // What is seen of both cells at once, and what is not, is in the record (Seen).
 func testLiveBetweenCells(t *testing.T) {
 	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, harness.CellA.Name)...))
-	from, to := m.Status.Host, cellHosts(t, harness.CellB.Name)[0]
-	p, old := machine(t, vmP), guest(t, vmP)
-	moveToCell(t, vmP, p.Status.Epoch, "Offline", harness.CellA, otherCellAHost(t, from))
-	waitMigrated(t, vmP, p.Status.Epoch, otherCellAHost(t, from))
-	instanceGone(t, to, old.ID, 5*time.Minute)
-	hostIsEmpty(t, to)
+	to := cellHosts(t, harness.CellB.Name)[0]
+	peerToCellA(t, m.Status.Host, to)
 
 	before := fmt.Sprintf("%s.e%d", vmL, m.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
@@ -185,6 +187,17 @@ func testLiveBetweenCells(t *testing.T) {
 		t.Logf("downtime %.3f s between the cells, %.3f s within cell-a; the peer's outage %.1f s and %.1f s; the whole move %.1f s and %.1f s",
 			rec.DowntimeSeconds, w.DowntimeSeconds, rec.OutageSeconds, w.OutageSeconds, rec.DurationSeconds, w.DurationSeconds)
 	}
+}
+
+// peerToCellA moves vm-p offline from cell-b's host b to cell-a's host that is not a,
+// so that it is on neither side of a move from a to b.
+func peerToCellA(t *testing.T, a, b string) {
+	t.Helper()
+	p, old := machine(t, vmP), guest(t, vmP)
+	moveToCell(t, vmP, p.Status.Epoch, "Offline", harness.CellA, otherCellAHost(t, a))
+	waitMigrated(t, vmP, p.Status.Epoch, otherCellAHost(t, a))
+	instanceGone(t, b, old.ID, 5*time.Minute)
+	hostIsEmpty(t, b)
 }
 
 // nothingInCell waits until c's API has nothing of Machine uid: no instance, no grant,
@@ -265,6 +278,9 @@ func onlyAtEvpn(t *testing.T, uid string, epoch int64) {
 // movesLive moves m, which is vm-l and runs, to the host to, by calling request, and
 // fails unless all holds that testLiveMigration names. What it saw is recorded in
 // artifacts/record/<name>-<UTC time>.json, and returned.
+//
+// For a Machine that is delegated to its cell too: its runs, and their grants, are then
+// the cells' own (harness.Guest.Cell), and have epochs of their own (epochsAfter).
 func movesLive(t *testing.T, m harness.Machine, to, name string, request func()) *moveRecord {
 	t.Helper()
 	vol := waitVolume(t, vmL+"-root")
@@ -275,7 +291,7 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 	ping(t, peer, ip)
 	supportsLive(t, vmL, epoch)
 	boot := bootID(t, src)
-	oldAtt := readyGrant(t, vmL+"-root")
+	oldAtt := attachmentOf(t, vmL+"-root", src)
 	oldMap := onlyMapping(t, vol.Metadata.UID)
 	if user := mappingUser(t, from, oldMap.ID); !userOf(user, oldAtt) || oldMap.ReadOnly || !mappedOn(t, from, oldMap) {
 		t.Fatalf("%s's mapping is %+v as %s; want a writable one of %s as a user of %s", vmL, oldMap, user, from, oldAtt)
@@ -289,12 +305,12 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 		cells = append(cells, c)
 	}
 	rec := &moveRecord{From: from, To: to, FromCell: cells[0].Name, ToCell: cells[len(cells)-1].Name, Seen: seenAtOnce,
-		IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
+		IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceRun: src.Epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
 	if len(cells) > 1 {
 		rec.within(withinCell)
 	}
 	t.Cleanup(func() { record(t, name+"-"+time.Now().UTC().Format("20060102T150405Z")+".json", rec) })
-	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt, cells...)
+	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src, oldAtt, cells...)
 	t.Cleanup(func() { w.finish(rec) }) // before the record's cleanup
 	time.Sleep(3 * time.Second)
 
@@ -304,7 +320,7 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 	request()
 	r := waitMigrated(t, vmL, epoch, to)
 	dst := guest(t, vmL)
-	rec.TargetEpoch = r.Status.Epoch
+	rec.TargetEpoch, rec.TargetRun = r.Status.Epoch, dst.Epoch
 
 	// The source goes: its units, tap, mapping and user, and nothing is owed
 	// for it.
@@ -336,7 +352,7 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 	rec.checkGuests(t)
 	rec.checkJournal(t, entries, requested)
 
-	newAtt := readyGrant(t, vmL+"-root")
+	newAtt := attachmentOf(t, vmL+"-root", dst)
 	newMap := onlyMapping(t, vol.Metadata.UID)
 	if user := mappingUser(t, to, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ReadOnly || !mappedOn(t, to, newMap) {
 		t.Errorf("the target's mapping is %+v as %s; want a writable one of %s as a user of %s, not %s", newMap, user, to, newAtt, oldAtt)
@@ -354,8 +370,25 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 		"relay source":        relayLog(t, from, src.ID),
 		"relay target":        relayLog(t, to, dst.ID),
 	}
-	rec.checkAttempt(t, r, src.ID, dst.ID)
+	rec.checkAttempt(t, r, epochsAfter(m), src.ID, dst.ID)
 	return rec
+}
+
+// moveEpochs are the epochs that a live move takes: the Machine's next, its run's, and
+// the one of the attempt (status.migration.targetEpoch).
+type moveEpochs struct{ machine, run, attempt int64 }
+
+// epochsAfter are those of m's next live move. It takes one epoch of a Machine that
+// central runs. That of a delegated one goes above all that its cell may use: first the
+// place that is held in the other cell, then the assignment to it, then the first run
+// there.
+func epochsAfter(m harness.Machine) moveEpochs {
+	if m.Status.Delegated() {
+		end := m.Status.DelegatedUpToEpoch
+		return moveEpochs{machine: end + 2, run: end + 3, attempt: end + 1}
+	}
+	next := m.Status.Epoch + 1
+	return moveEpochs{machine: next, run: next, attempt: next}
 }
 
 // supportsLive fails unless each grant of Machine name at epoch can be held
@@ -451,11 +484,14 @@ var endpointToken = regexp.MustCompile(`(ch-migrate://[^/\s"]+/)[^\s",}]+`)
 
 // moveRecord is artifacts/record/live-migration-<time>.json.
 type moveRecord struct {
-	From, To                           string
-	FromCell, ToCell                   string `json:",omitempty"`
-	Seen                               string `json:",omitempty"`
-	IP, MAC, BootID                    string
-	SourceEpoch, TargetEpoch           int64
+	From, To                 string
+	FromCell, ToCell         string `json:",omitempty"`
+	Seen                     string `json:",omitempty"`
+	IP, MAC, BootID          string
+	SourceEpoch, TargetEpoch int64
+	// SourceRun and TargetRun are the epochs of the two runs: the Machine's own, but
+	// for a delegated one.
+	SourceRun, TargetRun               int64 `json:",omitempty"`
 	AttemptID                          string
 	SourceAttachment, TargetAttachment string
 	SourceMapping, TargetMapping       harness.RBDMapping
@@ -649,10 +685,10 @@ func (r *moveRecord) checkWriters(t *testing.T) {
 // checkAttempt fails unless what central and the cells showed is one live
 // attempt that succeeded, and the source's host and the volumeprovider say that
 // the source let go.
-func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUID string) {
+func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, after moveEpochs, srcUID, dstUID string) {
 	t.Helper()
-	if r.TargetEpoch != r.SourceEpoch+1 {
-		t.Errorf("%s went from epoch %d to %d; a live migration takes one", vmL, r.SourceEpoch, r.TargetEpoch)
+	if r.TargetEpoch != after.machine || r.TargetRun != after.run {
+		t.Errorf("%s went from epoch %d to %d and runs at %d; want %d and %d", vmL, r.SourceEpoch, r.TargetEpoch, r.TargetRun, after.machine, after.run)
 	}
 	want := fmt.Sprintf("live: the Machine runs at epoch %d", r.TargetEpoch)
 	if c := harness.ConditionOf(m.Status.Conditions, "Migration"); c == nil || c.Message != want {
@@ -667,7 +703,7 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 			if len(r.Phases) == 0 || r.Phases[len(r.Phases)-1] != mig.Phase {
 				r.Phases = append(r.Phases, mig.Phase)
 			}
-			if mig.Mode != "Live" || mig.TargetEpoch != r.TargetEpoch || mig.AttemptID == "" || (r.AttemptID != "" && mig.AttemptID != r.AttemptID) {
+			if mig.Mode != "Live" || mig.TargetEpoch != after.attempt || mig.AttemptID == "" || (r.AttemptID != "" && mig.AttemptID != r.AttemptID) {
 				t.Errorf("an attempt that is not the one live attempt %s: %+v", r.AttemptID, mig)
 			}
 			r.AttemptID = mig.AttemptID
@@ -680,10 +716,10 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 			reported = reported || (e.Report.AttemptID == r.AttemptID && e.Report.Phase == "Succeeded")
 		case e.Kind == "MachineInstance" && e.CentralUID == dstUID:
 			received = received || harness.IsTrue(e.Conditions, "MigrationTargetReady")
-		case e.Kind == "NetworkAttachment" && e.Epoch == r.TargetEpoch:
-			promotedNet = promotedNet || e.PromotedEpoch == r.TargetEpoch
-		case e.Kind == "VolumeAttachment" && e.Epoch == r.TargetEpoch:
-			promotedVol = promotedVol || e.PromotedEpoch == r.TargetEpoch
+		case e.Kind == "NetworkAttachment" && e.Epoch == r.TargetRun:
+			promotedNet = promotedNet || e.PromotedEpoch == r.TargetRun
+		case e.Kind == "VolumeAttachment" && e.Epoch == r.TargetRun:
+			promotedVol = promotedVol || e.PromotedEpoch == r.TargetRun
 			released = released || (e.Handover != nil && *e.Handover == volumeHandover{Source: "Released", Complete: true})
 		}
 	}
@@ -726,7 +762,11 @@ func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUI
 type moveObject struct {
 	Kind     string       `json:"kind"`
 	Metadata harness.Meta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		Role          string                 `json:"role"`
+		AssignmentRef *harness.AssignmentRef `json:"assignmentRef"`
+	} `json:"spec"`
+	Status struct {
 		State                string              `json:"state"`
 		Phase                string              `json:"phase"`
 		Host                 string              `json:"host"`
@@ -736,6 +776,13 @@ type moveObject struct {
 		Conditions           []harness.Condition `json:"conditions"`
 		Migration            *moveMigration      `json:"migration"`
 		Handover             *volumeHandover     `json:"handover"`
+		// Responsible is a Machine's, or an assignment's in its cell, and Execution an
+		// assignment's: what the cell runs of it, and its part in a move to another cell.
+		Responsible *harness.Responsible `json:"responsible"`
+		Execution   *struct {
+			Epoch    int64         `json:"epoch"`
+			Handover *cellHandover `json:"handover"`
+		} `json:"execution"`
 	} `json:"status"`
 }
 
@@ -760,6 +807,14 @@ type volumeHandover struct {
 	Complete bool   `json:"complete"`
 }
 
+// cellHandover is a cell's part in a live move between cells, without the endpoint,
+// which holds a token.
+type cellHandover struct {
+	AttemptID string `json:"attemptID"`
+	State     string `json:"state"`
+	Message   string `json:"message,omitempty"`
+}
+
 // moveEvent is a state of one object, as a watch in Scope (central or
 // a cell) brought it.
 type moveEvent struct {
@@ -767,15 +822,18 @@ type moveEvent struct {
 	Scope         string
 	Kind, Name    string
 	CentralUID    string
-	Epoch         int64               `json:",omitempty"`
-	State         string              `json:",omitempty"`
-	Host          string              `json:",omitempty"`
-	PromotedEpoch int64               `json:",omitempty"`
-	Handover      *volumeHandover     `json:",omitempty"`
-	Deleting      bool                `json:",omitempty"`
-	Machine       *moveMigration      `json:",omitempty"`
-	Report        *moveMigration      `json:",omitempty"`
-	Conditions    []harness.Condition `json:",omitempty"`
+	Epoch         int64                `json:",omitempty"`
+	State         string               `json:",omitempty"`
+	Host          string               `json:",omitempty"`
+	PromotedEpoch int64                `json:",omitempty"`
+	Handover      *volumeHandover      `json:",omitempty"`
+	Role          string               `json:",omitempty"`
+	Responsible   *harness.Responsible `json:",omitempty"`
+	CellHandover  *cellHandover        `json:",omitempty"`
+	Deleting      bool                 `json:",omitempty"`
+	Machine       *moveMigration       `json:",omitempty"`
+	Report        *moveMigration       `json:",omitempty"`
+	Conditions    []harness.Condition  `json:",omitempty"`
 }
 
 // moveWatch samples a move from before the request until finish.
@@ -785,6 +843,8 @@ type moveWatch struct {
 	wg     sync.WaitGroup
 	once   sync.Once
 	origin time.Time
+	// delegated: the runs are the cells' own.
+	delegated bool
 
 	disk   *diskWatch
 	source []harness.VCPUSample
@@ -798,16 +858,16 @@ type moveWatch struct {
 
 // watchMove starts sampling the move of the Machine machineUID, whose
 // volume is mapped by oldMap for the grant oldAtt, and whose source instance
-// is srcUID:
+// is src:
 //   - every 10 ms the vCPU threads' CPU time of both VMMs, and the
 //     volume's krbd mappings and the source's device (diskWatch), without a
 //     process of its own;
 //   - as fast as the CLIs answer, the lock's owners and the watchers;
 //   - by watches, the Machine, its instances and grants, in central and in
 //     cells.
-func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, cells ...*harness.Cell) *moveWatch {
+func watchMove(t *testing.T, machineUID, volume string, src harness.Guest, oldAtt string, cells ...*harness.Cell) *moveWatch {
 	t.Helper()
-	w := watchGuests(t, vmL, machineUID, srcUID, cells...)
+	w := watchGuests(t, vmL, machineUID, src, cells...)
 	stop := w.ctx.Done()
 	w.disk.volume, w.disk.attachment = volume, oldAtt
 	w.disk.start(&w.wg, stop)
@@ -816,10 +876,10 @@ func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, cells ..
 
 // watchGuests is the part of watchMove that costs the host next to nothing,
 // of the move of the Machine name: the vCPU samples and the watches.
-func watchGuests(t *testing.T, name, machineUID, srcUID string, cells ...*harness.Cell) *moveWatch {
+func watchGuests(t *testing.T, name, machineUID string, src harness.Guest, cells ...*harness.Cell) *moveWatch {
 	t.Helper()
 	wctx, cancel := context.WithCancel(ctx)
-	w := &moveWatch{ctx: wctx, cancel: cancel, origin: time.Now(), disk: &diskWatch{}}
+	w := &moveWatch{ctx: wctx, cancel: cancel, origin: time.Now(), delegated: src.Cell != nil, disk: &diskWatch{}}
 	stop := wctx.Done()
 	var srcPID, dstPID int
 	var searched time.Time
@@ -828,7 +888,7 @@ func watchGuests(t *testing.T, name, machineUID, srcUID string, cells ...*harnes
 		if srcPID == 0 || dstPID == 0 && now.Sub(searched) > 50*time.Millisecond {
 			searched = now
 			if srcPID == 0 {
-				srcPID = harness.FindVMM("/proc", srcUID)
+				srcPID = harness.FindVMM("/proc", src.ID)
 			}
 			w.mu.Lock()
 			id := w.dstUID
@@ -877,7 +937,7 @@ func watchGuests(t *testing.T, name, machineUID, srcUID string, cells ...*harnes
 						}
 						return
 					}
-					w.see(cell.String(), srcUID, o)
+					w.see(cell.String(), src.ID, o)
 				}
 			})
 		}
@@ -890,12 +950,15 @@ func (w *moveWatch) see(scope, srcUID string, o moveObject) {
 	l := o.Metadata.Labels
 	e := moveEvent{At: time.Now(), Scope: scope, Kind: o.Kind, Name: o.Metadata.Name, CentralUID: o.Metadata.UID,
 		State: o.Status.State + o.Status.Phase, Host: o.Status.Host, PromotedEpoch: o.Status.PromotedEpoch,
-		Handover: o.Status.Handover,
+		Handover: o.Status.Handover, Role: o.Spec.Role, Responsible: o.Status.Responsible,
 		Deleting: o.Metadata.DeletionTimestamp != "", Conditions: o.Status.Conditions}
 	if uid := l["runtime.ectobase.dev/central-uid"]; uid != "" {
 		e.CentralUID = uid
 	}
 	e.Epoch, _ = strconv.ParseInt(l["runtime.ectobase.dev/epoch"], 10, 64)
+	if x := o.Status.Execution; x != nil {
+		e.CellHandover = x.Handover
+	}
 	if o.Kind == "Machine" {
 		e.Machine = o.Status.Migration
 		if e.Machine == nil {
@@ -906,7 +969,9 @@ func (w *moveWatch) see(scope, srcUID string, o moveObject) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if o.Kind == "MachineInstance" && e.CentralUID != srcUID {
+	// Of a delegated Machine only what its cell made for an assignment runs: not the
+	// assignments, and not the place that central holds in the other cell.
+	if o.Kind == "MachineInstance" && e.CentralUID != srcUID && w.delegated == (o.Spec.AssignmentRef != nil) {
 		w.dstUID = e.CentralUID
 	}
 	w.events = append(w.events, e)

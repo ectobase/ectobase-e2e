@@ -255,8 +255,34 @@ Last, the VM moves live from cell-a to cell-b, as central manages it
 stay in cell-a or attached at evpn. Its downtime stands beside that of the move
 within the cell in `artifacts/record/live-migration-between-cells-<time>.json`. The
 record also says what was seen of both cells at once (`Seen`): the guests, the
-mappings and Ceph were, the APIs of the two cells were not. The live move of a Machine
-that is delegated to its cell is not covered.
+mappings and Ceph were, the APIs of the two cells were not. The Machine that
+its cell runs by itself has a scenario of its own.
+
+#### A Machine that its cell runs
+
+```
+make e2e-delegated-live-migration        # Up with live migration and delegation on, the scenario, Down
+```
+
+`E2E_DELEGATION=1` turns delegation on for one environment. It is off by default, and
+every other suite refuses such an environment. What it sets
+(`internal/harness/delegation.go`):
+
+| Component | Setting |
+|---|---|
+| ceph, evpn | `enableDelegation`, and both cells in `cells`: each provider serves each cell directly, with a client certificate of the cell's CA |
+| core | no switch: the MachineClass `e2e-small-delegated` asks for it (`manifests/delegation.yaml`) |
+
+Up fails unless both providers then offer `delegation` and renew their Lease in each
+cell.
+
+The scenario (`TestDelegatedLiveMigration`, `e2e/delegatedlive_test.go`): cell-a runs
+the VM itself, and its operator has it moved live to cell-b. All checks of the other
+moves hold. Besides, `status.responsible` must say who has the Machine: cell-a before the
+move, nobody while the guest is on its way, cell-b after it, by the word of central and of
+the cells. Nothing of the old assignment, its run or the place that was held may be left,
+and nothing may have been fenced. The record is
+`artifacts/record/delegated-live-migration-between-cells-<time>.json`.
 
 `TestLiveMigrationRefused` is the other side, for a kept default
 environment: an explicit `Live` is `Blocked` and nothing starts.

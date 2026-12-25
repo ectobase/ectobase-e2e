@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 )
 
@@ -51,7 +52,8 @@ func releaseSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byt
 
 // cephRelease are helm's arguments for provider-ceph's release: the
 // volumeprovider with the CA of every cell, by the UID of its ComputeCell
-// (uids, by the cell's name), and a volumeplugin on every host.
+// (uids, by the cell's name), and a volumeplugin on every host; with delegation on,
+// it serves the cells directly too.
 func cephRelease(e *Env, uids map[string]string) ([]string, error) {
 	var cas, hosts []map[string]string
 	for _, c := range Cells {
@@ -72,21 +74,21 @@ func cephRelease(e *Env, uids map[string]string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
+	delegation, err := e.delegationValues(cephInCell, "volumeprovider.enableDelegation", "volumePools[0].cells", uids)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
 		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"],
 		"--set-json", "volumePools[0].cellCAs=" + string(ca), "--set-json", "volumeplugin.hosts=" + string(host),
-		"--timeout", "5m"}, e.liveValues("ceph")...), nil
+		"--timeout", "5m"}, e.liveValues("ceph"), delegation), nil
 }
 
 // installCeph installs provider-ceph's release.
 func installCeph(ctx context.Context, e *Env) error {
-	uids := map[string]string{}
-	for _, c := range Cells {
-		var cc ComputeCell
-		if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
-			return err
-		}
-		uids[c.Name] = cc.Metadata.UID
+	uids, err := e.cellUIDs(ctx)
+	if err != nil {
+		return err
 	}
 	args, err := cephRelease(e, uids)
 	if err != nil {

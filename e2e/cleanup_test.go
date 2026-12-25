@@ -32,8 +32,8 @@ import (
 // release, and never cleans up anything itself. Down runs after it, so
 // Down's forced cleanup cannot hide a leak this check would see.
 //
-// No Machine of the suite is delegated to its cell; the record of one that was is
-// the reboot test's (nix/vmtest).
+// The same holds for a Machine that was delegated to its cell
+// (TestDelegatedLiveMigration).
 func testCleanup(t *testing.T) { cleanup(t, vmA, vmB, vmD) }
 
 // cleanup is testCleanup for the given Machines and their boot Volumes.

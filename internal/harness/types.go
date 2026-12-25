@@ -116,11 +116,67 @@ type Machine struct {
 
 // MachineStatus is a Machine's status.
 type MachineStatus struct {
-	State      string           `json:"state"`
-	Host       string           `json:"host"`
-	Epoch      int64            `json:"epoch"`
-	Migration  *MigrationStatus `json:"migration,omitempty"`
-	Conditions []Condition      `json:"conditions"`
+	State string `json:"state"`
+	Host  string `json:"host"`
+	Epoch int64  `json:"epoch"`
+	// DelegatedUpToEpoch is the end of the epochs that a cell has of a delegated
+	// Machine, and ExecutionEpoch the one of them that it runs, as it reported last.
+	DelegatedUpToEpoch int64            `json:"delegatedUpToEpoch"`
+	ExecutionEpoch     int64            `json:"executionEpoch"`
+	Responsible        *Responsible     `json:"responsible,omitempty"`
+	Migration          *MigrationStatus `json:"migration,omitempty"`
+	Conditions         []Condition      `json:"conditions"`
+}
+
+// Delegated reports whether its cell runs the Machine: its runs are then the cell's
+// own MachineInstances, which central does not have.
+func (s MachineStatus) Delegated() bool { return s.DelegatedUpToEpoch > 0 }
+
+// Responsible is who has a Machine: a cell or "central". Name is empty while the
+// Machine changes hands, and MovingTo is where it goes.
+type Responsible struct {
+	Name       string `json:"name,omitempty"`
+	MovingTo   string `json:"movingTo,omitempty"`
+	SinceEpoch int64  `json:"sinceEpoch,omitempty"`
+}
+
+// String is the name, with "->" and the cell it goes to if there is one.
+func (r *Responsible) String() string {
+	switch {
+	case r == nil:
+		return ""
+	case r.MovingTo != "":
+		return r.Name + "->" + r.MovingTo
+	}
+	return r.Name
+}
+
+// AssignmentRef is spec.assignmentRef of what a cell made of its own for a delegated
+// Machine, its runs and their grants: central's object that it stands for. GrantUID is
+// a grant's.
+type AssignmentRef struct {
+	Name     string `json:"name"`
+	GrantUID string `json:"grantUID,omitempty"`
+}
+
+// Instance is runtime.ectobase.dev/v1alpha1 MachineInstance, as far as a run of it is
+// found by it.
+type Instance struct {
+	Metadata Meta `json:"metadata"`
+	Spec     struct {
+		Role          string         `json:"role"`
+		Epoch         int64          `json:"epoch"`
+		AssignmentRef *AssignmentRef `json:"assignmentRef,omitempty"`
+	} `json:"spec"`
+	Status struct {
+		State       string       `json:"state"`
+		Host        string       `json:"host"`
+		Responsible *Responsible `json:"responsible,omitempty"`
+		// Execution is what an assignment's cell runs of it.
+		Execution *struct {
+			Epoch int64 `json:"epoch"`
+		} `json:"execution,omitempty"`
+	} `json:"status"`
 }
 
 // MigrationStatus is a Machine's status.migration; an attempt is in

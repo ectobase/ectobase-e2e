@@ -32,7 +32,8 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // VolumePool, naming the provider's ServiceAccount in ProvidersNamespace,
 // which core's release makes. The Job runs once the release's objects exist
 // and the provider exits until it is registered, so the providers' releases
-// are not awaited, only their hooks (WaitReady waits for the rest).
+// are not awaited, only their hooks (WaitReady waits for the rest). With delegation
+// on, evpn and ceph serve the cells directly too (DelegationEnv).
 //
 // Each cell, in its namespace (Cells): its egress NetworkPolicy first
 // (cellEgressPolicy), then core as a cell (cell-apiserver, a computelet per
@@ -45,20 +46,22 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // each cell gets its CellConfiguration (configureCell) once its
 // cell-apiserver is ready.
 func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
-	clients, originators := RandomPassword(), RandomPassword()
-	if err := installCentral(ctx, e, clients, originators); err != nil {
-		return fmt.Errorf("central: %w", err)
-	}
 	pkis := map[*Cell]map[string][]byte{}
 	for _, c := range Cells {
 		files, err := cellPKI(e, c)
-		if err == nil {
-			err = releaseSecrets(ctx, e, c, files)
-		}
 		if err != nil {
 			return fmt.Errorf("the certificates of %s: %w", c.Name, err)
 		}
 		pkis[c] = files
+	}
+	clients, originators := RandomPassword(), RandomPassword()
+	if err := installCentral(ctx, e, clients, originators, pkis); err != nil {
+		return fmt.Errorf("central: %w", err)
+	}
+	for _, c := range Cells {
+		if err := releaseSecrets(ctx, e, c, pkis[c]); err != nil {
+			return fmt.Errorf("the certificates of %s: %w", c.Name, err)
+		}
 	}
 	if err := installCeph(ctx, e); err != nil {
 		return fmt.Errorf("ceph: %w", err)
@@ -81,7 +84,9 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	return nil
 }
 
-func installCentral(ctx context.Context, e *Env, clients, originators string) error {
+// installCentral installs core and the providers in central, but for ceph. With
+// delegation on, the providers' certificates for the cells (pkis) come first.
+func installCentral(ctx context.Context, e *Env, clients, originators string, pkis map[*Cell]map[string][]byte) error {
 	infra := e.NodeIPs[InfraNode]
 	if _, err := e.Helm(ctx, "install", "ectobase", e.chart("ectobase"), "-n", SystemNamespace, "--create-namespace",
 		"-f", e.values("ectobase-central"), "--set", "image.tag="+e.Tags["ectobase"], "--wait", "--timeout", "5m"); err != nil {
@@ -100,6 +105,12 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.CreateCells(ctx); err != nil {
 		return err
 	}
+	var delegation []string
+	if e.Delegation {
+		if delegation, err = prepareDelegation(ctx, e, pkis); err != nil {
+			return fmt.Errorf("delegation: %w", err)
+		}
+	}
 	if err := e.EnsureNamespace(ctx, EvpnNamespace); err != nil {
 		return err
 	}
@@ -112,13 +123,13 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.ApplySecret(ctx, ProvidersNamespace, "e2e-bgp-originators", "Opaque", map[string][]byte{"password": []byte(originators)}); err != nil {
 		return err
 	}
-	if _, err := e.Helm(ctx, "install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
-		"-f", e.values("evpn"), "--set", "image.tag="+e.Tags["evpn"],
+	if _, err := e.Helm(ctx, append([]string{"install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
+		"-f", e.values("evpn"), "--set", "image.tag=" + e.Tags["evpn"],
 		"--set-json", fmt.Sprintf("controller.flags.rr=[%q]", infra),
 		"--set-json", fmt.Sprintf("rr.flags.clients=[%q]", e.Subnet),
 		"--set-json", fmt.Sprintf("rr.flags.originator=[%q]", infra),
 		"--set-json", fmt.Sprintf("node.flags.rr=[%q]", infra),
-		"--timeout", "5m"); err != nil {
+		"--timeout", "5m"}, delegation...)...); err != nil {
 		return err
 	}
 	if _, err := e.Helm(ctx, "install", "bridge", e.chart("bridge"), "-n", BridgeNamespace, "--create-namespace",

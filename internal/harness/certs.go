@@ -102,6 +102,7 @@ const (
 	groupCellBroker            = "ectobase:cell-broker"
 	groupCellScheduler         = "ectobase:cell-scheduler"
 	groupCellControllerManager = "ectobase:cell-controller-manager"
+	groupCellProviders         = "ectobase:cell-providers"
 	cellAdminUser              = "e2e-cell-admin"
 	groupCellAdmins            = "ectobase:cell-admins"
 )
@@ -109,8 +110,8 @@ const (
 // CellPKI issues one cell's certificates (cell-apiserver spec §5): a CA of
 // its own (ca.crt), the cell-apiserver's serving certificate for ips
 // (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
-// controller-manager.*), a cell admin's (admin.*) and
-// two certificates per host. hypervisor-<host>.* is the host's own: hosts maps
+// controller-manager.*), a cell admin's (admin.*), one for each provider that may
+// serve the cell directly (cellProviders), and two certificates per host. hypervisor-<host>.* is the host's own: hosts maps
 // each host to its storage addresses, which it names as IP SANs, the only
 // addresses the cell lets the host report on its Host (spec §4.2).
 // volumeplugin-<host>.* is its volume plugin's, which signs what the host says
@@ -192,6 +193,11 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 	}
 	if err := issue("admin", pkix.Name{CommonName: cellAdminUser, Organization: []string{groupCellAdmins}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
 		return nil, err
+	}
+	for _, p := range cellProviders {
+		if err := issue(p.cert, pkix.Name{CommonName: p.user, Organization: []string{groupCellProviders}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
+			return nil, err
+		}
 	}
 	for h, storage := range hosts {
 		if err := issue("hypervisor-"+h, pkix.Name{CommonName: hypervisorPrefix + h, Organization: []string{groupHypervisors}}, x509.ExtKeyUsageClientAuth, storage); err != nil {

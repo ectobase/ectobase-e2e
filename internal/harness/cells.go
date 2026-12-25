@@ -36,12 +36,11 @@ const CellNameLabel = "e2e.ectobase.dev/cell"
 // cellManifest is the operator's ComputeCell cell, labelled for the evpn
 // fabric (provider-evpn docs/operations.md, Step 6), for the bridge its
 // hosts have (BridgeCellLabel) and with its name (CellNameLabel). Its host
-// ranges are addresses, its hosts' storage addresses: the cells' hosts share
-// the kind network, and no address may be in two cells' ranges.
-func cellManifest(cell string, addresses []string) []byte {
+// ranges are hostRanges (Env.hostRanges).
+func cellManifest(cell string, hostRanges []string) []byte {
 	var ranges strings.Builder
-	for _, a := range addresses {
-		fmt.Fprintf(&ranges, "  - %s/32\n", a)
+	for _, r := range hostRanges {
+		fmt.Fprintf(&ranges, "  - %s\n", r)
 	}
 	return fmt.Appendf(nil, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: ComputeCell
@@ -56,16 +55,36 @@ spec:
 %[4]s`, cell, CellNameLabel, BridgeCellLabel, ranges.String())
 }
 
+// hostRanges are the addresses of c's hosts, their storage addresses, each as a
+// range: the cells' hosts share the kind network, and no address may be in two
+// cells' ranges.
+func (e *Env) hostRanges(c *Cell) []string {
+	var out []string
+	for _, h := range c.Hosts {
+		out = append(out, e.NodeIPs[h]+"/32")
+	}
+	return out
+}
+
+// cellUIDs are the UIDs of the cells' ComputeCells, by the cell's name.
+func (e *Env) cellUIDs(ctx context.Context) (map[string]string, error) {
+	uids := map[string]string{}
+	for _, c := range Cells {
+		var cc ComputeCell
+		if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
+			return nil, err
+		}
+		uids[c.Name] = cc.Metadata.UID
+	}
+	return uids, nil
+}
+
 // CreateCells registers the cells in central as an operator does: a
 // ComputeCell for each. Central's controller manager then makes each
 // cell's principal, credential agent ServiceAccount and heartbeat Lease.
 func (e *Env) CreateCells(ctx context.Context) error {
 	for _, c := range Cells {
-		var addresses []string
-		for _, h := range c.Hosts {
-			addresses = append(addresses, e.NodeIPs[h])
-		}
-		if err := e.Apply(ctx, cellManifest(c.Name, addresses)); err != nil {
+		if err := e.Apply(ctx, cellManifest(c.Name, e.hostRanges(c))); err != nil {
 			return fmt.Errorf("the ComputeCell %s: %w", c.Name, err)
 		}
 	}

@@ -39,6 +39,10 @@ func TestCellPKI(t *testing.T) {
 	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins", x509.ExtKeyUsageClientAuth)
+	// The providers that serve the cell directly (core docs/deployment.md, "Turning on
+	// delegation").
+	assertSubject(t, files, "provider-ceph", "system:provider:volumepool/ceph-a", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "provider-evpn", "system:provider:evpn.ectobase.dev", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
 	// A volume plugin's signs statements and does nothing else: not even its
 	// host's, and no server takes it for a client's (core docs/deployment.md).
 	for h := range hosts {

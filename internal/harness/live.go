@@ -31,23 +31,32 @@ import (
 const LiveMigrationEnv = "E2E_LIVE_MIGRATION"
 
 // LiveMigrationWanted reads LiveMigrationEnv.
-func LiveMigrationWanted() (bool, error) {
-	switch v := os.Getenv(LiveMigrationEnv); v {
+func LiveMigrationWanted() (bool, error) { return optIn(LiveMigrationEnv) }
+
+// optIn reads the opt-in env: 1 (on) or 0 (off, the default).
+func optIn(env string) (bool, error) {
+	switch v := os.Getenv(env); v {
 	case "", "0":
 		return false, nil
 	case "1":
 		return true, nil
 	default:
-		return false, fmt.Errorf("%s=%q: want 1 (on) or 0 (off)", LiveMigrationEnv, v)
+		return false, fmt.Errorf("%s=%q: want 1 (on) or 0 (off)", env, v)
 	}
 }
 
 // CheckLiveMigration fails when e was made with another LiveMigrationEnv
 // than the caller's: a reused environment keeps the one it was made with.
 func (e *Env) CheckLiveMigration() error {
-	want, err := LiveMigrationWanted()
-	if err == nil && want != e.LiveMigration {
-		err = fmt.Errorf("the environment was made with live migration %s, but %s asks for %s", onOff(e.LiveMigration), LiveMigrationEnv, onOff(want))
+	return checkOptIn(LiveMigrationEnv, "live migration", e.LiveMigration)
+}
+
+// checkOptIn fails when an environment made with (has) or without what is not the
+// one that env asks for.
+func checkOptIn(env, what string, has bool) error {
+	want, err := optIn(env)
+	if err == nil && want != has {
+		err = fmt.Errorf("the environment was made with %s %s, but %s asks for %s", what, onOff(has), env, onOff(want))
 	}
 	return err
 }

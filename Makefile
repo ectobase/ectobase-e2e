@@ -107,8 +107,15 @@ export E2E_TIMEOUT E2E_KEEP E2E_REUSE
 # TestLiveMigration any other.
 E2E_LIVE_MIGRATION ?= 0
 export E2E_LIVE_MIGRATION
-# E2E_RUN picks the test: the default suite, or the live migration's.
-ifeq ($(E2E_LIVE_MIGRATION),1)
+# E2E_DELEGATION=1 makes one whose cells may run and move Machines by
+# themselves (internal/harness/delegation.go). Off by default; only
+# TestDelegatedLiveMigration takes such an environment.
+E2E_DELEGATION ?= 0
+export E2E_DELEGATION
+# E2E_RUN picks the test: the default suite, or the one of these opt-ins.
+ifeq ($(E2E_LIVE_MIGRATION)$(E2E_DELEGATION),11)
+E2E_RUN ?= ^TestDelegatedLiveMigration$$
+else ifeq ($(E2E_LIVE_MIGRATION),1)
 E2E_RUN ?= ^TestLiveMigration$$
 else
 E2E_RUN ?= ^TestE2E$$
@@ -126,6 +133,10 @@ e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 ke
 .PHONY: e2e-live-migration
 e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1
+
+.PHONY: e2e-delegated-live-migration
+e2e-delegated-live-migration: ## EXPERIMENTAL: the live move between cells of a Machine that its cell runs, in an environment of its own, with live migration and delegation on
+	$(MAKE) e2e E2E_LIVE_MIGRATION=1 E2E_DELEGATION=1
 
 # The downtime benchmark (README): E2E_BENCH_ROUNDS rounds of one migration
 # per case, none started later than E2E_BENCH_BUDGET after the first. The

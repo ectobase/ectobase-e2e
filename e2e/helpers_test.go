@@ -90,10 +90,15 @@ type nic struct{ class, ref string }
 // evpnRef refers to the tenant's evpn Network.
 const evpnRef = "{apiGroup: evpn.ectobase.dev, kind: Network, name: " + network + "}"
 
-// machineManifest is Machine name, of the suite's MachineClass: with boot,
-// it boots from its boot volume, without, it has no disk; its interfaces
-// are net0, net1, … as nics; with cell, it selects that cell only.
+// machineManifest is machineOfClass of the suite's MachineClass.
 func machineManifest(name, cell string, boot bool, nics ...nic) string {
+	return machineOfClass(harness.MachineClass, name, cell, boot, nics...)
+}
+
+// machineOfClass is Machine name, of MachineClass class: with boot, it boots
+// from its boot volume, without, it has no disk; its interfaces are net0,
+// net1, … as nics; with cell, it selects that cell only.
+func machineOfClass(class, name, cell string, boot bool, nics ...nic) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: Machine
@@ -103,7 +108,7 @@ metadata:
 spec:
   power: "On"
   machineClassRef: {name: %s}
-`, ns, name, harness.MachineClass)
+`, ns, name, class)
 	if len(nics) > 0 {
 		b.WriteString("  interfaces:\n")
 	}
@@ -538,7 +543,12 @@ func setVolumes(t *testing.T, name, data string) {
 // grant is a runtime.ectobase.dev grant, as far as the suite reads it.
 type grant struct {
 	Metadata harness.Meta `json:"metadata"`
-	Status   struct {
+	Spec     struct {
+		InstanceUID   string                 `json:"instanceUID"`
+		Epoch         int64                  `json:"epoch"`
+		AssignmentRef *harness.AssignmentRef `json:"assignmentRef"`
+	} `json:"spec"`
+	Status struct {
 		Phase      string              `json:"phase"`
 		Conditions []harness.Condition `json:"conditions"`
 	} `json:"status"`
@@ -582,6 +592,35 @@ func readyGrant(t *testing.T, vol string) string {
 		return true, "", nil
 	})
 	return uid
+}
+
+// attachmentOf waits until g's grant of Volume vol is Ready, and returns its
+// attachment id: readyGrant's, or, of a run that is its cell's own, the UID of
+// central's grant and the run's epoch (core's BackendAttachmentID).
+func attachmentOf(t *testing.T, vol string, g harness.Guest) string {
+	t.Helper()
+	if g.Cell == nil {
+		return readyGrant(t, vol)
+	}
+	var v harness.Volume
+	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	eventually(t, 5*time.Minute, fmt.Sprintf("the VolumeAttachment of %s for the run of epoch %d in %s to be Ready", vol, g.Epoch, g.Cell.Name), func() (bool, string, error) {
+		gs, err := grantsOf(g.Cell, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+		if err != nil {
+			return false, "", err
+		}
+		for _, a := range gs {
+			if a.Spec.AssignmentRef != nil && a.Spec.InstanceUID == g.ID && a.Status.Phase == "Ready" {
+				id = fmt.Sprintf("%s.%d", a.Spec.AssignmentRef.GrantUID, a.Spec.Epoch)
+				return true, "", nil
+			}
+		}
+		return false, fmt.Sprintf("%+v", gs), nil
+	})
+	return id
 }
 
 // grantGone waits until central has no live VolumeAttachment of Volume vol
