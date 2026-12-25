@@ -46,6 +46,8 @@ const (
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
 	// probeVolume is the Volume of the round trip after the restoration.
 	probeVolume = vmB + "-probe"
+	// evpnControllerPods selects evpn's controller.
+	evpnControllerPods = "app.kubernetes.io/instance=evpn,app.kubernetes.io/component=controller"
 )
 
 // cellALease is cell-a's heartbeat Lease in central's harness.CellNamespace,
@@ -61,7 +63,12 @@ type centralLossRecord struct {
 	LongestGapSeconds int     `json:"longestGapSeconds"`
 	// KubeAPIOutageSeconds is how long central's kube-apiserver was down.
 	KubeAPIOutageSeconds float64 `json:"kubeAPIOutageSeconds"`
-	PowerEditError       string  `json:"powerEditError"`
+	// EvpnLeadsAgainSeconds is when evpn's frozen controller led again, counted
+	// from when the kube-apiserver was back, and EvpnReplacedSeconds when its
+	// replaced pod led, counted from the deletion: both without the ectobase API.
+	EvpnLeadsAgainSeconds float64 `json:"evpnLeadsAgainSeconds"`
+	EvpnReplacedSeconds   float64 `json:"evpnReplacedSeconds"`
+	PowerEditError        string  `json:"powerEditError"`
 	// CellLeaseRenewTimes are cell-a's heartbeat Lease's renewTime before the
 	// outage, at its end, and after central's Frozen window.
 	CellLeaseRenewTimes []string `json:"cellLeaseRenewTimes"`
@@ -94,7 +101,9 @@ type centralLossRecord struct {
 // central, is stopped, and its ectobase apiserver and controller manager
 // are scaled to 0. For the first kubeAPIOutage its kube-apiserver is down too,
 // where the evpn provider keeps its state; it is back for the restarts of pods,
-// as the suite's cells are hosted there. Meanwhile vm-b keeps pinging vm-a on
+// as the suite's cells are hosted there. evpn's controller, which froze, leads again
+// before the ectobase API is back, and so does its replacement when its pod is
+// deleted: each announces the fabric without it. Meanwhile vm-b keeps pinging vm-a on
 // the other host and never misses more than maxPingGap answers in a row, vm-a
 // writes its disk, and cell-a's broker and vm-a's computelet are
 // restarted: the guests keep their boot ids and their units (one
@@ -118,7 +127,7 @@ type centralLossRecord struct {
 // vm-b's power cycle, a gated power-on, completes.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
-		OutageSeconds: -1, KubeAPIOutageSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
+		OutageSeconds: -1, KubeAPIOutageSeconds: -1, EvpnLeadsAgainSeconds: -1, EvpnReplacedSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
 		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
 		AuthorityExpiredSeconds: -1, AuthorityBackSeconds: -1,
@@ -154,6 +163,8 @@ func testCentralLoss(t *testing.T) {
 	for _, c := range harness.Cells {
 		rec.AuthorityBefore[c.Name] = waitAuthority(t, c, time.Minute)
 	}
+
+	leader := evpnLeader(t)
 
 	run(t, gB, "ping -i 1 "+s.ipA+" >/tmp/central-loss.ping 2>&1 & echo $! >/tmp/central-loss.pid", time.Minute)
 	pinging := true
@@ -211,6 +222,9 @@ func testCentralLoss(t *testing.T) {
 	if err := harness.StartCentralKubeAPI(ctx, env); err != nil {
 		t.Fatal(err)
 	}
+	leader, rec.EvpnLeadsAgainSeconds = nextEvpnLeader(t, leader, "after its freeze")
+	kubectl(t, "-n", harness.ProvidersNamespace, "delete", "pod", "-l", evpnControllerPods, "--wait=false")
+	_, rec.EvpnReplacedSeconds = nextEvpnLeader(t, leader, "in a new pod")
 
 	// The computelet's readiness is mandatory: whether it adopted vm-a's
 	// running VM (no second unit, the same boot id) can only be judged
@@ -545,6 +559,34 @@ func waitPodReady(selector, node string, timeout time.Duration) error {
 		_, err := env.Kubectl(c, args...)
 		return err == nil, nil
 	})
+}
+
+// evpnLeader is the number of evpn's present leader (its FabricEpoch, which the
+// kube-apiserver serves): each new one draws a higher one before it announces.
+func evpnLeader(t *testing.T) int {
+	t.Helper()
+	out := kubectl(t, "-n", harness.EvpnNamespace, "get", "fabricepochs.evpn.ectobase.dev", "leader", "-o", "jsonpath={.spec.epoch}")
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		t.Fatalf("evpn's FabricEpoch: %q: %v", out, err)
+	}
+	return n
+}
+
+// nextEvpnLeader waits for a leader after the one numbered last, and returns its
+// number and how many seconds that took. Central's ectobase API is still down then.
+func nextEvpnLeader(t *testing.T, last int, what string) (int, float64) {
+	t.Helper()
+	start, n := time.Now(), last
+	eventually(t, 2*time.Minute, "evpn's controller to lead again "+what, func() (bool, string, error) {
+		n = evpnLeader(t)
+		return n > last, fmt.Sprintf("leader %d", n), nil
+	})
+	took := time.Since(start).Seconds()
+	if out, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name"); err == nil {
+		t.Fatalf("central's ectobase API answers already: %s", out)
+	}
+	return n, took
 }
 
 // waitReplacementReady waits up to timeout until a pod in cell-a's
