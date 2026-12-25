@@ -181,7 +181,8 @@ func onlyBlocked(t *testing.T, since harness.OSDMap, m harness.RBDMapping, what 
 // obligationsLeft are the volumeprovider's fence obligations of attachment att
 // once its host has let go of the volume. They are recorded, not checked: the
 // entry goes on the host's word that Ceph answered everything it had sent, and
-// else stays (provider-ceph docs/operations.md, "When an entry goes"). It fails
+// else by itself, hours later (provider-ceph docs/operations.md, "When an entry
+// goes"). It fails
 // if an entry that is owed was ever found missing (an incident).
 func obligationsLeft(t *testing.T, att string) []harness.FenceObligation {
 	t.Helper()

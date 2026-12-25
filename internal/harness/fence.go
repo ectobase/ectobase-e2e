@@ -11,8 +11,9 @@ import (
 
 // The Ceph provider keeps the address of every fenced credential on the OSD
 // blocklist as a fence obligation, until the host's word or an operator's evidence
-// ends it (provider-ceph docs/operations.md, "When an entry goes"): an entry
-// removed by hand is reinstalled and opens a data-integrity incident.
+// ends it, or by itself after 3 to 4 hours, which no run waits for (provider-ceph
+// docs/operations.md, "When an entry goes"): an entry removed by hand is
+// reinstalled and opens a data-integrity incident.
 
 // fenceCLIFlags are the volumeprovider's own Ceph flags, as its chart runs
 // it (values/ceph.yaml): its fence commands run with them in its pod.
