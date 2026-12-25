@@ -42,12 +42,12 @@ def noted(what):
 
 # --- A tenant's objects and guests.
 
-def tenant(name, machine_class="tiny"):
+def tenant(name):
     """A Machine with a boot disk and an interface."""
     apply({"apiVersion": "storage.ectobase.dev/v1alpha1", "kind": "Volume", "metadata": {"namespace": NS, "name": f"{name}-root"},
            "spec": {"volumeClassRef": {"name": "ceph"}, "size": "1Gi", "source": {"image": {"reference": "registry.e2e:5000/e2e/guest:v1"}}}})
     apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "Machine", "metadata": {"namespace": NS, "name": name},
-           "spec": {"power": "On", "machineClassRef": {"name": machine_class},
+           "spec": {"power": "On", "machineClassRef": {"name": "tiny"},
                     "interfaces": [{"name": "net0", "attachment": {"className": "evpn", "ref": {"apiGroup": "evpn.ectobase.dev", "kind": "Network", "name": "net"}}}],
                     "volumes": [{"name": "root", "volumeRef": {"name": f"{name}-root"}}]}})
 
@@ -62,16 +62,21 @@ def machine(name):
 
 
 def run_of(name):
-    """The present run of the Machine: its epoch, its MachineInstance, and whether
-    the cell runs it. A delegated Machine has one MachineInstance in central, the
-    assignment; its runs are the cell's own, at the epoch that the cell has on
-    record."""
-    s = machine(name).get("status", {})
-    epoch, in_cell = s.get("epoch", 0), bool(s.get("delegatedUpToEpoch"))
-    if in_cell:
-        assignment = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True) or {}
-        epoch = assignment.get("status", {}).get("execution", {}).get("epoch", 0)
-    return epoch, get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", in_cell), in_cell
+    """The present run of the Machine: its epoch and its MachineInstance. Central has
+    one MachineInstance, the assignment; the runs are the cell's own, at the epoch
+    that the cell has on record."""
+    epoch = machine(name).get("status", {}).get("epoch", 0)
+    assignment = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True) or {}
+    epoch = assignment.get("status", {}).get("execution", {}).get("epoch", 0)
+    return epoch, get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True)
+
+
+def assigned_once(name):
+    """The Machine still has the cell's first assignment: central gave it no other, so
+    whatever recovered it was the cell."""
+    s = machine(name)["status"]
+    assert s["epoch"] == 1, f"central gave {name} a new assignment: {s}"
+    return s
 
 
 def running(name, on, after=0, timeout=600):
@@ -80,8 +85,8 @@ def running(name, on, after=0, timeout=600):
     last run's for a moment after its epoch went up."""
     def check():
         s = machine(name).get("status", {})
-        epoch, run, in_cell = run_of(name)
-        if epoch <= after or s.get("state") != "Running" or (in_cell and s.get("executionEpoch") != epoch):
+        epoch, run = run_of(name)
+        if epoch <= after or s.get("state") != "Running" or s.get("executionEpoch") != epoch:
             return None
         return (epoch, run) if run and run.get("status", {}).get("state") == "Running" else None
     try:
@@ -97,7 +102,7 @@ def running(name, on, after=0, timeout=600):
 
 def guest(name, script, timeout=60):
     """A command's output on the serial console of the Machine's present run."""
-    epoch, run, _ = run_of(name)
+    epoch, run = run_of(name)
     command = (f"PATH=$PATH:/usr/local/bin; e2e-console --id {run['metadata']['uid']} --machine-id {run['spec']['machineRef']['uid']}"
                f" --epoch {epoch} --timeout {timeout}s -- {shlex.quote(script)}")
     for _ in range(30):
@@ -117,16 +122,15 @@ def address(name):
 
 class Run:
     def __init__(self, name):
-        self.epoch, run, in_cell = run_of(name)
+        self.epoch, run = run_of(name)
         self.name, self.host, self.instance = name, run["status"]["host"], run["metadata"]["uid"]
         self.objects = f"{name}.e{self.epoch}"
         self.image = f"ectobase/{get(f'-n {NS} volumes.storage.ectobase.dev {name}-root')['metadata']['uid']}/disk"
-        # The ids that the providers and the host have for the grants: a grant's
-        # UID, or for a run of the cell's own the UID of central's grant and the
-        # run's epoch (core's BackendAttachmentID).
+        # The ids that the providers and the host have for the grants: the UID of
+        # central's grant and the run's epoch (core's BackendAttachmentID).
         def grant(kind, child):
-            g = get(f"-n {NS} {kind}.runtime.ectobase.dev {self.objects}.{child}", in_cell)
-            return f"{g['spec']['assignmentRef']['grantUID']}.{self.epoch}" if in_cell else g["metadata"]["uid"]
+            g = get(f"-n {NS} {kind}.runtime.ectobase.dev {self.objects}.{child}", cell=True)
+            return f"{g['spec']['assignmentRef']['grantUID']}.{self.epoch}"
         self.disk, self.nic = grant("volumeattachments", "root"), grant("networkattachments", "net0")
         user = [u for u in users() if u["entity"].startswith(f"client.ecto-{self.disk}.")]
         assert len(user) == 1, f"{name} has the users {user}"
@@ -184,8 +188,8 @@ def kept_without_access(run, now):
     without anybody's word and deletes the user first; then neither may be left.
 
     Two things of a run whose host was lost stay at Ceph: its block, and its cephx
-    user. The host's word would end the user, but has no way to the provider once
-    central, or the cell for a Machine that it runs, let the grant go. The user can do
+    user. The host's word would end the user, but has no way to the provider once the
+    cell let the grant go, which it does as soon as the host is cut off. The user can do
     no harm: it has the caps that provider-ceph names (rbdconn.ExcludedCaps), which
     reach no data, and a write with its key from its host is refused."""
     pool, ns, _ = run.image.split("/")
@@ -268,11 +272,10 @@ def host_holds(host, runs):
     return True
 
 
-def nothing_left(host, ended, fenced=(), cell_fenced=()):
-    """No record of an ended run is on the host, in the APIs or at Ceph. Central
-    keeps the Fence of a run whose host was lost, fenced, until its Machine goes; a
-    cell does not keep that of a run of its own, cell_fenced. Ceph keeps the user of
-    both (kept_without_access, a known gap).
+def nothing_left(host, ended, fenced=()):
+    """No record of an ended run is on the host, in the APIs or at Ceph, and nobody has
+    a Fence: a cell deletes that of a run once the next one is there. Ceph keeps the
+    user of a run whose host was lost, fenced (kept_without_access, a known gap).
 
     By design a provider notes the ids that it must never start again: the Ceph
     plugin and evpn until the host's next boot, cloud-hypervisor for good. That is
@@ -291,10 +294,9 @@ def nothing_left(host, ended, fenced=(), cell_fenced=()):
         left = [n for n in (o["metadata"]["name"] for o in items(f"-A {kinds}", cell))
                 if any(n == r.objects or n.startswith(r.objects + ".") for r in ended)]
         fences = [o["metadata"]["name"] for o in items("-A fences.runtime.ectobase.dev", cell)]
-        want = [] if cell else [r.objects for r in fenced]
-        assert not left and fences == want, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}, want {want}"
+        assert not left and not fences, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}"
     kept = {r.user for r in ended} & {u["entity"] for u in users()}
-    want = {r.user for r in (*fenced, *cell_fenced)}
+    want = {r.user for r in fenced}
     assert kept == want, f"Ceph has the users {kept} of ended runs, want {want}"
     return True
 
@@ -357,6 +359,7 @@ with subtest("vm-a on hosta, the witness and another VM on hostb"):
     control.succeed(apply_drain + "'{\"spec\":{\"drain\":false}}'")
     tenant("vm-a")
     running("vm-a", "hosta")
+    assert condition(machine("vm-a"), "DelegationReady")["status"] == "True", machine("vm-a")["status"]
     ip, witness_boot = address("vm-a"), guest("witness", "cat /proc/sys/kernel/random/boot_id")
     port, ended, now = 9000, [], Run("vm-a")
     boot = guest("vm-a", "cat /proc/sys/kernel/random/boot_id")
@@ -373,6 +376,7 @@ def recovered(on, crashed_at, how):
     epoch = running(old.name, on, after=old.epoch)
     took = time.monotonic() - crashed_at
     assert epoch == old.epoch + 1, f"{old.name} went from epoch {old.epoch} to {epoch}"
+    assigned_once(old.name)
     now, boot = Run(old.name), guest(old.name, "cat /proc/sys/kernel/random/boot_id")
     assert boot != old_boot
     records = check_journal(old, "witness", port, old_boot)
@@ -389,7 +393,7 @@ def recovered(on, crashed_at, how):
     # The network: the same address, reached from a VM that never stopped.
     assert address(now.name) == ip
     wait(f"the witness to reach {now.name}", 60, lambda: guest("witness", f"ping -c 3 -W 2 {ip} >/dev/null && echo yes"))
-    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and machine("witness")["status"]["epoch"] == 1
+    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and assigned_once("witness")["executionEpoch"] == 2
     print(f"RESULT {how}: {now.name} ran again {took:.0f} s after the crash, at epoch {now.epoch} on {on}; {records} records intact;"
           f" the old client was blocked {before:.1f} s before the new run got its key; {len(ended)} blocks", flush=True)
     port += 1
@@ -402,7 +406,7 @@ def last_run_is_whole():
     guest(now.name, "touch /tmp/stop; sleep 1")
     print(f"RESULT {now.name}'s last run wrote {check_journal(now, 'witness', port, boot)} records", flush=True)
     ended_for_good(ended, now)
-    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and machine("witness")["status"]["epoch"] == 1
+    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and assigned_once("witness")["executionEpoch"] == 2
 
 
 def crash(name):
@@ -457,13 +461,17 @@ with subtest("case 2: the host stays away, and vm-a moves"):
     delete("other")
     assert len(blocked()[0]) == CRASHES, f"a deleted VM's client was blocked: {blocked()[0]}"
     generation = moves("case 2")
+    lost = ended[-1]
+    grant = get(f"-n {NS} volumeattachments.runtime.ectobase.dev {lost.objects}.root", cell=True)
+    print(f"RESULT case 2: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user {lost.user};"
+          f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'conditions': grant['status'].get('conditions')}}", flush=True)
 
-with subtest("case 2: the host comes back"):
+with subtest("case 2: the host comes back, and its word reaches nobody"):
     comes_back("case 2", generation)
     with noted("case 2: nothing but the known gap is left"):
-        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=ended[-1:]))
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=[lost]))
     with noted("case 2: the kept user reaches no data"):
-        kept_without_access(ended[-1], now)
+        kept_without_access(lost, now)
     assert run_of("vm-a")[0] == now.epoch, "vm-a moved again"
     list_left("after four crashes")
     with noted("case 2: the returned host takes a new VM at once"):
@@ -476,55 +484,19 @@ with subtest("case 2: the host comes back"):
         wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
         host_holds("hosta", [Run("new")])
 
-with subtest("vm-a's last records are whole; what its lost run left goes with it"):
-    with noted("vm-a's last records"):
+with subtest("vm-a's last records are whole"):
+    with noted("vm-a's last records, and the ended runs' blocks"):
         last_run_is_whole()
-    # hostb is full, so vm-d gets the room on hosta, and later the one that vm-a leaves.
-    delete("new")
-    tenant("vm-d", "tiny-delegated")
-    running("vm-d", "hosta")
-    delete("vm-a")
-    with noted("the deleted vm-a's lost run"):
-        wait("nothing to be left of vm-a's ended runs", 300, lambda: nothing_left("hosta", ended))
-        assert "error connecting to the cluster" in login(ended[-1]), f"the lost host's key still logs in: {login(ended[-1])}"
-
-with subtest("case 3: as case 2, for a Machine that its cell recovers"):
-    m = machine("vm-d")
-    assert condition(m, "DelegationReady")["status"] == "True", m["status"]
-    now, ip, port = Run("vm-d"), address("vm-d"), port + 1
-    boot = guest("vm-d", "cat /proc/sys/kernel/random/boot_id")
-    start_journal("vm-d", "witness", port)
-    host_holds("hosta", [now])
-    ended_for_good(ended, now)
-    generation = moves("case 3")
-    lost = ended[-1]
-    assert machine("vm-d")["status"]["epoch"] == m["status"]["epoch"], "central gave vm-d a new range of epochs: the cell did not recover it"
-    grant = get(f"-n {NS} volumeattachments.runtime.ectobase.dev {lost.objects}.root", cell=True)
-    print(f"RESULT case 3: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user {lost.user};"
-          f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'conditions': grant['status'].get('conditions')}}", flush=True)
-
-with subtest("case 3: the host comes back, and its word reaches nobody"):
-    comes_back("case 3", generation)
-    # As in case 2: the cell let the lost run's grant go once the host was cut off.
-    with noted("case 3: nothing but the known gap is left"):
-        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, cell_fenced=[lost]))
-        host_holds("hosta", [])
-    with noted("case 3: the kept user reaches no data"):
-        kept_without_access(lost, now)
-    assert run_of("vm-d")[0] == now.epoch, "vm-d moved again"
-    with noted("vm-d's last records, and the ended runs' blocks"):
-        last_run_is_whole()
-    list_left("after case 3")
 
 with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
-    for name in ["vm-d", "witness"]:
+    for name in ["new", "vm-a", "witness"]:
         delete(name)
     with noted("the end: nothing but the blocks is left"):
         wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
         for name in hosts:
             wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
         assert "error connecting to the cluster" in login(lost), f"the lost host's key still logs in: {login(lost)}"
-    with noted("the end: evpn has no record of a gone Machine, vm-d's included, which was delegated"):
+    with noted("the end: evpn has no record of a gone Machine"):
         wait("evpn's records to go", 300, lambda: not items("-A fabricsubjects.evpn.ectobase.dev"))
     list_left("after the VMs are deleted")
     assert not users(), f"Ceph still has the users {[u['entity'] for u in users()]}"

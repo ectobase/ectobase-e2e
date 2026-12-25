@@ -113,23 +113,20 @@ type Machine struct {
 	Status MachineStatus `json:"status"`
 }
 
-// MachineStatus is a Machine's status.
+// MachineStatus is a Machine's status. Epoch is that of its assignment to a cell: it
+// changes when the Machine gets a new assignment, for a planned move or after the loss
+// of a cell. The epochs from there to DelegatedUpToEpoch are the cell's, and
+// ExecutionEpoch is the one of them that it runs, as it reported last.
 type MachineStatus struct {
-	State string `json:"state"`
-	Host  string `json:"host"`
-	Epoch int64  `json:"epoch"`
-	// DelegatedUpToEpoch is the end of the epochs that a cell has of a delegated
-	// Machine, and ExecutionEpoch the one of them that it runs, as it reported last.
+	State              string           `json:"state"`
+	Host               string           `json:"host"`
+	Epoch              int64            `json:"epoch"`
 	DelegatedUpToEpoch int64            `json:"delegatedUpToEpoch"`
 	ExecutionEpoch     int64            `json:"executionEpoch"`
 	Responsible        *Responsible     `json:"responsible,omitempty"`
 	Migration          *MigrationStatus `json:"migration,omitempty"`
 	Conditions         []Condition      `json:"conditions"`
 }
-
-// Delegated reports whether its cell runs the Machine: its runs are then the cell's
-// own MachineInstances, which central does not have.
-func (s MachineStatus) Delegated() bool { return s.DelegatedUpToEpoch > 0 }
 
 // Responsible is who has a Machine: a cell or "central". Name is empty while the
 // Machine changes hands, and MovingTo is where it goes.
@@ -288,7 +285,8 @@ func (cc ComputeCell) OffersNetwork(plugin string) bool {
 	return false
 }
 
-// Fence is runtime.ectobase.dev/v1alpha1 Fence (central).
+// Fence is runtime.ectobase.dev/v1alpha1 Fence: of a cell's run if its host was lost,
+// and in central of the whole range of epochs that a lost cell had.
 type Fence struct {
 	Metadata Meta `json:"metadata"`
 	Spec     struct {

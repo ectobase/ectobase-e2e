@@ -76,14 +76,13 @@ spec:
 `, ns, name, harness.VolumeClass, harness.GuestReference())
 }
 
-// machineYAML is Machine name, of the suite's MachineClass, booting from its
-// boot volume, with one interface on the Network.
+// machineYAML is Machine name with one interface on the Network.
 func machineYAML(name string) string { return machineYAMLWith(name, harness.NetworkClass) }
 
 // machineYAMLWith is machineYAML with the interface of NetworkAttachmentClass
 // class.
 func machineYAMLWith(name, class string) string {
-	return machineManifest(name, "", true, nic{class, evpnRef})
+	return machineManifest(name, "", nic{class, evpnRef})
 }
 
 // nic is an interface of a Machine: its NetworkAttachmentClass and the
@@ -93,15 +92,10 @@ type nic struct{ class, ref string }
 // evpnRef refers to the tenant's evpn Network.
 const evpnRef = "{apiGroup: evpn.ectobase.dev, kind: Network, name: " + network + "}"
 
-// machineManifest is machineOfClass of the suite's MachineClass.
-func machineManifest(name, cell string, boot bool, nics ...nic) string {
-	return machineOfClass(harness.MachineClass, name, cell, boot, nics...)
-}
-
-// machineOfClass is Machine name, of MachineClass class: with boot, it boots
-// from its boot volume, without, it has no disk; its interfaces are net0,
-// net1, … as nics; with cell, it selects that cell only.
-func machineOfClass(class, name, cell string, boot bool, nics ...nic) string {
+// machineManifest is Machine name, of the suite's MachineClass, booting from its boot
+// volume, with the interfaces net0, net1, … as nics; with cell, it selects that cell
+// only.
+func machineManifest(name, cell string, nics ...nic) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `apiVersion: compute.ectobase.dev/v1alpha1
 kind: Machine
@@ -111,16 +105,14 @@ metadata:
 spec:
   power: "On"
   machineClassRef: {name: %s}
-`, ns, name, class)
+`, ns, name, harness.MachineClass)
 	if len(nics) > 0 {
 		b.WriteString("  interfaces:\n")
 	}
 	for i, n := range nics {
 		fmt.Fprintf(&b, "    - name: net%d\n      attachment:\n        className: %s\n        ref: %s\n", i, n.class, n.ref)
 	}
-	if boot {
-		fmt.Fprintf(&b, "  volumes:\n    - name: root\n      volumeRef: {name: %s-root}\n", name)
-	}
+	fmt.Fprintf(&b, "  volumes:\n    - name: root\n      volumeRef: {name: %s-root}\n", name)
 	if cell != "" {
 		fmt.Fprintf(&b, "  cellSelector:\n    matchLabels:\n      %s: %s\n", harness.CellNameLabel, cell)
 	}
@@ -217,16 +209,18 @@ func waitMachine(t *testing.T, name string, timeout time.Duration, what string, 
 	return m
 }
 
-// running accepts a Running Machine on one of hosts (any host when none).
+// running accepts a Machine that runs on one of hosts (any host when none) by the word
+// of the cell that has it now: at an epoch of its present assignment.
 func running(hosts ...string) func(harness.Machine) (bool, error) {
 	return func(m harness.Machine) (bool, error) {
-		return m.Status.State == "Running" && m.Status.Host != "" && (len(hosts) == 0 || slices.Contains(hosts, m.Status.Host)), nil
+		return m.Status.State == "Running" && m.Status.Host != "" && (len(hosts) == 0 || slices.Contains(hosts, m.Status.Host)) &&
+			m.Status.ExecutionEpoch > m.Status.Epoch && m.Status.ExecutionEpoch <= m.Status.DelegatedUpToEpoch, nil
 	}
 }
 
-// waitMigrated waits until Machine name's migration away from epoch from
-// succeeded and it runs on one of hosts; a migration that rolled back or
-// is blocked fails at once.
+// waitMigrated waits until central moved Machine name away from its assignment of epoch
+// from, and it runs on one of hosts; a migration that rolled back or is blocked fails
+// at once.
 func waitMigrated(t *testing.T, name string, from int64, hosts ...string) harness.Machine {
 	t.Helper()
 	return waitMachine(t, name, 15*time.Minute, fmt.Sprintf("%s to migrate from epoch %d to %v", name, from, hosts), func(m harness.Machine) (bool, error) {
@@ -240,29 +234,45 @@ func waitMigrated(t *testing.T, name string, from int64, hosts ...string) harnes
 	})
 }
 
-// waitRecovered waits until Machine name moved past epoch from by a
-// recovery and runs on one of hosts.
-func waitRecovered(t *testing.T, name string, from int64, hosts ...string) harness.Machine {
+// oneMove fails unless central moved a Machine from before to after with one attempt:
+// that had the first epoch after the old range, the new assignment the next, and the
+// first run the one after that.
+func oneMove(t *testing.T, before, after harness.Machine) {
 	t.Helper()
-	return waitMachine(t, name, 15*time.Minute, fmt.Sprintf("%s to recover from epoch %d onto %v", name, from, hosts), func(m harness.Machine) (bool, error) {
-		ok, _ := running(hosts...)(m)
-		return ok && m.Status.Epoch > from && harness.IsTrue(m.Status.Conditions, "Recovery"), nil
-	})
+	if b, a := before.Status, after.Status; a.Epoch != b.DelegatedUpToEpoch+2 || a.ExecutionEpoch != a.Epoch+1 {
+		t.Errorf("%s went from epoch %d, given up to %d, to %d and runs at %d; one move leads to %d and %d",
+			after.Metadata.Name, b.Epoch, b.DelegatedUpToEpoch, a.Epoch, a.ExecutionEpoch, b.DelegatedUpToEpoch+2, b.DelegatedUpToEpoch+3)
+	}
 }
 
-// requestMigration asks for Machine name's migration away from epoch,
-// with mode and the optional host and cell hints (a hint left empty is
-// removed).
-func requestMigration(t *testing.T, name string, epoch int64, mode, host, cell string) {
+// waitNextRun waits until the cell of Machine before runs it anew, on one of hosts, by
+// itself: at its next epoch, with the assignment that it had. A new assignment, which is
+// central's doing, fails at once.
+func waitNextRun(t *testing.T, before harness.Machine, hosts ...string) harness.Machine {
+	t.Helper()
+	name, was := before.Metadata.Name, before.Status
+	m := waitMachine(t, name, 15*time.Minute, fmt.Sprintf("%s's next run after epoch %d on %v", name, was.ExecutionEpoch, hosts), func(m harness.Machine) (bool, error) {
+		if m.Status.Epoch != was.Epoch {
+			return false, fmt.Errorf("central made a new assignment, epoch %d after %d: its cell was to go on by itself", m.Status.Epoch, was.Epoch)
+		}
+		ok, _ := running(hosts...)(m)
+		return ok && m.Status.ExecutionEpoch > was.ExecutionEpoch, nil
+	})
+	if m.Status.ExecutionEpoch != was.ExecutionEpoch+1 {
+		t.Errorf("%s went from epoch %d to %d; its next run takes one", name, was.ExecutionEpoch, m.Status.ExecutionEpoch)
+	}
+	return m
+}
+
+// requestMigration asks central for Machine name's migration away from its assignment
+// of epoch, with mode. cell, unless it is "", is the cell to prefer. A host cannot be
+// asked for: the cell picks it.
+func requestMigration(t *testing.T, name string, epoch int64, mode, cell string) {
 	t.Helper()
 	ann := map[string]any{
 		"compute.ectobase.dev/migrate":      strconv.FormatInt(epoch, 10),
 		"compute.ectobase.dev/migrate-mode": mode,
-		"compute.ectobase.dev/migrate-host": nil,
 		"compute.ectobase.dev/migrate-cell": nil,
-	}
-	if host != "" {
-		ann["compute.ectobase.dev/migrate-host"] = host
 	}
 	if cell != "" {
 		ann["compute.ectobase.dev/migrate-cell"] = cell
@@ -270,13 +280,26 @@ func requestMigration(t *testing.T, name string, epoch int64, mode, host, cell s
 	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": ann}})
 }
 
-// moveToCell moves Machine name away from epoch to cell c, the only one that its
-// selector allows from then on, and there to host unless it is "". The selector
-// decides, and not the migrate-cell hint, which only says which cell to prefer.
-func moveToCell(t *testing.T, name string, epoch int64, mode string, c *harness.Cell, host string) {
+// moveWithin moves Machine name offline to the other host of cell-a, where it is. An
+// operator asks for its own cell: the place that central holds there is never on the
+// host that the Machine leaves, and cell-a has two.
+func moveWithin(t *testing.T, name string) harness.Machine {
+	t.Helper()
+	before := machine(t, name)
+	to := otherCellAHost(t, before.Status.Host)
+	requestMigration(t, name, before.Status.Epoch, "Offline", harness.CellA.Name)
+	after := waitMigrated(t, name, before.Status.Epoch, to)
+	oneMove(t, before, after)
+	return after
+}
+
+// moveToCell moves Machine name away from its assignment of epoch to cell c, the only
+// one that its selector allows from then on. The selector decides, and not the
+// migrate-cell hint, which only says which cell to prefer.
+func moveToCell(t *testing.T, name string, epoch int64, mode string, c *harness.Cell) {
 	t.Helper()
 	patch(t, name, map[string]any{"spec": map[string]any{"cellSelector": map[string]any{"matchLabels": map[string]any{harness.CellNameLabel: c.Name}}}})
-	requestMigration(t, name, epoch, mode, host, "")
+	requestMigration(t, name, epoch, mode, "")
 }
 
 func setPower(t *testing.T, name, power string) {
@@ -284,11 +307,11 @@ func setPower(t *testing.T, name, power string) {
 	patch(t, name, map[string]any{"spec": map[string]any{"power": power}})
 }
 
-// guest is Machine name's current instance, once it has one.
+// guest is Machine name's current run, once it has one.
 func guest(t *testing.T, name string) harness.Guest {
 	t.Helper()
 	var g harness.Guest
-	eventually(t, 2*time.Minute, name+"'s instance", func() (bool, string, error) {
+	eventually(t, 2*time.Minute, name+"'s run", func() (bool, string, error) {
 		got, err := env.GuestOf(ctx, ns, name)
 		if err != nil {
 			return false, "", err
@@ -579,77 +602,70 @@ func grantsOf(c *harness.Cell, selector string) ([]grant, error) {
 	return live, nil
 }
 
-// readyGrant waits until Volume vol has exactly one live VolumeAttachment
-// in central and it is Ready, and returns its UID: the attachment id, which
-// its cephx users are named by (userOf).
-func readyGrant(t *testing.T, vol string) string {
-	t.Helper()
-	var v harness.Volume
-	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
-		t.Fatal(err)
-	}
-	var uid string
-	eventually(t, 5*time.Minute, "the VolumeAttachment of "+vol+" to be Ready", func() (bool, string, error) {
-		gs, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
-		if err != nil {
-			return false, "", err
-		}
-		if len(gs) != 1 || gs[0].Status.Phase != "Ready" {
-			return false, fmt.Sprintf("%+v", gs), nil
-		}
-		uid = gs[0].Metadata.UID
-		return true, "", nil
-	})
-	return uid
+// grantsOfVolume lists Volume uid's live VolumeAttachments in cell c, or in central when
+// c is nil. Central has one for each assignment, and its cell a copy of that and one
+// more for each run.
+func grantsOfVolume(c *harness.Cell, uid string) ([]grant, error) {
+	return grantsOf(c, "storage.ectobase.dev/volume-uid="+uid)
 }
 
-// attachmentOf waits until g's grant of Volume vol is Ready, and returns its
-// attachment id: readyGrant's, or, of a run that is its cell's own, the UID of
-// central's grant and the run's epoch (core's BackendAttachmentID).
-func attachmentOf(t *testing.T, vol string, g harness.Guest) string {
+// volumeUID is Volume vol's UID.
+func volumeUID(t *testing.T, vol string) string {
 	t.Helper()
-	if g.Cell == nil {
-		return readyGrant(t, vol)
-	}
 	var v harness.Volume
 	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
 		t.Fatal(err)
 	}
-	var id string
-	eventually(t, 5*time.Minute, fmt.Sprintf("the VolumeAttachment of %s for the run of epoch %d in %s to be Ready", vol, g.Epoch, g.Cell.Name), func() (bool, string, error) {
-		gs, err := grantsOf(g.Cell, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+	return v.Metadata.UID
+}
+
+// runGrant waits until g's own grant of Volume vol is Ready in its cell, and returns it.
+func runGrant(t *testing.T, vol string, g harness.Guest) grant {
+	t.Helper()
+	uid := volumeUID(t, vol)
+	var found grant
+	eventually(t, 5*time.Minute, fmt.Sprintf("the VolumeAttachment of %s for %s in %s to be Ready", vol, g.Run, g.Cell), func() (bool, string, error) {
+		gs, err := grantsOfVolume(g.Cell, uid)
 		if err != nil {
 			return false, "", err
 		}
 		for _, a := range gs {
 			if a.Spec.AssignmentRef != nil && a.Spec.InstanceUID == g.ID && a.Status.Phase == "Ready" {
-				id = fmt.Sprintf("%s.%d", a.Spec.AssignmentRef.GrantUID, a.Spec.Epoch)
+				found = a
 				return true, "", nil
 			}
 		}
 		return false, fmt.Sprintf("%+v", gs), nil
 	})
-	return id
+	return found
 }
 
-// grantGone waits until central has no live VolumeAttachment of Volume vol
-// and cell has no copy of the grant uid.
-func grantGone(t *testing.T, vol, uid string, cell *harness.Cell) {
+// attachmentOf waits until g's grant of Volume vol is Ready, and returns its attachment
+// id, which its cephx users are named by (userOf): the UID of central's grant and the
+// run's epoch (core's BackendAttachmentID).
+func attachmentOf(t *testing.T, vol string, g harness.Guest) string {
 	t.Helper()
-	var v harness.Volume
-	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, 5*time.Minute, fmt.Sprintf("the grant %s of %s to be gone in central and %s", uid, vol, cell), func() (bool, string, error) {
-		c, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
-		if err != nil {
-			return false, "", err
+	a := runGrant(t, vol, g)
+	return fmt.Sprintf("%s.%d", a.Spec.AssignmentRef.GrantUID, a.Spec.Epoch)
+}
+
+// grantGone waits until Volume vol has no live VolumeAttachment left, in central or in
+// any cell.
+func grantGone(t *testing.T, vol string) {
+	t.Helper()
+	uid := volumeUID(t, vol)
+	eventually(t, 5*time.Minute, "every grant of "+vol+" to be gone", func() (bool, string, error) {
+		var left []string
+		for _, c := range harness.RuntimeScopes() {
+			gs, err := grantsOfVolume(c, uid)
+			if err != nil {
+				return false, "", err
+			}
+			for _, g := range gs {
+				left = append(left, c.String()+" "+g.Metadata.Name)
+			}
 		}
-		p, err := grantsOf(cell, "runtime.ectobase.dev/central-uid="+uid)
-		if err != nil {
-			return false, "", err
-		}
-		return len(c) == 0 && len(p) == 0, fmt.Sprintf("central %+v, %s %+v", c, cell, p), nil
+		return len(left) == 0, fmt.Sprint(left), nil
 	})
 }
 
@@ -879,11 +895,7 @@ func colocate(t *testing.T) {
 		return
 	}
 	old := guest(t, vmA)
-	requestMigration(t, vmA, a.Status.Epoch, "Offline", b.Status.Host, "")
-	m := waitMigrated(t, vmA, a.Status.Epoch, b.Status.Host)
-	if m.Status.Epoch != a.Status.Epoch+1 {
-		t.Errorf("vm-a went from epoch %d to %d; an offline migration takes one", a.Status.Epoch, m.Status.Epoch)
-	}
+	moveWithin(t, vmA)
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
 		t.Errorf("on %s vm-a has %s and %s, want %s and %s", b.Status.Host, ip, mac, s.ipA, s.macA)

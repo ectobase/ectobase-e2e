@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +29,7 @@ const (
 	// for what the heavy load writes across one migration.
 	benchDisk = "4Gi"
 	// benchLead and benchTail are how long the guest writes before the
-	// request and after central showed Succeeded.
+	// request and after the cell showed the next run Running.
 	benchLead, benchTail = 3 * time.Second, 3 * time.Second
 	// benchMinAcked is how many writes each disk must have acknowledged
 	// before and after the pause.
@@ -53,28 +52,26 @@ type benchCase struct {
 	volumes             int
 }
 
-func benchCases() []benchCase {
+// benchCases are the cases of Machine machine, which has that many volumes.
+func benchCases(machine string, volumes int) []benchCase {
 	var cs []benchCase
-	for _, m := range benchMachines {
-		for _, load := range []string{"light", "heavy"} {
-			cs = append(cs, benchCase{name: fmt.Sprintf("%d-volume-%s", m.volumes, load), machine: m.name, load: load, volumes: m.volumes})
-		}
+	for _, load := range []string{"light", "heavy"} {
+		cs = append(cs, benchCase{name: fmt.Sprintf("%d-volume-%s", volumes, load), machine: machine, load: load, volumes: volumes})
 	}
 	return cs
 }
 
 // TestLiveMigrationBenchmark measures the downtime of live migrations
-// (README, "The downtime benchmark"): round after round, one migration per
-// case, each case's Machine moving to and fro between cell-a's two hosts. A
+// (README, "The downtime benchmark"), inside a cell: round after round, one
+// migration per case, the case's Machine moving to and fro between cell-a's two
+// hosts. A drain of its host starts each one, and that moves every Machine there, so
+// the Machines are measured one after the other, each alone in cell-a. A
 // round reverses the order of the cases of the one before, so that each case
-// moves in both directions. It ends after E2E_BENCH_ROUNDS rounds, or before
-// the first round that would start later than E2E_BENCH_BUDGET after the
-// first; and at the first migration that has a problem, with the environment
+// moves in both directions. A Machine's turn ends after E2E_BENCH_ROUNDS rounds, or
+// before the first round that would start after its equal share of E2E_BENCH_BUDGET;
+// and all ends at the first migration that has a problem, with the environment
 // as it was then.
 func TestLiveMigrationBenchmark(t *testing.T) {
-	if env.Delegation {
-		t.Fatalf("delegation is on in this environment; the benchmark needs one without %s", harness.DelegationEnv)
-	}
 	if !env.LiveMigration {
 		t.Fatalf("live migration is off in this environment; %s=1 makes one with it (make e2e-bench)", harness.LiveMigrationEnv)
 	}
@@ -98,17 +95,15 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	var disks, machines []string
 	machines = append(machines, benchPeer)
 	manifest := volumeYAML(benchPeer)
-	moving := ""
 	for _, m := range benchMachines {
-		root, data := m.name+"-root", ""
+		root := m.name + "-root"
 		manifest += "---\n" + strings.Replace(volumeYAML(m.name), "size: 1Gi", "size: "+benchDisk, 1)
 		disks = append(disks, root)
 		if m.volumes == 2 {
-			data = m.name + "-data"
+			data := m.name + "-data"
 			manifest += "---\n" + strings.Replace(dataVolumeYAML(data), "size: 1Gi", "size: "+benchDisk, 1)
 			disks = append(disks, data)
 		}
-		moving += "---\n" + benchMachineYAML(m.name, data)
 		machines = append(machines, m.name)
 	}
 	apply(t, networkYAML())
@@ -116,28 +111,26 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	for _, d := range append(slices.Clone(disks), benchPeer+"-root") {
 		waitVolume(t, d)
 	}
-	apply(t, pinnedMachineYAML(benchPeer, harness.CellB.Name)+moving)
+	apply(t, pinnedMachineYAML(benchPeer, harness.CellB.Name))
 	waitMachine(t, benchPeer, 10*time.Minute, benchPeer+" to run on cell-b", running(cellHosts(t, "cell-b")...))
 	b := &benchmark{dir: dir, peer: guest(t, benchPeer), ip: map[string]string{}, boot: map[string]string{}}
 	address(t, b.peer)
-	for _, m := range benchMachines {
-		waitMachine(t, m.name, 10*time.Minute, m.name+" to run on cell-a", running(cellHosts(t, "cell-a")...))
-		g := guest(t, m.name)
-		b.ip[m.name], _ = address(t, g)
-		b.boot[m.name] = bootID(t, g)
-		ping(t, b.peer, b.ip[m.name])
-	}
 	b.conditions(t)
 
 	start := time.Now()
-	cases := benchCases()
-	for round := 1; round <= rounds && time.Since(start) < budget && ctx.Err() == nil; round++ {
-		for _, c := range cases {
-			if !t.Run(fmt.Sprintf("%s/%d", c.name, round), failOnPanic(func(t *testing.T) { b.migrate(t, c, round) })) {
-				t.Fatalf("%s, round %d, failed; the results so far are in %s", c.name, round, dir)
+	for i, m := range benchMachines {
+		b.place(t, m.name, m.volumes)
+		cases, end := benchCases(m.name, m.volumes), budget*time.Duration(i+1)/time.Duration(len(benchMachines))
+		for round := 1; round <= rounds && time.Since(start) < end && ctx.Err() == nil; round++ {
+			for _, c := range cases {
+				if !t.Run(fmt.Sprintf("%s/%d", c.name, round), failOnPanic(func(t *testing.T) { b.migrate(t, c, round) })) {
+					t.Fatalf("%s, round %d, failed; the results so far are in %s", c.name, round, dir)
+				}
 			}
+			slices.Reverse(cases)
 		}
-		slices.Reverse(cases)
+		kubectl(t, "-n", ns, "delete", harness.ResMachine, m.name)
+		waitMappings(t, 1) // the peer's
 	}
 	t.Logf("measured for %v", time.Since(start).Round(time.Second))
 	runs, err := bench.Load(filepath.Join(dir, bench.RunsFile))
@@ -151,7 +144,6 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	}
 	t.Logf("\n%s", summary.String())
 
-	kubectl(t, append([]string{"-n", ns, "delete", harness.ResMachine}, machines...)...)
 	for _, d := range disks {
 		if strings.HasSuffix(d, "-data") {
 			deleteVolume(t, d)
@@ -177,6 +169,22 @@ type benchmark struct {
 	peer harness.Guest
 	// ip and boot are each Machine's address and boot id.
 	ip, boot map[string]string
+}
+
+// place makes Machine name with that many volumes in cell-a, and notes what every
+// migration must keep of it.
+func (b *benchmark) place(t *testing.T, name string, volumes int) {
+	t.Helper()
+	data := ""
+	if volumes == 2 {
+		data = name + "-data"
+	}
+	apply(t, benchMachineYAML(name, data))
+	waitMachine(t, name, 10*time.Minute, name+" to run on cell-a", running(cellHosts(t, "cell-a")...))
+	g := guest(t, name)
+	b.ip[name], _ = address(t, g)
+	b.boot[name] = bootID(t, g)
+	ping(t, b.peer, b.ip[name])
 }
 
 // migrate runs one migration of case c and appends its record to the
@@ -205,7 +213,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, volumes[d]); err != nil {
 			t.Fatal(err)
 		}
-		uids[d], atts[d] = v.Metadata.UID, readyGrant(t, volumes[d])
+		uids[d], atts[d] = v.Metadata.UID, attachmentOf(t, volumes[d], src)
 	}
 	before, err := harness.ReadOSDMap(ctx, 0)
 	if err != nil {
@@ -223,8 +231,9 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	host := harness.ReadHostUsage()
 	requested := time.Now()
 	r.Timeline[bench.StepRequested] = requested
-	requestMigration(t, c.machine, src.Epoch, "Live", r.To, "")
-	b.waitSucceeded(t, c.machine, src.Epoch, w)
+	undrain := drainHost(t, src.Node)
+	b.waitArrived(t, c.machine, src.Epoch+1, w)
+	undrain()
 	r.Host = host.Until(harness.ReadHostUsage())
 	time.Sleep(benchTail)
 
@@ -260,7 +269,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 				return false, fmt.Sprintf("fence obligations %+v %v", left, err)
 			}
 		}
-		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachineInstance, fmt.Sprintf("%s.e%d", c.machine, src.Epoch), "-o", "name")
+		_, err := env.CellKubectl(ctx, src.Cell, "-n", ns, "get", harness.ResMachineInstance, src.Run, "-o", "name")
 		return harness.IsNotFound(err), fmt.Sprintf("its MachineInstance: %v", err)
 	})
 	r.Timeline[bench.StepSourceGone] = time.Now()
@@ -328,7 +337,11 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	if rec.LongestSampleGapSeconds > 0.2 {
 		t.Logf("the vCPUs were not looked at for %.2f s", rec.LongestSampleGapSeconds)
 	}
-	b.timeline(t, r, rec.Events, src.ID, slices.Collect(maps.Values(atts)), requested)
+	var sources, targets []string
+	for _, d := range devices {
+		sources, targets = append(sources, atts[d]), append(targets, attachmentOf(t, volumes[d], dst))
+	}
+	b.timeline(t, r, rec.Events, src.ID, sources, targets, requested)
 	r.SetParts()
 	t.Logf("%s: pause %.0f ms, write stall %.0f ms, outage %.0f ms, by the host %.0f ms; parts %v; blocklist +%d", r.Case, r.PauseMS, r.WriteStallMS, r.OutageMS, r.HostPauseMS, r.Parts, len(r.BlocklistAdded))
 }
@@ -349,29 +362,24 @@ func eventuallyFast(t *testing.T, timeout time.Duration, what string, cond func(
 	}
 }
 
-// waitSucceeded waits until w saw central show the migration away from
-// epoch Succeeded. The watch costs nothing while the clock runs, unlike a
-// poll.
-func (b *benchmark) waitSucceeded(t *testing.T, name string, epoch int64, w *moveWatch) {
+// waitArrived waits until w saw Machine name's run of epoch Running in its cell. The
+// watch costs nothing while the clock runs, unlike a poll.
+func (b *benchmark) waitArrived(t *testing.T, name string, epoch int64, w *moveWatch) {
 	t.Helper()
 	eventuallyFast(t, 5*time.Minute, name+" to migrate", func() (bool, string) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		started, state := false, "no attempt"
+		state := "no attempt"
 		for _, e := range w.events {
-			if e.Kind != "Machine" {
-				continue
-			}
-			c := harness.ConditionOf(e.Conditions, "Migration")
-			started = started || e.Machine.Phase != ""
-			switch {
-			case !started || e.Machine.Phase != "" || c == nil:
-			case c.Reason == "Succeeded" && c.Status == "True":
+			if e.runs(epoch) {
 				return true, ""
-			case c.Reason == "RolledBack" || c.Reason == "Blocked":
-				t.Fatalf("the migration of %s from epoch %d: %s: %s", name, epoch, c.Reason, c.Message)
 			}
-			state = fmt.Sprintf("%+v %+v", e.Machine, c)
+			if x := e.Execution; x != nil {
+				if x.RollingBack != "" || x.Epoch > epoch {
+					t.Fatalf("the migration of %s to epoch %d did not get there: %+v", name, epoch, x)
+				}
+				state = fmt.Sprintf("%+v", *x)
+			}
 		}
 		return false, state
 	})
@@ -405,34 +413,30 @@ func checkRecords(uid string, run uint64, n int) (lost int, err error) {
 }
 
 // timeline fills r.Timeline from what the watches and the storage provider's
-// logs show. sources are the source's attachments.
-func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, srcUID string, sources []string, requested time.Time) {
+// logs show. sources and targets are the attachments of the two runs.
+func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, srcUID string, sources, targets []string, requested time.Time) {
 	t.Helper()
 	first := func(step string, at time.Time) {
 		if r.Timeline[step].IsZero() {
 			r.Timeline[step] = at
 		}
 	}
-	promoted := map[string]bool{}
-	attempt := false
 	for _, e := range events {
 		if e.At.Before(requested) {
 			continue
 		}
-		switch {
-		case e.Kind == "Machine" && e.Machine.Phase != "":
-			attempt = true
-			first(map[string]string{"Preparing": bench.StepPreparing, "Migrating": bench.StepMigrating, "SwitchingOver": bench.StepSwitching}[e.Machine.Phase], e.At)
-		case e.Kind == "Machine" && attempt:
-			if c := harness.ConditionOf(e.Conditions, "Migration"); c != nil && c.Reason == "Succeeded" {
-				first(bench.StepSucceeded, e.At)
+		if x := e.Execution; x != nil {
+			if step := map[string]string{cellPreparing: bench.StepPreparing, cellMigrating: bench.StepMigrating, cellArrived: bench.StepSwitching}[x.step(r.TargetEpoch)]; step != "" {
+				first(step, e.At)
 			}
+		}
+		switch {
+		case e.runs(r.TargetEpoch):
+			first(bench.StepSucceeded, e.At)
 		case e.Kind == "MachineInstance" && e.CentralUID == srcUID && e.Report != nil && e.Report.Phase == "Succeeded":
 			first(bench.StepSourceReported, e.At)
 		case e.Kind == "NetworkAttachment" && e.Epoch == r.TargetEpoch && e.PromotedEpoch == r.TargetEpoch:
 			first(bench.StepNetPromoted, e.At)
-		case e.Kind == "VolumeAttachment" && e.Epoch == r.TargetEpoch:
-			promoted[e.CentralUID] = true
 		}
 	}
 	r.TotalMS = msBetween(requested, r.Timeline[bench.StepSucceeded])
@@ -440,7 +444,6 @@ func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, src
 	provider := stampedLog(t, harness.ProvidersNamespace, "volumeprovider", "", requested)
 	plugin := stampedLog(t, harness.SystemNamespace, "volumeplugin", r.To, requested)
 	// The provider that takes the source's word names the source's attachment.
-	targets := slices.Collect(maps.Keys(promoted))
 	show := func(s bench.LogStep, lines []stamped, atts []string) {
 		n := 0
 		for _, l := range lines {

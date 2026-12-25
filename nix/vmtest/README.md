@@ -11,8 +11,8 @@ The binaries, charts and values are the suite's, at the pins of `flake.lock`
 units run the containers' command lines (`charts.nix`), and openssl issues the
 certificates (`pki.sh`). `setup.py` installs, `reboot.py` is the test.
 
-Delegation is on in this installation, for case 3. It is off by default in the charts
-and in the suite.
+As in the suite, the cell runs the Machines itself and recovers them: central gives each
+one assignment, and the test fails if it ever gives another.
 
 ## What it shows
 
@@ -24,11 +24,9 @@ not run out (until 2106).
 
 1. **The host is back at once, three times.** The VM runs again on it, at the next
    epoch. The test fails if the host was declared lost, as that is case 2.
-2. **The host stays away until it is declared lost.** The VM moves to the other
-   host. Then the host comes back by itself, starts nothing old and takes a new
-   VM at once. One of two hosts does not trip the mass-loss brake.
-3. **The same for a delegated Machine**, which its cell recovers by itself, not
-   central (`spec.recovery.delegated` of its MachineClass).
+2. **The host stays away until it is declared lost.** The cell cuts the run off and
+   starts the VM on the other host. Then the host comes back by itself, starts nothing
+   old and takes a new VM at once. One of two hosts does not trip the mass-loss brake.
 
 After every crash:
 
@@ -40,20 +38,17 @@ After every crash:
   open the disk again.
 - *The old run's key.* It opens no new session. This says nothing about an open one.
 - *What is left.* On the host no mapping, device, tap, process or record of the old
-  run; at Ceph no user, watcher or lock of it; in the APIs no object of it.
-  Only the Fence of a run whose host was lost stays, until its Machine is deleted.
+  run; at Ceph no user, watcher or lock of it; in the APIs no object of it, and no Fence.
   The blocklist has one entry per ended run and nobody else's.
 - *A lost host's run: a known gap of case 2.* Its cephx user stays until the volume is
-  deleted, as the host's word that would end it has no way to the provider any more. The test
+  deleted, as the cell gives the run's grant up once the host is cut off, and the host's word has
+  no other way to the provider. The test
   accepts this one user only, with the caps that provider-ceph names, and tries a
   write with its key from the returned host. Ceph has to refuse it, and to take the
   same write from a user with a live run's caps. The run's block stays too. Once
   provider-ceph ends blocks without anybody's word, this exception goes.
-- *A lost host's run of a delegated Machine.* The cell keeps the run's grant until the
-  host is back and let go of it. So no user may be left some minutes later (case 3 has
-  no exception), and no Fence either. The block stays.
 - *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
-  evpn's records go too, also that of the delegated Machine.
+  evpn's records go too.
 - *The network.* The VM keeps its address, and a VM that never stopped reaches it.
 
 The `RESULT` lines have the times: crash, host back, VM back, and when a host
@@ -75,8 +70,9 @@ time between the two losses, 5 minutes at most.
 - **Anything about etcd.** Both etcds of `control` run without syncing to the disk
   (`--unsafe-no-fsync`). `control` never crashes here, and on a busy disk every leader
   lost its Lease. Only the hosts crash, and they have no etcd.
-- **A cell without central.** Case 3 shows that the cell recovers its Machine by itself,
-  but central runs all the time, and evpn's controller keeps its state there.
+- **A cell without central.** The cell recovers its Machine by itself, but central runs all
+  the time. The kind suite's CellRecoversAlone shows it without the ectobase central. evpn's
+  controller keeps its state in the Kubernetes cluster under central in both.
 - **Pods.** After an outage of the ectobase API, evpn's controller works again
   at once, but its pod shows not ready for three more minutes. No Service and no
   rollout rule depends on that today.

@@ -31,9 +31,9 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // VolumePool, naming the provider's ServiceAccount in ProvidersNamespace,
 // which core's release makes. The Job runs once the release's objects exist
 // and the provider exits until it is registered, so the providers' releases
-// are not awaited, only their hooks (WaitReady waits for the rest). With delegation
-// on, evpn and ceph serve the cells directly too (DelegationEnv). The Secrets are
-// filled here, as by an operator with a PKI of their own: no cert-manager runs.
+// are not awaited, only their hooks (WaitReady waits for the rest). evpn and ceph
+// also serve the cells directly (delegation.go). The Secrets are filled here, as by
+// an operator with a PKI of their own: no cert-manager runs.
 //
 // Each cell, in its namespace (Cells): its egress NetworkPolicies first
 // (cellEgressPolicy, brokerEgressPolicy), then core as a cell (cell-apiserver, a
@@ -102,11 +102,6 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := providerSecrets(ctx, e); err != nil {
 		return fmt.Errorf("the providers' certificates: %w", err)
 	}
-	if e.Delegation {
-		if err := createDelegatedClass(ctx, e); err != nil {
-			return fmt.Errorf("delegation: %w", err)
-		}
-	}
 	if err := e.EnsureNamespace(ctx, EvpnNamespace); err != nil {
 		return err
 	}
@@ -119,13 +114,13 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := e.ApplySecret(ctx, ProvidersNamespace, "e2e-bgp-originators", "Opaque", map[string][]byte{"password": []byte(originators)}); err != nil {
 		return err
 	}
-	if _, err := e.Helm(ctx, append([]string{"install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
-		"-f", e.values("evpn"), "--set", "image.tag=" + e.Tags["evpn"],
+	if _, err := e.Helm(ctx, "install", "evpn", e.chart("evpn"), "-n", EvpnNamespace,
+		"-f", e.values("evpn"), "--set", "image.tag="+e.Tags["evpn"],
 		"--set-json", fmt.Sprintf("controller.flags.rr=[%q]", infra),
 		"--set-json", fmt.Sprintf("rr.flags.clients=[%q]", e.Subnet),
 		"--set-json", fmt.Sprintf("rr.flags.originator=[%q]", infra),
 		"--set-json", fmt.Sprintf("node.flags.rr=[%q]", infra),
-		"--timeout", "5m"}, e.delegationValues("controller.enableDelegation")...)...); err != nil {
+		"--timeout", "5m"); err != nil {
 		return err
 	}
 	conf, err := os.ReadFile(e.CephConf())

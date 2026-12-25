@@ -22,13 +22,13 @@ const dataVolume = vmA + "-data"
 //  1. An empty data Volume is added to the running vm-a. Its grant is
 //     Ready and it is staged on vm-a's host (a third mapping there), but
 //     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
-//  2. vm-a migrates in Offline mode to the other cell-a host. It boots
-//     again at the next epoch with the same IP, MAC and boot disk, now
+//  2. vm-a migrates in Offline mode to the other cell-a host (moveWithin). It
+//     boots again at a new assignment with the same IP, MAC and boot disk, now
 //     with the data disk, which takes a write; vm-b reaches it; the source
 //     runs none of the old instance's units. The old epoch left no Fence.
 //  3. The data volume is removed from vm-a's spec: it is hot-unplugged.
-//     The guest loses the device, the mapping, the grant (central and
-//     pool) and its cephx user go, and vm-a's boot id and epoch stay: no
+//     The guest loses the device, the mapping, the grants (central's and the
+//     cell's) and its cephx user go, and vm-a's boot id and epochs stay: no
 //     reboot hid behind the unplug.
 //
 // Neither the move nor the unplug put a client on Ceph's blocklist.
@@ -49,7 +49,7 @@ func testOfflineMigration(t *testing.T) {
 	apply(t, dataVolumeYAML(dataVolume))
 	waitVolume(t, dataVolume)
 	setVolumes(t, vmA, dataVolume)
-	readyGrant(t, dataVolume)
+	attachmentOf(t, dataVolume, old)
 	waitMappingsOn(t, from, 3)
 	// The volume is staged; give a late attach time to show, and require
 	// the guest's disks to stay the same throughout.
@@ -68,11 +68,7 @@ func testOfflineMigration(t *testing.T) {
 		"note":               "a volume added to a running Machine is staged on its host but reaches the guest only when the machine is created again",
 	})
 
-	requestMigration(t, vmA, a.Status.Epoch, "Offline", to, "")
-	m := waitMigrated(t, vmA, a.Status.Epoch, to)
-	if m.Status.Epoch != a.Status.Epoch+1 {
-		t.Errorf("vm-a went from epoch %d to %d; an offline migration takes one", a.Status.Epoch, m.Status.Epoch)
-	}
+	m := moveWithin(t, vmA)
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
 		t.Errorf("after the offline migration vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
@@ -91,9 +87,9 @@ func testOfflineMigration(t *testing.T) {
 	waitMappingsOn(t, to, 2)
 	waitMappingsOn(t, from, 1)
 	waitMappings(t, 3)
-	nothingFenced(t, osdMap, vmA, a.Status.Epoch, "vm-a's offline migration")
+	nothingFenced(t, osdMap, vmA, "vm-a's offline migration")
 
-	att := readyGrant(t, dataVolume)
+	att := attachmentOf(t, dataVolume, g)
 	waitUser(t, att, true)
 	boot := bootID(t, g)
 	setVolumes(t, vmA, "")
@@ -105,37 +101,37 @@ func testOfflineMigration(t *testing.T) {
 		gone := !slices.ContainsFunc(ds, func(d vdisk) bool { return "/dev/"+d.Name == dev })
 		return gone && len(ds) == len(before), state, nil
 	})
-	grantGone(t, dataVolume, att, cellOf(t, to))
+	grantGone(t, dataVolume)
 	waitMappingsOn(t, to, 1)
 	waitMappings(t, 2)
 	waitUser(t, att, false)
 	if id := bootID(t, g); id != boot {
 		t.Errorf("vm-a's boot id went from %s to %s across the hot-unplug: it rebooted", boot, id)
 	}
-	if e := machine(t, vmA).Status.Epoch; e != m.Status.Epoch {
-		t.Errorf("vm-a's epoch went from %d to %d across the hot-unplug", m.Status.Epoch, e)
+	if now := machine(t, vmA).Status; now.Epoch != m.Status.Epoch || now.ExecutionEpoch != m.Status.ExecutionEpoch {
+		t.Errorf("vm-a went from epoch %d, running at %d, to %d and %d across the hot-unplug", m.Status.Epoch, m.Status.ExecutionEpoch, now.Epoch, now.ExecutionEpoch)
 	}
 	if got := readData(t, g); got != s.dataHash {
 		t.Errorf("after the hot-unplug vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 	deleteVolume(t, dataVolume)
-	nothingFenced(t, osdMap, vmA, m.Status.Epoch, "the hot-unplug")
+	nothingFenced(t, osdMap, vmA, "the hot-unplug")
 }
 
 // rescheduled asks for a new place for vm-a without naming one (core
 // docs/operations.md, "A new place for Machines"). Its host works, so this is a
-// planned move: one epoch, the same IP, MAC and data on any other host, of either
+// planned move: one attempt, the same IP, MAC and data on any other host, of either
 // cell, and nobody is cut off. Then vm-a moves back next to vm-b, with the
-// annotation still on it: a value asks once.
+// annotation still on it: a value asks once. If it is still in cell-a, the place held
+// there is on its other host, where vm-b is, and else its scheduler fills the host that
+// is in use first.
 func rescheduled(t *testing.T) {
 	t.Helper()
 	before, osdMap := machine(t, vmA), osdMapNow(t)
 	hosts := slices.DeleteFunc(harness.AllHosts(), func(h string) bool { return h == before.Status.Host })
 	arrived := func(m harness.Machine, from harness.Machine, old harness.Guest) {
 		t.Helper()
-		if m.Status.Epoch != from.Status.Epoch+1 {
-			t.Errorf("vm-a went from epoch %d to %d; an offline move takes one", from.Status.Epoch, m.Status.Epoch)
-		}
+		oneMove(t, from, m)
 		g := guest(t, vmA)
 		if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
 			t.Errorf("on %s vm-a has %s and %s, want %s and %s", m.Status.Host, ip, mac, s.ipA, s.macA)
@@ -145,7 +141,7 @@ func rescheduled(t *testing.T) {
 		}
 		ping(t, guest(t, vmB), s.ipA)
 		instanceGone(t, from.Status.Host, old.ID, 5*time.Minute)
-		nothingFenced(t, osdMap, vmA, from.Status.Epoch, "vm-a's move to "+m.Status.Host)
+		nothingFenced(t, osdMap, vmA, "vm-a's move to "+m.Status.Host)
 	}
 
 	old := guest(t, vmA)
@@ -156,8 +152,8 @@ func rescheduled(t *testing.T) {
 	arrived(m, before, old)
 
 	b := machine(t, vmB).Status.Host
-	old = guest(t, vmA)
-	requestMigration(t, vmA, m.Status.Epoch, "Offline", b, cellOf(t, b).Name)
+	old, m = guest(t, vmA), machine(t, vmA)
+	requestMigration(t, vmA, m.Status.Epoch, "Offline", cellOf(t, b).Name)
 	arrived(waitMigrated(t, vmA, m.Status.Epoch, b), m, old)
 	waitMappings(t, 2)
 }

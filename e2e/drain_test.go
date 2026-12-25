@@ -7,9 +7,9 @@ package e2e
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,20 +25,19 @@ const vmC = "vm-c"
 const machineUIDLabel = "runtime.ectobase.dev/machine-uid"
 
 // testDrainOffline (spec §8.4): a host drain moves a Machine that cannot
-// migrate live offline. First vm-a moves offline onto vm-b's host
-// (colocate), so that vm-a and vm-b share one cell-a host and the other
-// is empty. vm-c, whose interface is of the class evpn-pinned
-// (liveMigration: false), runs alone on the empty host and writes its
-// data area. That host's spec.drain is set in cell-a: the hostwatch asks
-// for vm-c's migration (Auto), core's mode table refuses Live (the
-// grant's pinned policy, and no provider qualified for live migration)
-// and goes Offline. vm-c runs at the next epoch on the other cell-a host
-// with its IP, MAC and data; the old epoch left no Fence, since its host let
-// go; no attempt ran live; the grant at the new epoch still pins
-// liveMigration false; the host reports Drained=True. The host is then
-// undrained and vm-c deleted with everything it held, so that the later
-// scenarios find vm-a and vm-b together on one host. From vm-a's move to
-// vm-c's deletion no client is put on Ceph's blocklist.
+// migrate live offline, and its cell does that by itself. First vm-a moves offline
+// onto vm-b's host (colocate), so that vm-a and vm-b share one cell-a host and the
+// other is empty. vm-c, whose interface is of the class evpn-pinned
+// (liveMigration: false), runs alone on the empty host and writes its data area. That
+// host's spec.drain is set in cell-a: the cell's mode table refuses Live (the grant's
+// pinned policy, and no provider qualified for live migration) and goes Offline, which
+// its log says. vm-c runs at the cell's next epoch on the other cell-a host with its
+// IP, MAC and data, and booted anew; central's assignment stayed as it was; the old
+// epoch left no Fence, since its host let go; the grants of the new run still pin
+// liveMigration false; the host reports Drained=True. The host is then undrained and
+// vm-c deleted with everything it held, so that the later scenarios find vm-a and vm-b
+// together on one host. From vm-a's move to vm-c's deletion no client is put on Ceph's
+// blocklist.
 func testDrainOffline(t *testing.T) {
 	before, moved := osdMapNow(t), machine(t, vmA)
 	colocate(t)
@@ -48,7 +47,7 @@ func testDrainOffline(t *testing.T) {
 		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", shared, b.Status.Host)
 	}
 	if a.Status.Epoch != moved.Status.Epoch {
-		nothingFenced(t, before, vmA, moved.Status.Epoch, "vm-a's offline move")
+		nothingFenced(t, before, vmA, "vm-a's offline move")
 	}
 	drained := otherCellAHost(t, shared)
 	hostIsEmpty(t, drained)
@@ -62,11 +61,9 @@ func testDrainOffline(t *testing.T) {
 	apply(t, machineYAMLWith(vmC, harness.PinnedNetworkClass))
 	c := waitMachine(t, vmC, 10*time.Minute, "vm-c to run on cell-a", running(cellHosts(t, "cell-a")...))
 	if c.Status.Host != drained {
-		// The pinned class keeps it from moving live; only the drain is
-		// to find it alone on its host.
+		// The drain is to find it alone on its host.
 		t.Logf("vm-c landed on %s, with vm-a and vm-b; moving it offline to %s", c.Status.Host, drained)
-		requestMigration(t, vmC, c.Status.Epoch, "Offline", drained, "")
-		c = waitMigrated(t, vmC, c.Status.Epoch, drained)
+		c = moveWithin(t, vmC)
 	}
 	old := guest(t, vmC)
 	ip, mac := address(t, old)
@@ -77,75 +74,39 @@ func testDrainOffline(t *testing.T) {
 	if ip == s.ipA || ip == s.ipB {
 		t.Fatalf("vm-c has %s, which vm-a (%s) or vm-b (%s) has", ip, s.ipA, s.ipB)
 	}
-	pinnedGrant(t, c)
+	pinnedGrant(t, c, old)
 	gB := guest(t, vmB)
 	ping(t, gB, ip)
-	hash := writeData(t, old)
-	t.Logf("vm-c runs alone on %s at epoch %d with %s (%s)", drained, c.Status.Epoch, ip, mac)
+	hash, boot := writeData(t, old), bootID(t, old)
+	t.Logf("vm-c runs alone on %s at epoch %d with %s (%s)", drained, old.Epoch, ip, mac)
 
-	rec := &drainRecord{Host: drained, Target: shared, SourceEpoch: c.Status.Epoch, MigratedSeconds: -1, DrainedSeconds: -1}
+	rec := &drainRecord{Host: drained, Target: shared, SourceEpoch: old.Epoch, MigratedSeconds: -1, DrainedSeconds: -1}
 	t.Cleanup(func() { record(t, "drain-offline.json", rec) })
-	t.Cleanup(func() {
-		// Undrained however the scenario ends: a draining host binds
-		// nothing, and the later scenarios need both cell-a hosts.
-		if _, err := setDrain(drained, false); err != nil {
-			t.Errorf("undraining %s: %v", drained, err)
-		}
-	})
 	start := time.Now()
-	if out, err := setDrain(drained, true); err != nil {
-		t.Fatalf("draining %s: %v\n%s", drained, err, out)
-	}
-	seen, reasons := map[string]bool{}, map[string]bool{}
-	m := waitMachine(t, vmC, 15*time.Minute, fmt.Sprintf("vm-c to move off the drained %s to %s", drained, shared), func(m harness.Machine) (bool, error) {
-		st := m.Status.Migration
-		active := st != nil && st.Phase != ""
-		if active {
-			seen[st.Trigger+"/"+st.Mode] = true
-			if st.Mode != "Offline" {
-				return false, fmt.Errorf("the drain started a %s attempt (%s); vm-c's network class pins live migration off", st.Mode, st.Trigger)
-			}
-			reasons[st.OfflineReason] = true
-			if !strings.HasPrefix(st.OfflineReason, "live refused:") {
-				return false, fmt.Errorf("vm-c's %s/%s attempt has the offlineReason %q, want one starting %q", st.Trigger, st.Mode, st.OfflineReason, "live refused:")
-			}
-		}
-		cond := harness.ConditionOf(m.Status.Conditions, "Migration")
-		if cond != nil && !active && m.Status.Epoch == c.Status.Epoch && (cond.Reason == "RolledBack" || cond.Reason == "Blocked") {
-			return false, fmt.Errorf("the migration %s: %s", cond.Reason, cond.Message)
-		}
-		ok, _ := running(shared)(m)
-		return ok && !active && m.Status.Epoch > c.Status.Epoch && cond != nil && cond.Status == "True" && cond.Reason == "Succeeded", nil
-	})
+	undrain := drainHost(t, drained)
+	m := waitNextRun(t, c, shared)
 	rec.MigratedSeconds = time.Since(start).Seconds()
-	rec.Epoch = m.Status.Epoch
-	rec.Attempts = slices.Sorted(maps.Keys(seen))
-	rec.OfflineReasons = slices.Sorted(maps.Keys(reasons))
-	cond := harness.ConditionOf(m.Status.Conditions, "Migration")
-	rec.Message = cond.Message
-	if m.Status.Epoch != c.Status.Epoch+1 {
-		t.Errorf("vm-c went from epoch %d to %d; an offline migration takes one", c.Status.Epoch, m.Status.Epoch)
+	rec.Epoch = m.Status.ExecutionEpoch
+	if m.Status.DelegatedUpToEpoch != c.Status.DelegatedUpToEpoch {
+		t.Errorf("vm-c's cell had the epochs up to %d, and now up to %d", c.Status.DelegatedUpToEpoch, m.Status.DelegatedUpToEpoch)
 	}
+	// Central shows no attempt, as it made none: only the cell knows why the guest
+	// could not keep its memory. Live is refused for every term that fails: the pinned
+	// class, and the providers that are not qualified for live migration.
 	refusal := fmt.Sprintf("network attachment %s is of network class %s, which does not allow live migration", grantName(vmC, c.Status.Epoch), harness.PinnedNetworkClass)
-	// Live is refused for every term that fails: the pinned class, and the
-	// providers that are not qualified for live migration.
-	prefix, suffix := "offline (live refused: ", fmt.Sprintf("): the Machine runs at epoch %d", m.Status.Epoch)
-	if !strings.HasPrefix(cond.Message, prefix) || !strings.HasSuffix(cond.Message, suffix) || !strings.Contains(cond.Message, refusal) {
-		t.Errorf("vm-c's Migration condition says %q, want %q…%q naming %q", cond.Message, prefix, suffix, refusal)
-	}
-	if st := m.Status.Migration; st == nil || st.SourceEpoch != c.Status.Epoch || st.LiveAttempts != 0 || st.OfflineReason != "" {
-		t.Errorf("vm-c's ended migration %+v; want it from epoch %d with no live attempt and no offlineReason", st, c.Status.Epoch)
-	} else {
-		rec.LiveAttempts = st.LiveAttempts
-	}
-	if len(seen) > 0 && !seen["Drain/Offline"] {
-		t.Errorf("vm-c's attempts were %v; the drain's is Drain/Offline", rec.Attempts)
-	}
-	nothingFenced(t, before, vmC, c.Status.Epoch, "the drain")
+	eventually(t, time.Minute, "cell-a to say why it moved vm-c offline", func() (bool, string, error) {
+		rec.Log = grep(podLog(t, harness.CellA.Namespace, "cell-controller-manager", "", start), "moving off a drained host")
+		return slices.ContainsFunc(rec.Log, func(l string) bool { return strings.Contains(l, "live refused: ") && strings.Contains(l, refusal) }),
+			fmt.Sprintf("want %q in %q", refusal, rec.Log), nil
+	})
+	nothingFenced(t, before, vmC, "the drain")
 
 	g := guest(t, vmC)
 	if g.Node != shared {
 		t.Fatalf("vm-c's instance runs on %s, want %s", g.Node, shared)
+	}
+	if id := bootID(t, g); id == boot {
+		t.Errorf("vm-c kept its boot id %s: it moved live", boot)
 	}
 	if gotIP, gotMAC := address(t, g); gotIP != ip || gotMAC != mac {
 		t.Errorf("after the drain vm-c has %s and %s, want %s and %s", gotIP, gotMAC, ip, mac)
@@ -154,7 +115,7 @@ func testDrainOffline(t *testing.T) {
 		t.Errorf("after the drain vm-c's data area hashes to %s, want %s", got, hash)
 	}
 	ping(t, gB, ip)
-	pinnedGrant(t, m)
+	pinnedGrant(t, m, g)
 	instanceGone(t, drained, old.ID, 5*time.Minute)
 	hostIsEmpty(t, drained)
 	eventually(t, 10*time.Minute, "the Host "+drained+" to be Drained", func() (bool, string, error) {
@@ -166,9 +127,7 @@ func testDrainOffline(t *testing.T) {
 	})
 	rec.DrainedSeconds = time.Since(start).Seconds()
 
-	if out, err := setDrain(drained, false); err != nil {
-		t.Fatalf("undraining %s: %v\n%s", drained, err, out)
-	}
+	undrain()
 	eventually(t, 5*time.Minute, "the Host "+drained+" to be undrained", func() (bool, string, error) {
 		var h harness.Host
 		if err := env.CellGet(ctx, harness.CellA, &h, harness.ResHost, drained); err != nil {
@@ -180,7 +139,7 @@ func testDrainOffline(t *testing.T) {
 	// vm-c goes with everything it held.
 	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmC, "--wait=false")
 	eventually(t, 10*time.Minute, "vm-c and its runtime objects to be gone", func() (bool, string, error) {
-		left, err := heldBy(vmC, m.Metadata.UID)
+		left, err := heldBy(m.Metadata.UID)
 		return err == nil && len(left) == 0, fmt.Sprint(left), err
 	})
 	instanceGone(t, shared, g.ID, 5*time.Minute)
@@ -209,7 +168,7 @@ func testDrainOffline(t *testing.T) {
 		before := slices.Sorted(slices.Values(usersBefore))
 		return slices.Equal(users, before), fmt.Sprintf("now %v, before %v", users, before), nil
 	})
-	nothingFenced(t, before, vmC, m.Status.Epoch, "vm-c's deletion")
+	nothingFenced(t, before, vmC, "vm-c's deletion")
 }
 
 // drainRecord is artifacts/record/drain-offline.json: what the drain of
@@ -220,13 +179,8 @@ type drainRecord struct {
 	Target      string `json:"target"`
 	SourceEpoch int64  `json:"sourceEpoch"`
 	Epoch       int64  `json:"epoch"`
-	// Attempts are the trigger/mode pairs of the attempts seen in progress.
-	Attempts []string `json:"attempts"`
-	// OfflineReasons are the offlineReasons of the attempts seen in
-	// progress.
-	OfflineReasons  []string `json:"offlineReasons"`
-	LiveAttempts    int32    `json:"liveAttempts"`
-	Message         string   `json:"message"`
+	// Log is what cell-a's controller manager said of the move.
+	Log             []string `json:"log"`
 	MigratedSeconds float64  `json:"migratedSeconds"`
 	DrainedSeconds  float64  `json:"drainedSeconds"`
 }
@@ -241,6 +195,22 @@ func setDrain(host string, drain bool) (string, error) {
 		"-p", fmt.Sprintf(`{"spec":{"drain":%v}}`, drain))
 }
 
+// drainHost drains Host host, which its cell then moves every Machine off, and returns
+// what undrains it. The test's end does so too: the scenarios need all hosts.
+func drainHost(t *testing.T, host string) (undrain func()) {
+	t.Helper()
+	undrain = sync.OnceFunc(func() {
+		if out, err := setDrain(host, false); err != nil {
+			t.Errorf("undraining %s: %v\n%s", host, err, out)
+		}
+	})
+	t.Cleanup(undrain)
+	if out, err := setDrain(host, true); err != nil {
+		t.Fatalf("draining %s: %v\n%s", host, err, out)
+	}
+	return undrain
+}
+
 // netGrant is a runtime.ectobase.dev NetworkAttachment, as far as the
 // suite reads it.
 type netGrant struct {
@@ -251,40 +221,41 @@ type netGrant struct {
 	} `json:"spec"`
 }
 
-// grantName is the name of Machine machine's network grant (its
-// NetworkAttachment) at epoch.
+// grantName is the name of the network grant (NetworkAttachment) that Machine machine
+// has in central for its assignment of epoch.
 func grantName(machine string, epoch int64) string {
 	return fmt.Sprintf("%s.e%d.%s", machine, epoch, iface)
 }
 
-// pinnedGrant checks Machine m's network grant at its epoch, in central and
-// in its cell: of the pinned class, and pinning liveMigration false. It
-// waits for the cell's copy (a new epoch's may still be on its way).
-func pinnedGrant(t *testing.T, m harness.Machine) {
+// pinnedGrant checks the network grants of Machine m and its run g: central's, the
+// cell's copy of that and the run's own are of the pinned class and pin liveMigration
+// false. It waits for the copy (a new assignment's may still be on its way).
+func pinnedGrant(t *testing.T, m harness.Machine, g harness.Guest) {
 	t.Helper()
 	name := grantName(m.Metadata.Name, m.Status.Epoch)
-	var g netGrant
-	if err := env.Get(ctx, &g, "-n", ns, harness.ResNetworkAttachment, name); err != nil {
+	var base, own netGrant
+	if err := env.Get(ctx, &base, "-n", ns, harness.ResNetworkAttachment, name); err != nil {
 		t.Fatal(err)
 	}
-	if g.Spec.ClassName != harness.PinnedNetworkClass || g.Spec.LiveMigration {
-		t.Errorf("the grant %s is of class %q with liveMigration %v, want %q and false", name, g.Spec.ClassName, g.Spec.LiveMigration, harness.PinnedNetworkClass)
-	}
-	cell := cellOf(t, m.Status.Host)
 	var copies harness.List[netGrant]
-	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, cell), func() (bool, string, error) {
-		err := env.CellGet(ctx, cell, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+g.Metadata.UID)
+	eventually(t, 2*time.Minute, fmt.Sprintf("the copy of the grant %s in %s", name, g.Cell), func() (bool, string, error) {
+		err := env.CellGet(ctx, g.Cell, &copies, "-n", ns, harness.ResNetworkAttachment, "-l", "runtime.ectobase.dev/central-uid="+base.Metadata.UID)
 		return err == nil && len(copies.Items) == 1, fmt.Sprintf("%+v", copies.Items), err
 	})
-	if p := copies.Items[0]; p.Spec.ClassName != harness.PinnedNetworkClass || p.Spec.LiveMigration {
-		t.Errorf("%s's copy of the grant %s is of class %q with liveMigration %v, want %q and false", cell, name, p.Spec.ClassName, p.Spec.LiveMigration, harness.PinnedNetworkClass)
+	if err := env.CellGet(ctx, g.Cell, &own, "-n", ns, harness.ResNetworkAttachment, g.Run+"."+iface); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []netGrant{base, copies.Items[0], own} {
+		if p.Spec.ClassName != harness.PinnedNetworkClass || p.Spec.LiveMigration {
+			t.Errorf("the grant %s (%s) is of class %q with liveMigration %v, want %q and false", p.Metadata.Name, p.Metadata.UID, p.Spec.ClassName, p.Spec.LiveMigration, harness.PinnedNetworkClass)
+		}
 	}
 }
 
-// heldBy lists what is left of the Machine name with uid in central
+// heldBy lists what is left of the Machine with uid in central
 // and every cell: the Machine itself (central), and its instances, grants
 // and Fences.
-func heldBy(name, uid string) ([]string, error) {
+func heldBy(uid string) ([]string, error) {
 	var left []string
 	var ms harness.List[harness.Machine]
 	if err := env.Get(ctx, &ms, "-n", ns, harness.ResMachine); err != nil {
@@ -296,7 +267,7 @@ func heldBy(name, uid string) ([]string, error) {
 		}
 	}
 	for _, c := range harness.RuntimeScopes() {
-		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
+		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment, harness.ResFence} {
 			out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", res, "-l", machineUIDLabel+"="+uid, "-o", "name")
 			if err != nil {
 				return nil, err
@@ -304,15 +275,6 @@ func heldBy(name, uid string) ([]string, error) {
 			for _, n := range strings.Fields(out) {
 				left = append(left, c.String()+" "+n)
 			}
-		}
-	}
-	var fs harness.List[harness.Object]
-	if err := env.Get(ctx, &fs, "-n", ns, harness.ResFence); err != nil {
-		return nil, err
-	}
-	for _, f := range fs.Items {
-		if strings.HasPrefix(f.Metadata.Name, name+".e") {
-			left = append(left, "fence "+f.Metadata.Name)
 		}
 	}
 	return left, nil

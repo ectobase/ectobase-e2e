@@ -44,8 +44,6 @@ type Env struct {
 	// LiveMigration: Up turned the experimental live migration on
 	// (LiveMigrationEnv).
 	LiveMigration bool `json:"liveMigration,omitempty"`
-	// Delegation: Up turned delegation to the cells on (DelegationEnv).
-	Delegation bool `json:"delegation,omitempty"`
 	// LoadedImages are the Docker images this run loaded; Down removes them.
 	LoadedImages []string `json:"loadedImages,omitempty"`
 }

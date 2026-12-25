@@ -8,39 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 )
 
-// DelegationEnv is the opt-in of delegation: with "1", Up makes an environment
-// whose cells may run and move Machines by themselves. Off (unset, "" or "0"), the
-// environment is the supported one: central runs every Machine.
-//
-// Core has no switch of its own (its docs/deployment.md, "Turning on
-// delegation"). On, the opt-in sets what that takes:
+// Every Machine of the suite is delegated: central gives it to a cell, and the cell
+// runs and recovers it by itself. That takes, besides core:
 //   - ceph's volumeprovider and evpn's controller offer delegation
-//     (enableDelegation) and serve every cell directly, which they find in
-//     central. Each has one certificate for all of them, of the providers' CA
-//     (providerSecrets);
-//   - the MachineClass DelegatedClass asks for it (manifests/delegation.yaml).
-//     Machines of MachineClass stay central's.
+//     (enableDelegation in values/ceph.yaml and values/evpn.yaml) and serve every
+//     cell directly, which they find in central. Each has one certificate for all of
+//     them, of the providers' CA (providerSecrets);
+//   - the MachineClass asks for it (manifests/central.yaml).
 //
-// WaitReady then fails unless every one of these took effect (waitDelegation).
-const DelegationEnv = "E2E_DELEGATION"
-
-// DelegatedClass is MachineClass with recovery.delegated.
-const DelegatedClass = MachineClass + "-delegated"
-
-// DelegationWanted reads DelegationEnv.
-func DelegationWanted() (bool, error) { return optIn(DelegationEnv) }
-
-// CheckDelegation fails when e was made with another DelegationEnv than the
-// caller's.
-func (e *Env) CheckDelegation() error {
-	return checkOptIn(DelegationEnv, "delegation", e.Delegation)
-}
+// WaitReady fails unless the providers do so (waitDelegation).
 
 // cellProvider is a provider that serves the cells directly: the CN of its
 // certificate for them, the certificate's Secret in ProvidersNamespace (the name is
@@ -57,8 +37,8 @@ var cellProviders = []cellProvider{
 const providerCASecret = "ectobase-provider-ca-a"
 
 // providerSecrets makes the providers' CA known to central, which gives it to every
-// cell, and with delegation on each provider's certificate of it. Core's release
-// made ProvidersNamespace.
+// cell, and gives each provider its certificate of it. Core's release made
+// ProvidersNamespace.
 func providerSecrets(ctx context.Context, e *Env) error {
 	files, err := ProvidersPKI(time.Now())
 	if err != nil {
@@ -67,33 +47,12 @@ func providerSecrets(ctx context.Context, e *Env) error {
 	if err := e.ApplySecret(ctx, ProvidersNamespace, providerCASecret, "Opaque", map[string][]byte{"tls.crt": files["ca.crt"]}); err != nil {
 		return err
 	}
-	if !e.Delegation {
-		return nil
-	}
 	for _, p := range cellProviders {
 		if err := e.ApplySecret(ctx, ProvidersNamespace, p.secret, "Opaque", tlsFiles(files, p.secret)); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// delegationValues are helm's extra arguments for a provider's release with
-// delegation on: enable is the chart's switch. Off, there are none.
-func (e *Env) delegationValues(enable string) []string {
-	if !e.Delegation {
-		return nil
-	}
-	return []string{"--set", enable + "=true"}
-}
-
-// createDelegatedClass makes DelegatedClass.
-func createDelegatedClass(ctx context.Context, e *Env) error {
-	manifest, err := os.ReadFile(filepath.Join(e.Repo, "manifests", "delegation.yaml"))
-	if err != nil {
-		return err
-	}
-	return e.Apply(ctx, manifest)
 }
 
 // delegationCapability is what a VolumePool or a NetworkPlugin has that takes part
@@ -121,9 +80,9 @@ func (e *Env) waitDelegation(ctx context.Context) error {
 		return err == nil, err
 	})
 	if err != nil {
-		return fmt.Errorf("%s=1: %w", DelegationEnv, err)
+		return fmt.Errorf("delegation: %w", err)
 	}
-	log.Printf("ready: delegation is ON: %s and %s offer it and serve every cell", VolumePool, NetworkPlugin)
+	log.Printf("ready: %s and %s offer delegation and serve every cell", VolumePool, NetworkPlugin)
 	return nil
 }
 

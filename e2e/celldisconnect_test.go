@@ -32,26 +32,22 @@ const (
 // observations, never assertions. Durations are seconds from the
 // partition; -1 means it did not happen.
 type cellDisconnectRecord struct {
-	LossID               string                 `json:"lossID"`
-	LostAt               string                 `json:"lostAt"`
-	LostSeconds          float64                `json:"lostSeconds"`
-	AuthorityInPartition *harness.CellAuthority `json:"authorityInPartition"`
-	VMDUnplaced          string                 `json:"vmDUnplaced"`
-	ConnectedSeconds     float64                `json:"connectedSeconds"`
-	AuthorityAfterHeal   *harness.CellAuthority `json:"authorityAfterHeal"`
-	PowerOnRefused       string                 `json:"powerOnRefused"`
-	FencedSeconds        float64                `json:"fencedSeconds"`
-	RecoveredSeconds     float64                `json:"recoveredSeconds"`
+	LossID           string  `json:"lossID"`
+	LostAt           string  `json:"lostAt"`
+	LostSeconds      float64 `json:"lostSeconds"`
+	VMDUnplaced      string  `json:"vmDUnplaced"`
+	ConnectedSeconds float64 `json:"connectedSeconds"`
+	FencedSeconds    float64 `json:"fencedSeconds"`
+	RecoveredSeconds float64 `json:"recoveredSeconds"`
 	// Obligations are the storage provider's fence obligations of vm-a's old
 	// attachment that are left once cell-b let go of it.
-	Obligations           []harness.FenceObligation `json:"obligations"`
-	AuthorityAfterReadmit *harness.CellAuthority    `json:"authorityAfterReadmit"`
-	ReadmittedSeconds     float64                   `json:"readmittedSeconds"`
-	VMDRunningSeconds     float64                   `json:"vmDRunningSeconds"`
+	Obligations       []harness.FenceObligation `json:"obligations"`
+	ReadmittedSeconds float64                   `json:"readmittedSeconds"`
+	VMDRunningSeconds float64                   `json:"vmDRunningSeconds"`
 }
 
 // testCellDisconnect (M2 plan §5): vm-a moves offline to cell-b (the same
-// disk and address, a new epoch there, no Fence of the old one and nothing
+// disk and address, a new assignment there, no Fence of the old one and nothing
 // put on Ceph's blocklist). Then cell-b is partitioned from central
 // (harness.PartitionCell: its egress policy loses central's endpoint) for
 // longer than its Lease and the cell grace:
@@ -59,20 +55,19 @@ type cellDisconnectRecord struct {
 //     from vm-b;
 //   - central marks the ComputeCell cell-b Lost with a loss ID, on the
 //     condition and on the heartbeat Lease;
-//   - nothing fences or recovers: no Fence appears, vm-a's epoch stays,
+//   - nothing fences or recovers: no Fence appears, vm-a's epochs stay,
 //     its Recovery is False/AwaitingExclusion;
 //   - vm-d, a new Machine that selects cell-b only, is not placed: its
-//     central instance is Scheduled=False and counts a lost cell;
-//   - cell-b's authority runs out.
+//     central instance is Scheduled=False and counts a lost cell.
 //
-// The partition heals: cell-b is Connected again, its authority revoked
-// for that loss and not restored. vm-a's power-off reaches it (ungated),
-// its power-on is refused with Ready=False/AuthorityUnavailable. A
-// confirmation that names another loss does nothing; one naming the
-// current loss fences vm-a's epoch (CellLost; at Ceph its disk's clients, not
-// the host) and recovers it into cell-a with its IP and data. cell-b's copy
-// goes; the operator readmits cell-b: Lost clears, its authority comes back,
-// and vm-d is placed on cell-b and runs there, with nothing released at Ceph.
+// The partition heals: cell-b is Connected again and still Lost. It has vm-a as before:
+// what the tenant asks for reaches it, and a power cycle of vm-a completes there. Only
+// central's own word ends that. A confirmation that names another loss does nothing; one
+// naming the current loss fences every epoch that the cell had of vm-a (CellLost, one
+// Fence in central; at Ceph its disk's clients, not the host) and recovers it into cell-a
+// with its IP and data. cell-b's assignment and run go; the operator readmits cell-b:
+// Lost clears, and vm-d is placed on cell-b and runs there, with nothing released at
+// Ceph.
 func testCellDisconnect(t *testing.T) {
 	rec := &cellDisconnectRecord{LostSeconds: -1, ConnectedSeconds: -1, FencedSeconds: -1, RecoveredSeconds: -1,
 		ReadmittedSeconds: -1, VMDRunningSeconds: -1}
@@ -83,10 +78,11 @@ func testCellDisconnect(t *testing.T) {
 	before := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
 	osdMap := osdMapNow(t)
-	requestMigration(t, vmA, a.Status.Epoch, "Offline", "", harness.CellB.Name)
+	requestMigration(t, vmA, a.Status.Epoch, "Offline", harness.CellB.Name)
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
+	oneMove(t, a, m)
 	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
-	nothingFenced(t, osdMap, vmA, a.Status.Epoch, "vm-a's offline move to cell-b")
+	nothingFenced(t, osdMap, vmA, "vm-a's offline move to cell-b")
 	old := guest(t, vmA)
 	if ip, mac := address(t, old); ip != s.ipA || mac != s.macA {
 		t.Errorf("on cell-b vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
@@ -101,12 +97,11 @@ func testCellDisconnect(t *testing.T) {
 	if !slices.Contains(units, vmUnit(old.ID)) {
 		t.Fatalf("vm-a's units on %s are %v, without its VM unit", target, units)
 	}
-	fences := fenceNames(t)
-	waitAuthority(t, harness.CellB, time.Minute)
+	fences := allFences(t)
 	// vm-d's boot volume, imported before the partition: central's alone.
 	apply(t, volumeYAML(vmD))
 	waitVolume(t, vmD+"-root")
-	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
+	oldAtt := attachmentOf(t, vmA+"-root", old)
 	osdMap = osdMapNow(t)
 
 	// The partition.
@@ -170,7 +165,6 @@ func testCellDisconnect(t *testing.T) {
 	s.dataHash = writeData(t, old)
 	ping(t, gB, s.ipA)
 	waitMachine(t, vmA, 2*time.Minute, "vm-a to await the exclusion of cell-b's loss", awaitingExclusion(m.Status.Epoch))
-	rec.AuthorityInPartition = authorityExpired(t, harness.CellB, 2*time.Minute)
 
 	// A Machine that selects cell-b only is not placed.
 	apply(t, pinnedMachineYAML(vmD, harness.CellB.Name))
@@ -179,41 +173,32 @@ func testCellDisconnect(t *testing.T) {
 	sleepUntil(t, lost.Add(holdAfterLost), "cell-b to stay Lost a while")
 	nothingRecovered := func(when string) {
 		t.Helper()
-		if got := fenceNames(t); !slices.Equal(got, fences) {
+		if got := allFences(t); !slices.Equal(got, fences) {
 			t.Errorf("the Fences went from %v to %v %s", fences, got, when)
 		}
-		if e := machine(t, vmA).Status.Epoch; e != m.Status.Epoch {
-			t.Errorf("vm-a's epoch went from %d to %d %s", m.Status.Epoch, e, when)
+		if now := machine(t, vmA).Status; now.Epoch != m.Status.Epoch || now.ExecutionEpoch != m.Status.ExecutionEpoch {
+			t.Errorf("vm-a went from epoch %d, running at %d, to %d and %d %s", m.Status.Epoch, m.Status.ExecutionEpoch, now.Epoch, now.ExecutionEpoch, when)
 		}
 	}
 	nothingRecovered("while cell-b is Lost, unconfirmed")
 	stillRuns("while cell-b is Lost")
 
-	// The partition heals: connectivity comes back, the authority does not.
+	// The partition heals: connectivity comes back, and the loss stays.
 	heal()
 	eventually(t, 5*time.Minute, "cell-b to be Connected again", func() (bool, string, error) {
 		cc := computeCell(t, harness.CellB)
 		return harness.IsTrue(cc.Status.Conditions, "Connected"), fmt.Sprintf("%+v", cc.Status.Conditions), nil
 	})
 	rec.ConnectedSeconds = time.Since(partitioned).Seconds()
-	rec.AuthorityAfterHeal = authorityRevoked(t, harness.CellB, loss, 3*time.Minute)
 	if cc := computeCell(t, harness.CellB); harness.LossID(cc) != loss {
 		t.Fatalf("after the heal cell-b's Lost is %+v, want loss %s", harness.ConditionOf(cc.Status.Conditions, "Lost"), loss)
 	}
 	stillRuns("after the heal")
 	nothingRecovered("after the heal")
 
-	// Power-off is no new execution: it reaches the Lost cell. Power-on is,
-	// and waits for the operator.
-	setPower(t, vmA, "Off")
-	waitMachine(t, vmA, 5*time.Minute, "vm-a to stop in cell-b", func(m harness.Machine) (bool, error) {
-		return m.Status.State == "Stopped", nil
-	})
-	setPower(t, vmA, "On")
-	rec.PowerOnRefused = waitAuthorityRefusal(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
-	if st := machine(t, vmA).Status.State; st != "Stopped" {
-		t.Errorf("vm-a is %s after its refused power-on, want Stopped", st)
-	}
+	// The Lost cell still has vm-a, and does what the tenant asks for.
+	powerCycle(t, vmA, target)
+	oldMap := onlyMapping(t, volumeUID(t, vmA+"-root"))
 
 	// The operator: a confirmation of another loss confirms nothing.
 	annotateCell(t, harness.CellB, harness.ExclusionConfirmed, staleLoss)
@@ -222,11 +207,15 @@ func testCellDisconnect(t *testing.T) {
 	waitMachine(t, vmA, time.Minute, "vm-a to await the exclusion still", awaitingExclusion(m.Status.Epoch))
 
 	// The current loss's confirmation fences and recovers vm-a into cell-a.
+	confirmed := watchFences(t, central)
 	annotateCell(t, harness.CellB, harness.ExclusionConfirmed, loss)
-	waitFence(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), "CellLost", env.NodeIPs[target])
+	confirmed.wait(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), "CellLost", env.NodeIPs[target])
 	rec.FencedSeconds = time.Since(partitioned).Seconds()
 	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost cell's vm-a")
-	waitRecovered(t, vmA, m.Status.Epoch, cellHosts(t, harness.CellA.Name)...)
+	waitMachine(t, vmA, 15*time.Minute, "vm-a to recover in cell-a", func(now harness.Machine) (bool, error) {
+		ok, _ := running(cellHosts(t, harness.CellA.Name)...)(now)
+		return ok && now.Status.Epoch == m.Status.DelegatedUpToEpoch+1 && harness.IsTrue(now.Status.Conditions, "Recovery"), nil
+	})
 	rec.RecoveredSeconds = time.Since(partitioned).Seconds()
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
@@ -237,13 +226,11 @@ func testCellDisconnect(t *testing.T) {
 	}
 	ping(t, gB, s.ipA)
 
-	// cell-b deletes the copy central retired, while it is still Lost.
+	// cell-b lets go of what it had of vm-a while it is still Lost.
 	copiesGone(t, harness.CellB, vmA)
+	isDelegatedTo(t, vmA, harness.CellA)
 	if cc := computeCell(t, harness.CellB); harness.LossID(cc) != loss {
 		t.Fatalf("cell-b's Lost went before its readmission: %+v", cc.Status.Conditions)
-	}
-	if a := authority(t, harness.CellB); a.Valid(time.Now()) {
-		t.Fatalf("cell-b holds an authority before its readmission: %s", a)
 	}
 
 	// The operator readmits cell-b.
@@ -261,7 +248,6 @@ func testCellDisconnect(t *testing.T) {
 				l.Metadata.Annotations[harness.CellReadmitted] == loss,
 			fmt.Sprintf("conditions %+v, Lease annotations %v", cc.Status.Conditions, l.Metadata.Annotations), nil
 	})
-	rec.AuthorityAfterReadmit = waitAuthority(t, harness.CellB, 3*time.Minute)
 	rec.ReadmittedSeconds = time.Since(partitioned).Seconds()
 
 	// The Fence was of vm-a's disk and interface alone: every provider is ready
@@ -293,7 +279,7 @@ func awaitingExclusion(epoch int64) func(harness.Machine) (bool, error) {
 
 // pinnedMachineYAML is machineYAML of Machine name, selecting cell only.
 func pinnedMachineYAML(name, cell string) string {
-	return machineManifest(name, cell, true, nic{harness.NetworkClass, evpnRef})
+	return machineManifest(name, cell, nic{harness.NetworkClass, evpnRef})
 }
 
 // instance is a MachineInstance, as far as the scenario reads it.
@@ -332,27 +318,6 @@ func waitUnplaced(t *testing.T, name, want string) string {
 	return msg
 }
 
-// waitAuthorityRefusal waits until central's instance name reports
-// Ready=False/AuthorityUnavailable (the broker reflects the cell copy's
-// refusal), and returns its message.
-func waitAuthorityRefusal(t *testing.T, name string) string {
-	t.Helper()
-	var msg string
-	eventually(t, 3*time.Minute, name+"'s activation to be refused for want of authority", func() (bool, string, error) {
-		var i instance
-		if err := env.Get(ctx, &i, "-n", ns, harness.ResMachineInstance, name); err != nil {
-			return false, "", err
-		}
-		c := harness.ConditionOf(i.Status.Conditions, "Ready")
-		if c != nil && c.Status == "False" && c.Reason == harness.ReasonAuthorityUnavailable {
-			msg = c.Message
-			return true, "", nil
-		}
-		return false, fmt.Sprintf("%+v", i.Status.Conditions), nil
-	})
-	return msg
-}
-
 // annotateCell sets the operator's annotation key to value on central's
 // ComputeCell c.
 func annotateCell(t *testing.T, c *harness.Cell, key, value string) {
@@ -360,11 +325,11 @@ func annotateCell(t *testing.T, c *harness.Cell, key, value string) {
 	kubectl(t, "annotate", "--overwrite", harness.ResComputeCell, c.Name, key+"="+value)
 }
 
-// copiesGone waits until cell c holds no live copy of Machine name's
-// instances.
+// copiesGone waits until cell c holds no instance of Machine name, no assignment and no
+// run.
 func copiesGone(t *testing.T, c *harness.Cell, name string) {
 	t.Helper()
-	eventually(t, 10*time.Minute, fmt.Sprintf("%s's copies of %s's instances to be gone", c.Name, name), func() (bool, string, error) {
+	eventually(t, 10*time.Minute, fmt.Sprintf("%s's instances of %s to be gone", c.Name, name), func() (bool, string, error) {
 		var l harness.List[harness.Object]
 		if err := env.CellGet(ctx, c, &l, "-n", ns, harness.ResMachineInstance); err != nil {
 			return false, "", err

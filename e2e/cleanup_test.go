@@ -31,9 +31,6 @@ import (
 // It only observes: it deletes the tenant's objects and waits for their
 // release, and never cleans up anything itself. Down runs after it, so
 // Down's forced cleanup cannot hide a leak this check would see.
-//
-// The same holds for a Machine that was delegated to its cell
-// (TestDelegatedLiveMigration).
 func testCleanup(t *testing.T) { cleanup(t, vmA, vmB, vmD) }
 
 // cleanup is testCleanup for the given Machines and their boot Volumes.
@@ -45,11 +42,10 @@ func cleanup(t *testing.T, machines ...string) {
 	del(harness.ResMachine, machines...)
 	gone(t, central, harness.ResMachine, 10*time.Minute)
 	for _, c := range harness.RuntimeScopes() {
-		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
+		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment, harness.ResFence} {
 			gone(t, c, res, 5*time.Minute)
 		}
 	}
-	gone(t, central, harness.ResFence, 5*time.Minute)
 	var volumes []string
 	for _, m := range machines {
 		volumes = append(volumes, m+"-root")

@@ -55,10 +55,6 @@ func Up(ctx context.Context, repo string) (*Env, error) {
 	if err != nil {
 		return nil, preflightError{err}
 	}
-	delegation, err := DelegationWanted()
-	if err != nil {
-		return nil, preflightError{err}
-	}
 	e, err := NewEnv(repo)
 	if err != nil {
 		return nil, err
@@ -66,10 +62,6 @@ func Up(ctx context.Context, repo string) (*Env, error) {
 	if live {
 		log.Printf("up: %s=1: EXPERIMENTAL live migration on", LiveMigrationEnv)
 		e.LiveMigration = true
-	}
-	if delegation {
-		log.Printf("up: %s=1: delegation to the cells on", DelegationEnv)
-		e.Delegation = true
 	}
 	if err := e.Save(); err != nil {
 		return e, err

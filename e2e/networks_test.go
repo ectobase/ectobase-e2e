@@ -33,8 +33,8 @@ func testTwoNetworks(t *testing.T) {
 	waitVolume(t, one+"-root")
 	waitVolume(t, dual+"-root")
 	onLAN := nic{harness.NetworkClass, lanRef}
-	apply(t, machineManifest(one, "", true, onLAN)+"---\n"+
-		machineManifest(dual, "", true, nic{harness.NetworkClass, evpnRef}, onLAN))
+	apply(t, machineManifest(one, "", onLAN)+"---\n"+
+		machineManifest(dual, "", nic{harness.NetworkClass, evpnRef}, onLAN))
 
 	m := waitMachine(t, one, 10*time.Minute, one+" to run", running())
 	ipOne, _ := address(t, guest(t, one))

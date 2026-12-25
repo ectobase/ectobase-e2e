@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 )
 
@@ -57,13 +56,13 @@ func chartHosts(hosts []string) string {
 }
 
 // cephRelease are helm's arguments for provider-ceph's release: the volumeprovider,
-// which finds the cells in central, and a volumeplugin on every host; with
-// delegation on, it serves the cells directly too.
+// which finds the cells in central and serves them directly, and a volumeplugin on
+// every host.
 func cephRelease(e *Env) []string {
-	return slices.Concat([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
+	return append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
 		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"],
 		"--set-json", "volumeplugin.hosts=" + chartHosts(AllHosts()),
-		"--timeout", "5m"}, e.liveValues("ceph"), e.delegationValues("volumeprovider.enableDelegation"))
+		"--timeout", "5m"}, e.liveValues("ceph")...)
 }
 
 // installCeph installs provider-ceph's release.

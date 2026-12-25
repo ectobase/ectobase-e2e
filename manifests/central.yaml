@@ -3,7 +3,8 @@
 #
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
-# tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
+# tenant namespace, the MachineClass (its Machines are delegated: their cell runs
+# and recovers them by itself), the evpn NetworkAttachmentClasses (which
 # must exist before any Machine names them) and the Ceph VolumeClass (live
 # migration: krbd attachments can be held from two hosts). The harness
 # makes the ComputeCells (internal/harness/cells.go).
@@ -20,6 +21,8 @@ spec:
   resources:
     cpu: "1"
     memory: 512Mi
+  recovery:
+    delegated: true
 ---
 # The network class of the suite's interfaces: plugin evpn.ectobase.dev,
 # on the default fabric (the agents' and the controller's --fabric, the

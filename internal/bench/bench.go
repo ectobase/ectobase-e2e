@@ -50,7 +50,7 @@ type Run struct {
 	HostPauseMS  float64 `json:"hostPauseMS"`
 	// NoiseMS is the second longest pause the ticker saw.
 	NoiseMS float64 `json:"noiseMS"`
-	// TotalMS is from the request until central showed Succeeded.
+	// TotalMS is from the request until the cell showed the Machine Running on its new host.
 	TotalMS float64 `json:"totalMS"`
 
 	// Timeline is when each step was seen, on the host's clock; Parts are
@@ -107,7 +107,7 @@ type BlocklistedClient struct {
 	Removed time.Time `json:"removed"`
 }
 
-// HostLoad is the machine's load from the request to Succeeded.
+// HostLoad is the machine's load from the request to Running.
 type HostLoad struct {
 	Load1 float64 `json:"load1"`
 	// CPUBusy is the share of all CPUs' time that was not idle, in percent;
@@ -286,7 +286,7 @@ var measures = []struct {
 	{"write stall", func(r Run) (float64, bool) { return r.WriteStallMS, true }},
 	{"network outage", func(r Run) (float64, bool) { return r.OutageMS, true }},
 	{"pause seen by the host", func(r Run) (float64, bool) { return r.HostPauseMS, true }},
-	{"request to Succeeded", func(r Run) (float64, bool) { return r.TotalMS, true }},
+	{"request to Running", func(r Run) (float64, bool) { return r.TotalMS, true }},
 }
 
 func values(runs []Run, of func(Run) (float64, bool)) []float64 {

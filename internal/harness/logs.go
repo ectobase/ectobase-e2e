@@ -15,7 +15,7 @@ import (
 // effort: an error goes into its file, and the rest goes on.
 //   - The cluster's pods and events; ectobase's objects (YAML) where they
 //     live, central and each cell (a cell's runtime objects, its
-//     CellConfiguration, CellIdentity with its execution authority,
+//     CellConfiguration,
 //     Leases, /readyz and /metrics); the cells' heartbeat Leases in
 //     central, with their loss markers; the cells' egress
 //     NetworkPolicies (a partition); every pod's log in the suite's
@@ -87,8 +87,6 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		save(c.Name+"-cellconfiguration.yaml", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", ResLease, "-A", "-o", "yaml")
 		save(c.Name+"-cell-leases.yaml", out, err)
-		out, err = e.CellKubectl(ctx, c, "get", ResCellIdentity, "-o", "yaml")
-		save(c.Name+"-cellidentity.yaml", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/readyz?verbose")
 		save(c.Name+"-cell-readyz.txt", out, err)
 		out, err = e.CellKubectl(ctx, c, "get", "--raw", "/metrics")

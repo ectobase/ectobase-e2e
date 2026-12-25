@@ -54,7 +54,9 @@ for separate clusters: a cell must need nothing else from the Kubernetes that
 hosts it.
 
 The suite is the cell PoC's acceptance test (milestones M1 to M4): two
-cells, cell-a and cell-b, under one central, in one cluster. Live
+cells, cell-a and cell-b, under one central, in one cluster. Every Machine is
+delegated: central gives it to a cell with a range of epochs (an assignment), and the
+cell runs, recovers and drains it by itself ([Who runs a Machine](#who-runs-a-machine)). Live
 migration is off (provider-cloud-hypervisor's default, until it is
 qualified): every move is offline. An experimental opt-in turns it on for
 one scenario of its own ([Live migration](#live-migration-experimental)).
@@ -65,25 +67,26 @@ The scenarios run in order on one environment (`TestE2E` in
    endpoint, not the hosting kube-apiserver but for its broker, and not
    central's in-cluster Service or the other cell's cell-apiserver);
 2. GoldenPath: Network, imported boot volumes (persistent storage), DHCP,
-   host binding, ping, data across a power cycle; the volume's grant is
-   authorized for its host's incarnation, with a credential that is not in
-   the connection context and that no other host can read;
+   host binding, ping, data across a power cycle; central has the assignment and
+   its cell the run; the run's grant of the volume is authorized for its host's
+   incarnation, with a credential that is not in the connection context, that no
+   other host can read and that central does not have;
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
    certificates, and in central each cell's principal, with the very
    certificate its broker uses (read from the broker's Secret), reads and writes nothing of the other cell's or central's
    but its own cell's objects: not the other cell's grants or the
    volume credentials in them, and no cell changes a committed
    assignment;
-4. DrainOffline: vm-a moves offline next to vm-b, then a host drain moves
-   a Machine offline. Neither leaves a Fence or an entry on Ceph's blocklist,
-   as no planned move, crash of a VM or deletion does;
+4. DrainOffline: vm-a moves offline next to vm-b, then a host is drained and its
+   cell moves the Machine there offline, without central. Neither leaves a Fence or
+   an entry on Ceph's blocklist, as no planned move, crash of a VM or deletion does;
 5. OfflineMigration: vm-a is rescheduled (`compute.ectobase.dev/reschedule`), which
    moves it to any other host of either cell, and brought back; then it moves
    with a data volume added while the VM runs (staged, not plugged: there is no
    hot-plug yet), present after the move, then hot-unplugged;
 6. SameHostRecovery: the VMM of a Machine on cell-b, whose one host is the
-   only place it can go, is killed; the host lets go of the dead epoch, whose
-   krbd mapping outlived the VMM, and only then is the next one granted on
+   only place it can go, is killed; the host lets go of the dead run, whose
+   krbd mapping outlived the VMM, and only then does the cell grant the next one on
    the same host incarnation. There is no Fence and nothing on Ceph's
    blocklist, the data is intact, and the volume never has two mappings,
    lock owners or epochs watching it;
@@ -91,8 +94,8 @@ The scenarios run in order on one environment (`TestE2E` in
    the address of each and reaches a peer over each; its taps go with it;
 8. ProviderIndependence: an outage of one provider blocks exactly the
    fresh Machines that need it. Ceph cut off its volumeprovider, the evpn
-   agents gone from the hosts, each against four Machines (diskless without
-   network, with evpn, with a Ceph volume, with both); then the
+   agents gone from the hosts, each against two Machines (with a Ceph volume, and
+   with that and an evpn interface); then the
    volumeprovider scaled to 0, and one host without its volumeplugin. The
    running VMs notice nothing, and every blocked Machine runs once the
    provider is back, with nobody touching it;
@@ -100,40 +103,62 @@ The scenarios run in order on one environment (`TestE2E` in
    endpoint stopped, its ectobase apiserver and controller manager scaled
    to 0, and for the first two minutes its kube-apiserver stopped as well)
    while the VMs run on and reach each other across hosts, and cell-a's
-   broker and a computelet restart; every cell's execution authority runs
-   out, and comes back on its own afterwards; reconciliation resumes, no
-   cell is Lost, nothing moved, and a power cycle (a gated power-on)
-   completes;
-10. HostLoss by partition (the host loses its cell-apiserver's endpoint and
-    nothing else): the Fence and recovery, and a leftover VM that is cut off:
+   broker and a computelet restart; reconciliation resumes, no
+   cell is Lost, nothing moved, and a power cycle completes;
+10. CellRecoversAlone: the ectobase central is away again (its external endpoint,
+    apiserver and controllers), and a host of cell-a is lost. The cell cuts its VM off
+    and runs it on the other host with its address and data, the host comes back, and
+    all of that is over before central is. The Kubernetes cluster under central stays
+    up: evpn's controller keeps its state there, and no cell can cut a network
+    interface off without it;
+11. HostLoss by partition (the host loses its cell-apiserver's endpoint and
+    nothing else): the cell's own Fence and recovery, and a leftover VM that is cut off:
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
     disk's clients and not the host. The host comes back by itself, lets go of
     the VM that was recovered elsewhere, and takes Machines again; which
     fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`;
-11. CellDisconnect: an offline move across cells to cell-b, after which
+12. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b
     is partitioned from central (its egress policy loses `central.e2e`)
     past its grace: its VM runs on, the cell is Lost, nothing fences or
     recovers, and a Machine selecting cell-b is not placed. After the heal
-    the cell stays without authority (a power-on there is refused) until
+    the cell still runs its VM, also through a power cycle, and stays Lost until
     the operator acts: a confirmation naming another loss does nothing,
     the current loss's confirmation fences and recovers the VM into cell-a,
-    and a readmission gives cell-b its authority back and the pinned Machine
-    runs there;
-12. Cleanup: no leaked holders, in central, the cells' allocation records,
+    and once cell-b is readmitted the pinned Machine runs there;
+13. Cleanup: no leaked holders, in central, the cells' allocation records,
     evpn's records, Ceph and the hosts.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.
 
 The timing the outage and the disconnection rely on (core
-`docs/deployment.md`, "Execution authority and a cell's loss"): a
+`docs/deployment.md`): a
 heartbeat Lease of 30s (the broker's `heartbeat-duration`, central's
 `cell-lease-duration-max`), a cell grace of 90s and an assumed clock
-skew of 2s (`values/`). A cell's authority runs out at most 30s after
-its broker last renewed it; central declares the cell Lost about two
-minutes after the last heartbeat.
+skew of 2s (`values/`). Central declares a cell Lost about two minutes after its last
+heartbeat. That stops nothing in the cell: only a confirmed loss fences what it runs.
+
+### Who runs a Machine
+
+Central has one MachineInstance of a Machine, the assignment `<name>.e<status.epoch>`,
+with grants that hold no credential. The run is in the cell alone:
+`<name>.e<status.executionEpoch>`, with grants of its own. Central writes
+`status.epoch` anew only for a planned move or after the loss of a cell, and
+`status.responsible` names the cell.
+
+| What happens | Who acts | What changes |
+|---|---|---|
+| a VM ends, or its host is lost or drained | the cell | the next execution epoch; a Fence in the cell if the host was lost, until the next run is there |
+| `migrate` or `reschedule` | central | a new assignment, in another cell or in the same one |
+| a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, and a new assignment |
+
+What the environment sets for it (`internal/harness/delegation.go`): the host ranges of
+each cell, `enableDelegation` of ceph and evpn (each serves every cell directly, with one
+certificate from the providers' CA), and a MachineClass that asks for it
+(`manifests/central.yaml`). Up fails unless both providers offer `delegation` and renew
+their Lease in each cell.
 
 ## Requirements
 
@@ -218,19 +243,21 @@ the default suite refuses one with live migration on, and the scenario one
 without. Every writable volume is staged behind a device-mapper device,
 which Down removes if a failed run left it.
 
-A user moves a Machine live as offline, with another mode:
+A drain of its host moves a Machine live to another host of its cell, if it can migrate
+live, and offline if not. To another cell a user moves it live as offline, with another
+mode:
 
 ```
 kubectl -n e2e annotate machines.compute.ectobase.dev demo \
   compute.ectobase.dev/migrate=$(kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.epoch}') \
-  compute.ectobase.dev/migrate-mode=Live
+  compute.ectobase.dev/migrate-mode=Live compute.ectobase.dev/migrate-cell=cell-b
 kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.migration}'
 ```
 
 The scenario (`TestLiveMigration`, `e2e/livemigration_test.go`): a VM on
 cell-a that writes to its Ceph disk all the while moves to cell-a's other
-host. It fails unless every acknowledged write is on the disk, once and in
-order (a hash chain read from Ceph itself), the guest keeps its boot id and
+host, because its host is drained: that move is the cell's own. It fails unless every
+acknowledged write is on the disk, once and in order (a hash chain read from Ceph itself), the guest keeps its boot id and
 its in-memory counters, a peer on a third host reaches it at the same IP
 and MAC, the two VMMs' vCPUs never run at the same time, the target's
 mapping takes no write before the source let go of the volume (its device and
@@ -249,39 +276,14 @@ The guest keeps its memory if cloud-hypervisor's provider reports durable writes
 and else starts anew from its disk; `durableWrites` in
 `artifacts/record/live-migration-held-source.json` says which it was.
 
-Last, the VM moves live from cell-a to cell-b, as central manages it
-(`testLiveBetweenCells`), with all the checks of the first move. Nothing of it may
-stay in cell-a or attached at evpn. Its downtime stands beside that of the move
-within the cell in `artifacts/record/live-migration-between-cells-<time>.json`. The
+Last, the VM moves live from cell-a to cell-b, as its operator asks for in central
+(`testLiveBetweenCells`), with all the checks of the first move. Besides,
+`status.responsible` must say who has the Machine: cell-a before the move, nobody while the
+guest is on its way, cell-b after it, by the word of central and of the cells. Nothing of it
+may stay in cell-a or attached at evpn, and nothing may have been fenced. Its downtime
+stands beside that of the move within the cell in `artifacts/record/live-migration-between-cells-<time>.json`. The
 record also says what was seen of both cells at once (`Seen`): the guests, the
-mappings and Ceph were, the APIs of the two cells were not. The Machine that
-its cell runs by itself has a scenario of its own.
-
-#### A Machine that its cell runs
-
-```
-make e2e-delegated-live-migration        # Up with live migration and delegation on, the scenario, Down
-```
-
-`E2E_DELEGATION=1` turns delegation on for one environment. It is off by default, and
-every other suite refuses such an environment. What it sets
-(`internal/harness/delegation.go`):
-
-| Component | Setting |
-|---|---|
-| ceph, evpn | `enableDelegation`: each provider serves each cell directly. It finds the cells in central, and has one certificate for all of them, from the providers' CA |
-| core | no switch: the MachineClass `e2e-small-delegated` asks for it (`manifests/delegation.yaml`) |
-
-Up fails unless both providers then offer `delegation` and renew their Lease in each
-cell.
-
-The scenario (`TestDelegatedLiveMigration`, `e2e/delegatedlive_test.go`): cell-a runs
-the VM itself, and its operator has it moved live to cell-b. All checks of the other
-moves hold. Besides, `status.responsible` must say who has the Machine: cell-a before the
-move, nobody while the guest is on its way, cell-b after it, by the word of central and of
-the cells. Nothing of the old assignment, its run or the place that was held may be left,
-and nothing may have been fenced. The record is
-`artifacts/record/delegated-live-migration-between-cells-<time>.json`.
+mappings and Ceph were, the APIs of the two cells were not.
 
 `TestLiveMigrationRefused` is the other side, for a kept default
 environment: an explicit `Live` is `Blocked` and nothing starts.
@@ -315,8 +317,11 @@ make e2e-bench-compare E2E_BENCH_DIR=DIR   # the verdict again: median ≤ 1.10,
 
 A round is one migration for each case: a Machine with one or two Ceph
 volumes, writing lightly (one 4 KiB write per disk every 10 ms) or heavily
-(32 in flight per disk). Each Machine moves to and fro between cell-a's
-hosts. For each migration `runs.jsonl` has, among others:
+(32 in flight per disk). Each Machine moves to and fro between cell-a's hosts, for a
+drain of the one it is on. That moves every Machine of a host, so the two are measured
+one after the other, with half of the time each. Results from before the cells ran the
+Machines measured central's own moves, so do not compare against them. For each migration `runs.jsonl` has, among
+others:
 
 - `pauseMS`, the downtime: the longest time the guest did not run, seen by a
   process in it that wakes every millisecond;
@@ -347,12 +352,12 @@ Everything is in the state directory `.e2e/`:
 
 ```
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig   # the cluster: central, and every cell's pods
-kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks, Fences)
+kubectl -n e2e get machines.compute.ectobase.dev       # central's API (Machines, Volumes, Networks)
 kubectl get computecells                               # the cells, as central sees them
 kubectl -n ectobase-system get pods                    # central, and the hosts' ceph volumeplugins (one Deployment a host); ectobase-providers: ceph and evpn controller
 kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
 
-# a cell's own API (Hosts, instance and grant copies, cell Leases), as its admin:
+# a cell's own API (Hosts, the runs and their grants, Fences, cell Leases), as its admin:
 kubectl --kubeconfig .e2e/cell-a-admin.kubeconfig get hosts.runtime.ectobase.dev
 kubectl --kubeconfig .e2e/cell-b-admin.kubeconfig -n e2e get machineinstances.runtime.ectobase.dev
 # as a host's computelet sees it:
@@ -408,24 +413,26 @@ spec:
     - name: root
       volumeRef: {name: demo-root}
 YAML
-kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status}'   # state Running, host, epoch
+kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status}'   # state Running, host, epoch, executionEpoch
 ```
 
 Its serial console, through the host's MachineRuntime (`e2e-console`, one
-command per call):
+command per call). The run is in its cell's API:
 
 ```
 m=machines.compute.ectobase.dev
 host=$(kubectl -n e2e get $m demo -o jsonpath='{.status.host}')
-epoch=$(kubectl -n e2e get $m demo -o jsonpath='{.status.epoch}')
+epoch=$(kubectl -n e2e get $m demo -o jsonpath='{.status.executionEpoch}')
+cell=$(kubectl -n e2e get $m demo -o jsonpath='{.status.responsible.name}')
 mid=$(kubectl -n e2e get $m demo -o jsonpath='{.metadata.uid}')
-iid=$(kubectl -n e2e get machineinstances.runtime.ectobase.dev demo.e$epoch -o jsonpath='{.metadata.uid}')
+iid=$(kubectl --kubeconfig .e2e/$cell-admin.kubeconfig -n e2e get machineinstances.runtime.ectobase.dev demo.e$epoch -o jsonpath='{.metadata.uid}')
 docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/machine.sock \
   --id $iid --machine-id $mid --epoch $epoch --timeout 60s -- 'ip -4 addr show dev eth0'
 ```
 
 To move it (offline: live migration is off by default), annotate it with its current
-epoch (`compute.ectobase.dev/migrate-host` or `-cell` pick the target):
+`status.epoch` (`compute.ectobase.dev/migrate-cell` names the cell to prefer; the cell picks
+the host):
 
 ```
 kubectl -n e2e annotate machines.compute.ectobase.dev demo \
@@ -441,12 +448,10 @@ kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec"
 
 Delete the Machine, then the Volume and the Network, to remove it.
 
-A cell's execution authority, through its cell-apiserver (its cell-admin
-kubeconfig, `.e2e/cell-b-admin.kubeconfig` for cell-b), and a Lost cell's
-loss ID in central (core `docs/operations.md`, "A Lost cell"):
+A Lost cell's loss ID in central, and what its operator does with it (core
+`docs/operations.md`, "A Lost cell"):
 
 ```
-kubectl --kubeconfig .e2e/cell-b-admin.kubeconfig get cellidentities.runtime.ectobase.dev local -o jsonpath='{.status.authority}'
 kubectl -n ectobase-cells get lease cell-cell-b -o jsonpath='{.metadata.annotations.compute\.ectobase\.dev/lost}'
 kubectl annotate computecells.compute.ectobase.dev cell-b compute.ectobase.dev/exclusion-confirmed=<ID>   # recover its Machines elsewhere
 kubectl annotate computecells.compute.ectobase.dev cell-b compute.ectobase.dev/readmit=<ID>                # readmit it

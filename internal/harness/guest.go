@@ -12,20 +12,20 @@ import (
 	"time"
 )
 
-// Guest is a machine instance's VM as its host's console reaches it: the
-// host and the ERI MachineRef core's computelet uses for it.
+// Guest is a VM as its host's console reaches it: the host and the ERI MachineRef that
+// core's computelet uses for the run of the Machine.
 type Guest struct {
-	// Node is the host (kind worker) the instance runs on.
+	// Node is the host (kind worker) that it runs on.
 	Node string
-	// ID is the central MachineInstance's UID, or, with Cell, the UID of the cell's.
-	ID string
+	// Cell is the host's cell. The run is its object, not central's.
+	Cell *Cell
+	// Run is the run's name in the cell, "<machine>.e<epoch>", which its grants' names
+	// and a Fence of it start with, and ID its UID.
+	Run, ID string
 	// MachineID is the Machine's UID.
 	MachineID string
-	// Epoch is the instance's epoch.
+	// Epoch is the run's epoch, the Machine's status.executionEpoch.
 	Epoch int64
-	// Cell is the cell that made the instance itself, for a Machine that is
-	// delegated to it: central has none. Nil otherwise.
-	Cell *Cell
 }
 
 // Machine reads Machine ns/name in central.
@@ -35,54 +35,48 @@ func (e *Env) Machine(ctx context.Context, ns, name string) (Machine, error) {
 	return m, err
 }
 
-// GuestOf is the current instance of Machine ns/name: the host it runs on
-// and its ERI ref (core's instance name: "<machine>.e<epoch>"). That of a delegated
-// Machine is its cell's (runInCell).
+// GuestOf is the current run of Machine ns/name (RunOf).
 func (e *Env) GuestOf(ctx context.Context, ns, name string) (Guest, error) {
 	m, err := e.Machine(ctx, ns, name)
 	if err != nil {
 		return Guest{}, err
 	}
-	if m.Status.Epoch == 0 || m.Status.Host == "" {
-		return Guest{}, fmt.Errorf("machine %s/%s is not placed yet (epoch %d, host %q)", ns, name, m.Status.Epoch, m.Status.Host)
-	}
-	if m.Status.Delegated() {
-		return e.runInCell(ctx, m)
-	}
-	var inst Object
-	if err := e.Get(ctx, &inst, "-n", ns, ResMachineInstance, fmt.Sprintf("%s.e%d", name, m.Status.Epoch)); err != nil {
-		return Guest{}, err
-	}
-	return Guest{Node: m.Status.Host, ID: inst.Metadata.UID, MachineID: m.Metadata.UID, Epoch: m.Status.Epoch}, nil
+	return e.RunOf(ctx, m)
 }
 
-// runInCell is the current run of the delegated Machine m. Central has one
-// MachineInstance of it, the assignment; the cell of its host has a copy of that, which
-// names the epoch that the cell runs, and the instance of that epoch.
-func (e *Env) runInCell(ctx context.Context, m Machine) (Guest, error) {
+// RunOf is the current run of Machine m, by the word of its host's cell. It asks central
+// nothing, so with an m read before it works while central is away. Central has one
+// MachineInstance of m, the assignment. The cell has a copy of that, which names the
+// epoch that the cell runs, and the instance of that epoch.
+func (e *Env) RunOf(ctx context.Context, m Machine) (Guest, error) {
+	if m.Status.Epoch == 0 || m.Status.Host == "" {
+		return Guest{}, fmt.Errorf("machine %s/%s is not placed yet (epoch %d, host %q)", m.Metadata.Namespace, m.Metadata.Name, m.Status.Epoch, m.Status.Host)
+	}
 	c := CellOf(m.Status.Host)
 	if c == nil {
 		return Guest{}, fmt.Errorf("%q is no cell's host", m.Status.Host)
 	}
-	get := func(epoch int64) (i Instance, err error) {
-		err = e.CellGet(ctx, c, &i, "-n", m.Metadata.Namespace, ResMachineInstance, fmt.Sprintf("%s.e%d", m.Metadata.Name, epoch))
-		return i, err
-	}
-	a, err := get(m.Status.Epoch)
+	a, err := e.instanceIn(ctx, c, m, m.Status.Epoch)
 	if err != nil {
 		return Guest{}, err
 	}
 	if a.Status.Execution == nil || a.Status.Execution.Epoch == 0 {
 		return Guest{}, fmt.Errorf("%s runs nothing of %s yet", c.Name, a.Metadata.Name)
 	}
-	x, err := get(a.Status.Execution.Epoch)
+	x, err := e.instanceIn(ctx, c, m, a.Status.Execution.Epoch)
 	if err != nil {
 		return Guest{}, err
 	}
 	if x.Spec.AssignmentRef == nil || x.Status.Host == "" {
 		return Guest{}, fmt.Errorf("%s in %s is no run with a host: role %s, host %q", x.Metadata.Name, c.Name, x.Spec.Role, x.Status.Host)
 	}
-	return Guest{Node: x.Status.Host, ID: x.Metadata.UID, MachineID: m.Metadata.UID, Epoch: x.Spec.Epoch, Cell: c}, nil
+	return Guest{Node: x.Status.Host, Cell: c, Run: x.Metadata.Name, ID: x.Metadata.UID, MachineID: m.Metadata.UID, Epoch: x.Spec.Epoch}, nil
+}
+
+// instanceIn is m's MachineInstance of epoch in cell c.
+func (e *Env) instanceIn(ctx context.Context, c *Cell, m Machine, epoch int64) (i Instance, err error) {
+	err = e.CellGet(ctx, c, &i, "-n", m.Metadata.Namespace, ResMachineInstance, fmt.Sprintf("%s.e%d", m.Metadata.Name, epoch))
+	return i, err
 }
 
 // e2e-console's statuses of a failure of the console itself (Task 5,

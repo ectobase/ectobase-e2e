@@ -31,13 +31,12 @@ import (
 //     copies of its own cell, and nothing else: the other cell's
 //     ComputeCell and heartbeat Lease, the tenant's Machines, Volumes and
 //     Fences, central's Secrets and the other cell's instances are
-//     denied; vm-a's instance does not exist for cell-b. It can neither
+//     denied; vm-a's assignment does not exist for cell-b. It can neither
 //     change the other cell's ComputeCell nor delete or create
 //     instances.
-//   - The assignment: vm-a's grants (its volume's authorization, with
-//     the credential, among them) do not exist for cell-b, which can neither patch nor bind
-//     them; cell-a moves neither its instance nor a grant to cell-b, and
-//     writes cell-b's heartbeat Lease no more than cell-b's objects.
+//   - The assignment: vm-a's grants in central do not exist for cell-b,
+//     which can neither patch nor bind them; cell-a moves neither its instance nor a
+//     grant to cell-b, and writes cell-b's heartbeat Lease no more than cell-b's objects.
 func testCellIsolation(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, o := range harness.Cells {
@@ -97,8 +96,7 @@ func testCellIsolation(t *testing.T) {
 	}
 
 	// The assignment (core docs/architecture.md, "Cell assignment"): vm-a's
-	// grants, its volume's authorization among them, are cell-a's alone, and
-	// no cell changes what central committed.
+	// grants are cell-a's alone, and no cell changes what central committed.
 	grants := grantsOfInstance(t, inst)
 	if !slices.ContainsFunc(grants, func(g string) bool { return strings.HasPrefix(g, harness.ResVolumeAttachment+"/") }) {
 		t.Fatalf("%s has no VolumeAttachment in central: %v", inst, grants)

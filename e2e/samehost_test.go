@@ -29,16 +29,17 @@ const vmS = "vm-s"
 // writable Ceph volume, its data synced and a write loop running. Its VMM
 // is killed (SIGKILL); nothing else is touched, so recovery takes the path
 // a VMM crash takes: the computelet reports the machine Terminated after
-// its grace, central releases the epoch (the host is alive: no Fence), and
+// its grace, the cell releases the epoch (the host is alive: no Fence), and
 // begins the next one once the host let go of all it had of the old one.
-// Cell-b's scheduler can only pick the same host incarnation.
+// Central's assignment stays as it is. Cell-b's scheduler can only pick the
+// same host incarnation.
 //
 // From before the kill until vm-s runs again, the volume's mappings, lock
 // owners and watchers are sampled (diskWatch), and the new epoch's objects
-// in central and in the cell (epochWatch). The scenario fails unless
+// in the cell and in central (epochWatch). The scenario fails unless
 //   - the mapping outlived the VMM: else the run proves nothing;
-//   - no instance or grant of the new epoch was there, in central or in the
-//     cell, while the old mapping still was;
+//   - no instance or grant of the new epoch was in the cell while the old
+//     mapping still was, and central got none at all;
 //   - the old mapping was retired by its own Unstage, which vouches for every
 //     write, before the new one was made;
 //   - there is no Fence, and no client was ever put on Ceph's blocklist;
@@ -60,15 +61,15 @@ func testSameHostRecovery(t *testing.T) {
 	vol := waitVolume(t, vmS+"-root")
 	apply(t, pinnedMachineYAML(vmS, cell.Name))
 	m := waitMachine(t, vmS, 10*time.Minute, "vm-s to run on "+host, running(host))
-	epoch := m.Status.Epoch
 	old := guest(t, vmS)
+	epoch := old.Epoch
 	ip, mac := address(t, old)
 	boot := bootID(t, old)
 	hash := writeData(t, old)
 	run(t, old, "dd if=/tmp/e2e.blk of=/dev/vda bs=1M seek=64 count=4 oflag=direct conv=notrunc,fsync 2>/dev/null", time.Minute)
 	run(t, old, "(while :; do dd if=/dev/urandom of=/dev/vda bs=4k seek=24576 count=16 oflag=direct conv=notrunc 2>/dev/null; done) >/dev/null 2>&1 &", time.Minute)
 	incarnation := hostUID(t, cell, host)
-	oldAtt := readyGrant(t, vmS+"-root")
+	oldAtt := attachmentOf(t, vmS+"-root", old)
 
 	oldMap := onlyMapping(t, vol.Metadata.UID)
 	if user := mappingUser(t, host, oldMap.ID); !userOf(user, oldAtt) {
@@ -101,13 +102,10 @@ func testSameHostRecovery(t *testing.T) {
 		t.Fatalf("after the VMM's death the mapping is %+v, want epoch %d's %+v left behind", left, epoch, oldMap)
 	}
 
-	r := waitRecovered(t, vmS, epoch, host)
+	r := waitNextRun(t, m, host)
 	rec.RecoveredSeconds = time.Since(rec.KilledAt).Seconds()
-	rec.NewEpoch = r.Status.Epoch
-	if r.Status.Epoch != epoch+1 {
-		t.Errorf("vm-s went from epoch %d to %d; one recovery takes one", epoch, r.Status.Epoch)
-	}
-	nothingFenced(t, before, vmS, epoch, "the recovery from the VMM's death")
+	rec.NewEpoch = r.Status.ExecutionEpoch
+	nothingFenced(t, before, vmS, "the recovery from the VMM's death")
 
 	// The replacement: the same host incarnation, a fresh boot, the data,
 	// and a disk that takes writes.
@@ -115,8 +113,8 @@ func testSameHostRecovery(t *testing.T) {
 		t.Fatalf("%s is another incarnation: Host UID %s, was %s", host, uid, incarnation)
 	}
 	g := guest(t, vmS)
-	if got := boundTo(t, cell, g.ID, r.Status.Epoch); got != incarnation {
-		t.Fatalf("epoch %d is bound to the Host UID %s, want %s", r.Status.Epoch, got, incarnation)
+	if got := boundTo(t, g); got != incarnation {
+		t.Fatalf("epoch %d is bound to the Host UID %s, want %s", r.Status.ExecutionEpoch, got, incarnation)
 	}
 	if id := bootID(t, g); id == boot {
 		t.Errorf("vm-s kept its boot id %s: its VMM never died", boot)
@@ -130,7 +128,7 @@ func testSameHostRecovery(t *testing.T) {
 	if wrote := writeData(t, g); wrote != readData(t, g) {
 		t.Errorf("what the recovered vm-s wrote does not read back")
 	}
-	newAtt := readyGrant(t, vmS+"-root")
+	newAtt := attachmentOf(t, vmS+"-root", g)
 	newMap := onlyMapping(t, vol.Metadata.UID)
 	if user := mappingUser(t, host, newMap.ID); newAtt == oldAtt || !userOf(user, newAtt) || newMap.ClientID == oldMap.ClientID {
 		t.Errorf("the replacement's mapping is %+v as %s, want a new client as a user of %s (the old: %+v)", newMap, user, newAtt, oldMap)
@@ -142,14 +140,17 @@ func testSameHostRecovery(t *testing.T) {
 	// stage the volume next to it.
 	grant := func(s epochSighting) bool { return s.Kind == "VolumeAttachment" }
 	if !slices.ContainsFunc(next.seen, grant) {
-		t.Errorf("epoch %d's grant was never seen: when it came proves nothing; seen: %+v", r.Status.Epoch, next.seen)
+		t.Errorf("epoch %d's grant was never seen: when it came proves nothing; seen: %+v", r.Status.ExecutionEpoch, next.seen)
 	}
 	for _, s := range next.seen {
+		if s.Scope == central.String() {
+			t.Errorf("central has %s %s of epoch %d: the run is its cell's own", s.Kind, s.Name, r.Status.ExecutionEpoch)
+		}
 		if s.Unread != "" {
-			t.Errorf("the mappings could not be read when epoch %d's %s %s was seen in %s: %s", r.Status.Epoch, s.Kind, s.Name, s.Scope, s.Unread)
+			t.Errorf("the mappings could not be read when epoch %d's %s %s was seen in %s: %s", r.Status.ExecutionEpoch, s.Kind, s.Name, s.Scope, s.Unread)
 		}
 		if s.OldMapped {
-			t.Errorf("epoch %d's %s %s was in %s at %v, while epoch %d's mapping %+v still existed", r.Status.Epoch, s.Kind, s.Name, s.Scope, s.At, epoch, oldMap)
+			t.Errorf("epoch %d's %s %s was in %s at %v, while epoch %d's mapping %+v still existed", r.Status.ExecutionEpoch, s.Kind, s.Name, s.Scope, s.At, epoch, oldMap)
 			break
 		}
 	}
@@ -171,13 +172,13 @@ func testSameHostRecovery(t *testing.T) {
 	// vm-s goes with everything it held.
 	kubectl(t, "-n", ns, "delete", harness.ResMachine, vmS, "--wait=false")
 	eventually(t, 10*time.Minute, "vm-s and its runtime objects to be gone", func() (bool, string, error) {
-		left, err := heldBy(vmS, m.Metadata.UID)
+		left, err := heldBy(m.Metadata.UID)
 		return err == nil && len(left) == 0, fmt.Sprint(left), err
 	})
 	deleteVolume(t, vmS+"-root")
 	hostIsEmpty(t, host)
 	waitMappingsOn(t, host, 0)
-	nothingFenced(t, before, vmS, r.Status.Epoch, "vm-s's deletion")
+	nothingFenced(t, before, vmS, "vm-s's deletion")
 }
 
 // sameHostRecord is artifacts/record/same-host-recovery.json.
@@ -494,16 +495,15 @@ func hostUID(t *testing.T, c *harness.Cell, host string) string {
 	return h.Metadata.UID
 }
 
-// boundTo is the Host UID the cell's copy of vm-s's instance at epoch is
-// bound to; uid is its central original's UID.
-func boundTo(t *testing.T, c *harness.Cell, uid string, epoch int64) string {
+// boundTo is the Host UID that the run g is bound to in its cell.
+func boundTo(t *testing.T, g harness.Guest) string {
 	t.Helper()
 	var o epochObject
-	if err := env.CellGet(ctx, c, &o, "-n", ns, harness.ResMachineInstance, fmt.Sprintf("%s.e%d", vmS, epoch)); err != nil {
+	if err := env.CellGet(ctx, g.Cell, &o, "-n", ns, harness.ResMachineInstance, g.Run); err != nil {
 		t.Fatal(err)
 	}
-	if got := o.Metadata.Labels["runtime.ectobase.dev/central-uid"]; got != uid {
-		t.Fatalf("%s's copy of epoch %d is of the instance %s, want %s", c, epoch, got, uid)
+	if o.Metadata.UID != g.ID {
+		t.Fatalf("%s's %s is the instance %s, want %s", g.Cell, g.Run, o.Metadata.UID, g.ID)
 	}
 	if o.Spec.HostRef == nil {
 		return ""

@@ -18,13 +18,15 @@
 # (internal/harness/cells.go) and the class's selector
 # (manifests/central.yaml), and renews its provider Lease in the core
 # controller manager's --provider-lease-namespace, which core's release
-# creates first. The agents' init container finds the modules loaded (D2)
+# creates first. It also serves every cell directly (enableDelegation), as the cells
+# run the Machines themselves. The agents' init container finds the modules loaded (D2)
 # and skips.
 bgpPasswords:
   existingSecrets:
     clients: e2e-bgp-clients
     originators: e2e-bgp-originators
 controller:
+  enableDelegation: true
   nodeSelector:
     ectobase.dev/infra: "true"
   flags:

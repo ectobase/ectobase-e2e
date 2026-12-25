@@ -47,32 +47,33 @@ type independenceRecord struct {
 }
 
 // testProviderIndependence (M4 plan §6): an outage of one provider blocks
-// exactly the fresh Machines that need it. Four Machines per outage, each
+// exactly the fresh Machines that need it. Two Machines per outage, each
 // outage on its own and then ended:
 //
 //	Workload                Ceph unavailable   EVPN unavailable
-//	diskless, networkless   runs               runs
-//	diskless + evpn         runs               blocked, names the plugin
 //	Ceph, no network        blocked, names     runs
 //	                        the VolumePool
-//	Ceph + evpn             blocked            blocked
+//	Ceph + evpn             blocked, names     blocked, names
+//	                        the VolumePool     the plugin
+//
+// Every Machine has a disk and Ceph is the only storage, so there is none yet that an
+// outage of Ceph must not block. That column comes back with a second storage provider.
 //
 // Ceph unavailable: the volumeprovider is cut off the cluster
-// (harness.CutVolumeProvider), so it reports every host not ready
-// (ProviderUnavailable), and so say the grants (Ready=False) and the
-// Machines that wait for it (VolumesReady=False), naming the pool; they are
-// placed nowhere. EVPN unavailable: the node agents leave every
-// host, so no cell offers the plugin, and central places nothing that
-// needs it (Unschedulable). Between the two the volumeprovider is scaled to
-// 0: its reports go stale with its Lease, and a Machine that needs it is
-// blocked (VolumesReady=False/NoProvider). During the EVPN outage cell-b's host also loses its Ceph
-// volumeplugin, for a Machine that selects cell-b only: central places it
-// (Ceph itself serves), and no host fits (HostScheduled=False/NoFit). The
-// table's Machines select cell-a, so that this concerns none of them.
+// (harness.CutVolumeProvider), so it reports its pool and every host not ready.
+// Central gives no cell a Machine that needs the pool, and the Machine says so, naming
+// it (waitPoolOut). EVPN unavailable: the node agents leave every host, so no cell
+// offers the plugin, and central places nothing that needs it (Unschedulable). Between
+// the two the volumeprovider is scaled to 0: its reports go stale with its Lease, and a
+// Machine that needs it is blocked (NoProvider). During the EVPN outage cell-b's host
+// also loses its Ceph volumeplugin, for a Machine that selects cell-b only: central
+// gives it to the cell (Ceph itself serves), and there no host fits
+// (HostScheduled=False/NoFit). The table's Machines select cell-a, so that this
+// concerns none of them.
 //
 // After each end of an outage every blocked Machine runs, with nobody
 // doing anything to it. vm-a and vm-b, on both cell-a hosts, run on
-// throughout: the same boot, units and epoch, vm-b's pings to vm-a are
+// throughout: the same boot, units and epochs, vm-b's pings to vm-a are
 // answered, and vm-a's disk takes writes. Afterwards nothing of the
 // scenario is left.
 func testProviderIndependence(t *testing.T) {
@@ -104,18 +105,17 @@ func testProviderIndependence(t *testing.T) {
 		return c != nil && c.Status == "False" && c.Reason == "ProviderUnavailable"
 	})
 	rec.CephNotReadySeconds = time.Since(since).Seconds()
+	eventually(t, 2*time.Minute, "the VolumePool "+harness.VolumePool+" not to be Ready", func() (bool, string, error) {
+		var p harness.ProviderObject
+		err := env.Get(ctx, &p, harness.ResVolumePool, harness.VolumePool)
+		c := harness.ConditionOf(p.Status.Conditions, "Ready")
+		return c != nil && c.Status == "False", fmt.Sprintf("%+v", p.Status.Conditions), err
+	})
 	cephOut.apply(t)
-	for _, m := range []string{cephOut.bare, cephOut.evpn} {
-		waitMachine(t, m, 5*time.Minute, m+" to run without Ceph", running(cellHosts(t, "cell-a")...))
-	}
-	for _, m := range []string{cephOut.ceph, cephOut.both} {
+	for _, m := range cephOut.all() {
 		rec.Blocked[m] = waitPoolOut(t, m, "ProviderUnavailable")
-		if !slices.ContainsFunc(rec.Blocked[m], func(c string) bool {
-			return strings.HasPrefix(c, "VolumeAttachment Ready=False/ProviderUnavailable: ") && strings.Contains(c, harness.VolumePool)
-		}) {
-			t.Fatalf("%s's volume grant does not say Ready=False/ProviderUnavailable naming %s: %v", m, harness.VolumePool, rec.Blocked[m])
-		}
 	}
+	time.Sleep(staysBlocked)
 	notPlaced(t, cephOut.ceph, cephOut.both)
 	w.check(t, "while Ceph was cut off its provider")
 	since = time.Now()
@@ -137,7 +137,7 @@ func testProviderIndependence(t *testing.T) {
 		return r.Status.ObservedGeneration != r.Metadata.Generation
 	})
 	rec.CephStaleSeconds = time.Since(since).Seconds()
-	apply(t, machineManifest(stale, harness.CellA.Name, true))
+	apply(t, machineManifest(stale, harness.CellA.Name))
 	rec.Blocked[stale] = waitPoolOut(t, stale, "NoProvider")
 	time.Sleep(staysBlocked)
 	notPlaced(t, stale)
@@ -173,23 +173,19 @@ func testProviderIndependence(t *testing.T) {
 			fmt.Sprintf("cell-a %+v, cell-b %+v, %s %+v", a.Status.NetworkProfiles, b.Status.NetworkProfiles, hostB, h.Status.VolumePlugins), nil
 	})
 	evpnOut.apply(t)
-	apply(t, machineManifest(noFit, harness.CellB.Name, true))
-	for _, m := range []string{evpnOut.bare, evpnOut.ceph} {
-		waitMachine(t, m, 5*time.Minute, m+" to run without evpn", running(cellHosts(t, "cell-a")...))
-	}
-	for _, m := range []string{evpnOut.evpn, evpnOut.both} {
-		rec.Blocked[m] = []string{waitUnplaced(t, m, harness.NetworkPlugin)}
-	}
+	apply(t, machineManifest(noFit, harness.CellB.Name))
+	waitMachine(t, evpnOut.ceph, 5*time.Minute, evpnOut.ceph+" to run without evpn", running(cellHosts(t, "cell-a")...))
+	rec.Blocked[evpnOut.both] = []string{waitUnplaced(t, evpnOut.both, harness.NetworkPlugin)}
 	waitMachine(t, noFit, 3*time.Minute, noFit+" to fit no host for want of a volumeplugin", func(m harness.Machine) (bool, error) {
 		c := harness.ConditionOf(m.Status.Conditions, "HostScheduled")
 		return c != nil && c.Status == "False" && c.Reason == "NoFit" && strings.Contains(c.Message, harness.VolumeDriver), nil
 	})
 	rec.Blocked[noFit] = falseConditions(t, noFit)
-	notPlaced(t, evpnOut.evpn, evpnOut.both, noFit)
+	notPlaced(t, evpnOut.both, noFit)
 	w.check(t, "while the hosts had no evpn agent")
 	since = time.Now()
 	agents()
-	waitRunning(t, "after the agents' return", evpnOut.evpn, evpnOut.both, noFit)
+	waitRunning(t, "after the agents' return", evpnOut.both, noFit)
 	rec.RestoredSeconds["agents"] = time.Since(since).Seconds()
 	g := guest(t, evpnOut.both)
 	address(t, g)
@@ -211,25 +207,18 @@ func testProviderIndependence(t *testing.T) {
 	}
 }
 
-// table is the four Machines of one outage, by what they need.
-type table struct{ bare, evpn, ceph, both string }
+// table is the two Machines of one outage, by what they need.
+type table struct{ ceph, both string }
 
-func tableOf(prefix string) table {
-	return table{prefix + "-bare", prefix + "-evpn", prefix + "-ceph", prefix + "-both"}
-}
+func tableOf(prefix string) table { return table{prefix + "-ceph", prefix + "-both"} }
 
-func (r table) all() []string { return []string{r.bare, r.evpn, r.ceph, r.both} }
+func (r table) all() []string { return []string{r.ceph, r.both} }
 
 // apply makes the Machines, for cell-a.
 func (r table) apply(t *testing.T) {
 	t.Helper()
-	evpn := nic{harness.NetworkClass, evpnRef}
-	apply(t, strings.Join([]string{
-		machineManifest(r.bare, harness.CellA.Name, false),
-		machineManifest(r.evpn, harness.CellA.Name, false, evpn),
-		machineManifest(r.ceph, harness.CellA.Name, true),
-		machineManifest(r.both, harness.CellA.Name, true, evpn),
-	}, "---\n"))
+	apply(t, machineManifest(r.ceph, harness.CellA.Name)+"---\n"+
+		machineManifest(r.both, harness.CellA.Name, nic{harness.NetworkClass, evpnRef}))
 }
 
 // restoring returns undo as a function that runs it once, failing the test
@@ -303,38 +292,41 @@ func falseConditions(t *testing.T, name string) []string {
 	return out
 }
 
-// grantConditions is the phase and the False conditions of the
-// VolumeAttachments of Machine name's boot volume.
+// grantConditions is the phase and the False conditions of the VolumeAttachments of
+// Machine name's boot volume, in central and in every cell.
 func grantConditions(t *testing.T, name string) []string {
 	t.Helper()
-	var v harness.Volume
-	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, name+"-root"); err != nil {
-		t.Fatal(err)
-	}
-	gs, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	uid := volumeUID(t, name+"-root")
 	var out []string
-	for _, g := range gs {
-		out = append(out, fmt.Sprintf("VolumeAttachment phase %q", g.Status.Phase))
-		for _, c := range g.Status.Conditions {
-			if c.Status == "False" {
-				out = append(out, fmt.Sprintf("VolumeAttachment %s=False/%s: %s", c.Type, c.Reason, c.Message))
+	for _, scope := range harness.RuntimeScopes() {
+		gs, err := grantsOfVolume(scope, uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range gs {
+			out = append(out, fmt.Sprintf("%s's %s phase %q", scope, g.Metadata.Name, g.Status.Phase))
+			for _, c := range g.Status.Conditions {
+				if c.Status == "False" {
+					out = append(out, fmt.Sprintf("%s's %s %s=False/%s: %s", scope, g.Metadata.Name, c.Type, c.Reason, c.Message))
+				}
 			}
 		}
 	}
 	return out
 }
 
-// waitPoolOut waits until Machine name says that its boot volume waits for
-// the VolumePool: VolumesReady=False with reason, naming the pool. It
-// returns what the Machine, its instance and its grant say then.
+// waitPoolOut waits until Machine name says that its boot volume waits for the
+// VolumePool, with reason and naming the pool, and returns what the Machine, its
+// instance and its grants say then. Central asks for the pool before it gives the
+// Machine to a cell, and then the Machine is not delegated (DelegationReady). If central
+// did not know of the outage yet, the grant waits (VolumesReady): right after its start
+// central takes a provider for alive until its Lease, timed from there, ran out.
 func waitPoolOut(t *testing.T, name, reason string) []string {
 	t.Helper()
-	waitMachine(t, name, 2*time.Minute, name+" to show VolumesReady=False/"+reason+" naming "+harness.VolumePool, func(m harness.Machine) (bool, error) {
-		c := harness.ConditionOf(m.Status.Conditions, "VolumesReady")
-		return c != nil && c.Status == "False" && c.Reason == reason && strings.Contains(c.Message, harness.VolumePool), nil
+	waitMachine(t, name, 2*time.Minute, name+" to wait for "+harness.VolumePool+" with "+reason, func(m harness.Machine) (bool, error) {
+		return slices.ContainsFunc(m.Status.Conditions, func(c harness.Condition) bool {
+			return (c.Type == "DelegationReady" || c.Type == "VolumesReady") && c.Status == "False" && c.Reason == reason && strings.Contains(c.Message, harness.VolumePool)
+		}), nil
 	})
 	return append(falseConditions(t, name), grantConditions(t, name)...)
 }
@@ -368,7 +360,7 @@ func deleteMachines(t *testing.T, names ...string) {
 	kubectl(t, append([]string{"-n", ns, "delete", harness.ResMachine, "--wait=false"}, names...)...)
 	for _, n := range names {
 		eventually(t, 10*time.Minute, n+" and its runtime objects to be gone", func() (bool, string, error) {
-			left, err := heldBy(n, uids[n])
+			left, err := heldBy(uids[n])
 			return err == nil && len(left) == 0, fmt.Sprint(left), err
 		})
 	}
@@ -384,8 +376,7 @@ type steady struct {
 type steadyVM struct {
 	name  string
 	g     harness.Guest
-	epoch int64
-	host  string
+	m     harness.MachineStatus
 	boot  string
 	units []string
 }
@@ -397,7 +388,7 @@ func watchSteady(t *testing.T) *steady {
 	w := &steady{}
 	for _, n := range []string{vmA, vmB} {
 		m, g := machine(t, n), guest(t, n)
-		w.vms = append(w.vms, steadyVM{name: n, g: g, epoch: m.Status.Epoch, host: m.Status.Host, boot: bootID(t, g), units: vmUnits(t, m.Status.Host, g.ID)})
+		w.vms = append(w.vms, steadyVM{name: n, g: g, m: m.Status, boot: bootID(t, g), units: vmUnits(t, m.Status.Host, g.ID)})
 		w.b = g
 	}
 	ping(t, w.b, s.ipA)
@@ -410,14 +401,14 @@ func watchSteady(t *testing.T) *steady {
 func (w *steady) check(t *testing.T, when string) {
 	t.Helper()
 	for _, v := range w.vms {
-		if m := machine(t, v.name); m.Status.Epoch != v.epoch || m.Status.Host != v.host || m.Status.State != "Running" {
-			t.Errorf("%s: %s was Running on %s at epoch %d, now it is %s", when, v.name, v.host, v.epoch, statusOf(m))
+		if m := machine(t, v.name); m.Status.Epoch != v.m.Epoch || m.Status.ExecutionEpoch != v.g.Epoch || m.Status.Host != v.g.Node || m.Status.State != "Running" {
+			t.Errorf("%s: %s was Running on %s at epoch %d of %d, now it is %s", when, v.name, v.g.Node, v.g.Epoch, v.m.Epoch, statusOf(m))
 		}
 		if id := bootID(t, v.g); id != v.boot {
 			t.Errorf("%s: %s's boot id went from %s to %s", when, v.name, v.boot, id)
 		}
-		if u := vmUnits(t, v.host, v.g.ID); !slices.Equal(u, v.units) {
-			t.Errorf("%s: %s's units on %s went from %v to %v", when, v.name, v.host, v.units, u)
+		if u := vmUnits(t, v.g.Node, v.g.ID); !slices.Equal(u, v.units) {
+			t.Errorf("%s: %s's units on %s went from %v to %v", when, v.name, v.g.Node, v.units, u)
 		}
 	}
 	s.dataHash = writeData(t, w.vms[0].g)

@@ -84,16 +84,6 @@ type centralLossRecord struct {
 	BrokerReadyAfterSeconds    float64 `json:"brokerReadyAfterSeconds"`
 	ProbeStagedSeconds         float64 `json:"probeStagedSeconds"`
 	ProbeReleasedSeconds       float64 `json:"probeReleasedSeconds"`
-	// AuthorityBefore, AuthorityInOutage and AuthorityAfter are each cell's
-	// execution authority (its CellIdentity's) before the outage, once it
-	// ran out in the outage, and once it was renewed after it;
-	// AuthorityExpiredSeconds and AuthorityBackSeconds are when, counted
-	// from the outage's start and from the restoration.
-	AuthorityBefore         map[string]*harness.CellAuthority `json:"authorityBefore"`
-	AuthorityInOutage       map[string]*harness.CellAuthority `json:"authorityInOutage"`
-	AuthorityAfter          map[string]*harness.CellAuthority `json:"authorityAfter"`
-	AuthorityExpiredSeconds float64                           `json:"authorityExpiredSeconds"`
-	AuthorityBackSeconds    float64                           `json:"authorityBackSeconds"`
 }
 
 // testCentralLoss (spec §8.2; M2 plan §5): central is down as a whole for
@@ -107,32 +97,26 @@ type centralLossRecord struct {
 // the other host and never misses more than maxPingGap answers in a row, vm-a
 // writes its disk, and cell-a's broker and vm-a's computelet are
 // restarted: the guests keep their boot ids and their units (one
-// execution each), no Host goes Lost. Every cell's execution authority
-// runs out (no broker can renew it), and nothing revokes it. Whether an
-// activation is then refused is core's envtest (E1): central delivers
-// nothing during the outage.
+// execution each), no Host goes Lost. That a cell also recovers a VM by itself
+// meanwhile is testCellRecoversAlone's.
 // The computelet's pod is deleted without waiting, so that its replacement
 // starts while it terminates; whether the replacement waited for the host
 // lock is recorded (cell-apiserver spec §5, §8.3).
 // After the restoration, reconciliation is proven fresh by a round trip
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
-// units, epochs, instance and grant UIDs, no Fence before or after,
-// vm-a's write reads back. Every cell's authority comes back without an
-// operator. No cell is Lost once central's Frozen window has passed: after
-// it starts, the controller manager declares nothing Lost until a whole
-// Lease duration plus cell-grace has passed (core
+// units, epochs, instance and grant UIDs in central and in the cells, no Fence before
+// or after, vm-a's write reads back. No operator acts. No cell is Lost once
+// central's Frozen window has passed: after it starts, the controller manager
+// declares nothing Lost until a whole Lease duration plus cell-grace has passed (core
 // internal/controllers/cell: a cell is Lost when its heartbeat Lease
 // expires), so an earlier check would pass whatever the broker did. Last,
-// vm-b's power cycle, a gated power-on, completes.
+// vm-b's power cycle, which central asks for, completes.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
 		OutageSeconds: -1, KubeAPIOutageSeconds: -1, EvpnLeadsAgainSeconds: -1, EvpnReplacedSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
 		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
 		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
-		AuthorityExpiredSeconds: -1, AuthorityBackSeconds: -1,
-		AuthorityBefore: map[string]*harness.CellAuthority{}, AuthorityInOutage: map[string]*harness.CellAuthority{},
-		AuthorityAfter: map[string]*harness.CellAuthority{},
 	}
 	t.Cleanup(func() { record(t, "central-loss.json", rec) })
 
@@ -155,14 +139,15 @@ func testCentralLoss(t *testing.T) {
 			}
 		}
 	}
-	fences := fenceNames(t)
-	if len(fences) != 0 {
+	for _, g := range []harness.Guest{gA, gB} {
+		if key := g.Cell.String() + "/" + harness.ResMachineInstance + "/" + g.Run; ids[key] != g.ID {
+			t.Fatalf("no live %s before the outage: %v", key, ids)
+		}
+	}
+	if fences := allFences(t); len(fences) != 0 {
 		t.Fatalf("the Fences %v before the outage: no host or cell was lost yet, and nothing else is fenced", fences)
 	}
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
-	for _, c := range harness.Cells {
-		rec.AuthorityBefore[c.Name] = waitAuthority(t, c, time.Minute)
-	}
 
 	leader := evpnLeader(t)
 
@@ -184,16 +169,8 @@ func testCentralLoss(t *testing.T) {
 			restoreCentral(t)
 		}
 	})
-	if err := harness.StopCentralEndpoint(ctx); err != nil {
-		t.Fatalf("stopping central's endpoint: %v", err)
-	}
-	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
-	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
-		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
-		return err != nil, fmt.Sprint(err), nil
-	})
+	stopCentral(t)
 	down := time.Now()
-	t.Logf("central is down: its endpoint stopped, its ectobase API and controllers scaled to 0")
 
 	// During the outage: no central reads; the console and the cell only.
 	_, err := env.Kubectl(ctx, "-n", ns, "patch", harness.ResMachine, vmB, "--type", "merge", "-p", `{"spec":{"power":"On"}}`)
@@ -210,12 +187,6 @@ func testCentralLoss(t *testing.T) {
 	}
 	t.Logf("central's kube-apiserver is down too")
 	s.dataHash = writeData(t, gA)
-	// No broker renews its cell's authority: each runs out within a Lease
-	// duration, unrevoked (central declares no loss).
-	for _, c := range harness.Cells {
-		rec.AuthorityInOutage[c.Name] = authorityExpired(t, c, 2*time.Minute)
-	}
-	rec.AuthorityExpiredSeconds = time.Since(down).Seconds()
 	sleepUntil(t, kubeAPIDown.Add(kubeAPIOutage), "the outage of central's kube-apiserver to last "+kubeAPIOutage.String())
 	ping(t, gB, s.ipA)
 	rec.KubeAPIOutageSeconds = time.Since(kubeAPIDown).Seconds()
@@ -252,11 +223,6 @@ func testCentralLoss(t *testing.T) {
 		rec.BrokerReadyInOutageSeconds = time.Since(brokerDeleted).Seconds()
 	}
 	sleepUntil(t, down.Add(centralOutage), "the outage to last "+centralOutage.String())
-	for _, c := range harness.Cells {
-		if a := authority(t, c); a.Valid(time.Now()) || a.RevokedLoss != "" {
-			t.Errorf("%s's authority at the end of the outage: %s; want it run out, unrevoked", c.Name, a)
-		}
-	}
 
 	sameRun := func(when string) {
 		t.Helper()
@@ -323,12 +289,6 @@ func testCentralLoss(t *testing.T) {
 	rec.BrokerReadyAfterSeconds = time.Since(back).Seconds()
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to be Running on "+hostA, running(hostA))
 	waitMachine(t, vmB, 5*time.Minute, "vm-b to be Running on "+hostB, running(hostB))
-	// Every cell's authority comes back on its own once its broker renews
-	// its heartbeat after a central synchronization: no operator acts.
-	for _, c := range harness.Cells {
-		rec.AuthorityAfter[c.Name] = waitAuthority(t, c, 5*time.Minute)
-	}
-	rec.AuthorityBackSeconds = time.Since(back).Seconds()
 	if got := identities(t); !maps.Equal(got, ids) {
 		t.Errorf("the instances' and grants' identities changed across the outage:\nbefore %v\nafter  %v", ids, got)
 	}
@@ -341,12 +301,12 @@ func testCentralLoss(t *testing.T) {
 	if got := identities(t); !maps.Equal(got, ids) {
 		t.Errorf("the instances' and grants' identities changed across the reconciliation:\nbefore %v\nafter  %v", ids, got)
 	}
-	if got := fenceNames(t); !slices.Equal(got, fences) {
-		t.Errorf("the Fences went from %v to %v across the outage", fences, got)
+	if got := allFences(t); len(got) != 0 {
+		t.Errorf("the Fences %v across the outage: no host and no cell was lost", got)
 	}
-	for name, want := range map[string]int64{vmA: a.Status.Epoch, vmB: b.Status.Epoch} {
-		if e := machine(t, name).Status.Epoch; e != want {
-			t.Errorf("%s's epoch went from %d to %d across the outage", name, want, e)
+	for name, was := range map[string]harness.Machine{vmA: a, vmB: b} {
+		if now := machine(t, name).Status; now.Epoch != was.Status.Epoch || now.ExecutionEpoch != was.Status.ExecutionEpoch {
+			t.Errorf("%s went from epoch %d, running at %d, to %d and %d across the outage", name, was.Status.Epoch, was.Status.ExecutionEpoch, now.Epoch, now.ExecutionEpoch)
 		}
 	}
 	if got := readData(t, gA); got != s.dataHash {
@@ -368,18 +328,31 @@ func testCentralLoss(t *testing.T) {
 		if l := cellHeartbeat(t, c); l.Metadata.Annotations[harness.CellLostMarker] != "" {
 			t.Errorf("%s's heartbeat Lease carries a loss marker after the outage: %v", c.Name, l.Metadata.Annotations)
 		}
-		if a := authority(t, c); !a.Valid(time.Now()) {
-			t.Errorf("%s's authority after central's Frozen window: %s", c.Name, a)
-		}
 	}
 	noHostLost(t)
-	if got := fenceNames(t); !slices.Equal(got, fences) {
-		t.Errorf("the Fences went from %v to %v after central's Frozen window", fences, got)
+	if got := allFences(t); len(got) != 0 {
+		t.Errorf("the Fences %v after central's Frozen window: no host and no cell was lost", got)
 	}
 	sameRun("after central's Frozen window")
 
-	// A gated operation works again: vm-b's power-on after its stop.
+	// What central asks for works again: vm-b's power-on after its stop.
 	powerCycle(t, vmB, hostB)
+}
+
+// stopCentral takes the ectobase central away: its external endpoint, the cells' only way
+// to it, its ectobase apiserver and its controllers. The Kubernetes cluster under it, where
+// evpn's controller keeps its state, stays up.
+func stopCentral(t *testing.T) {
+	t.Helper()
+	if err := harness.StopCentralEndpoint(ctx); err != nil {
+		t.Fatalf("stopping central's endpoint: %v", err)
+	}
+	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
+	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
+		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
+		return err != nil, fmt.Sprint(err), nil
+	})
+	t.Logf("central is down: its endpoint stopped, its ectobase API and controllers scaled to 0")
 }
 
 // restoreCentral starts central's kube-apiserver and its endpoint when they are
@@ -438,12 +411,11 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 }
 
 // centralProbe adds an empty Volume to vm-b and removes it again: the
-// central's controllers make its grant, ceph publishes it, cell-a's broker
-// brings it down, vm-b's computelet stages it on host (one more mapping
-// there); on removal the computelet unstages it, the broker reflects the
-// dropped hold, and the grant and its cephx user go. It returns that
-// grant's UID. If it stops early, a cleanup takes the Volume off vm-b and
-// deletes it.
+// central's controllers make its grant, cell-a's broker brings it down, the cell
+// makes the run's own of it, ceph publishes that, vm-b's computelet stages it on host
+// (one more mapping there); on removal the computelet unstages it, and the grants and
+// their cephx user go. It returns the attachment id. If it stops early, a cleanup takes
+// the Volume off vm-b and deletes it.
 func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.Time) string {
 	t.Helper()
 	done := false
@@ -473,12 +445,12 @@ func centralProbe(t *testing.T, host string, rec *centralLossRecord, since time.
 	apply(t, dataVolumeYAML(probeVolume))
 	waitVolume(t, probeVolume)
 	setVolumes(t, vmB, probeVolume)
-	att := readyGrant(t, probeVolume)
+	att := attachmentOf(t, probeVolume, guest(t, vmB))
 	waitMappingsOn(t, host, len(mapped)+1)
 	waitUser(t, att, true)
 	rec.ProbeStagedSeconds = time.Since(since).Seconds()
 	setVolumes(t, vmB, "")
-	grantGone(t, probeVolume, att, harness.CellA)
+	grantGone(t, probeVolume)
 	waitMappingsOn(t, host, len(mapped))
 	rec.ProbeReleasedSeconds = time.Since(since).Seconds()
 	deleteVolume(t, probeVolume)
@@ -511,21 +483,6 @@ func identities(t *testing.T) map[string]string {
 		}
 	}
 	return ids
-}
-
-// fenceNames are the names of the Fences in central, sorted.
-func fenceNames(t *testing.T) []string {
-	t.Helper()
-	var l harness.List[harness.Object]
-	if err := env.Get(ctx, &l, "-n", ns, harness.ResFence); err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, o := range l.Items {
-		names = append(names, o.Metadata.Name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // cellLeaseRenewTime is cell-a's heartbeat Lease's renewTime in central (its

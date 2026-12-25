@@ -29,9 +29,8 @@ import (
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,
 // HealthReported, SchedulingReady, Trusted and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
-// Leases fresh (cellProcessesNotReady), its broker recorded its execution
-// authority (CellAuthority), and central's ComputeCell reports
-// room for the class. Last, every pod of the suite's namespaces is Ready
+// Leases fresh (cellProcessesNotReady), both providers serve the cell (waitDelegation),
+// and central's ComputeCell reports room for the class. Last, every pod of the suite's namespaces is Ready
 // and none restarts for stableFor, and every Host stays Ready: the cell
 // releases are not awaited, and their computelets and brokers crash-loop
 // until the cell-apiserver is ready, so a first Ready is not enough.
@@ -69,10 +68,8 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 			return err
 		}
 	}
-	if e.Delegation {
-		if err := e.waitDelegation(ctx); err != nil {
-			return err
-		}
+	if err := e.waitDelegation(ctx); err != nil {
+		return err
 	}
 	return e.waitStable(ctx)
 }
@@ -141,22 +138,6 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 		return err
 	}
 	log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", c.Name, time.Since(start).Round(time.Second))
-	// The cell's execution authority: without it the cell binds and
-	// starts nothing (core docs/deployment.md, "Execution authority").
-	start = time.Now()
-	if err := Wait(ctx, 3*time.Minute, 3*time.Second, c.Name+"'s execution authority", func(ctx context.Context) (bool, error) {
-		a, err := e.CellAuthorityOf(ctx, c)
-		if err != nil {
-			return false, err
-		}
-		if !a.Valid(time.Now()) {
-			return false, fmt.Errorf("%s's authority: %s", c.Name, a)
-		}
-		return true, nil
-	}); err != nil {
-		return err
-	}
-	log.Printf("ready: %s holds its execution authority (after %s)", c.Name, time.Since(start).Round(time.Second))
 	var room int64
 	if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the ComputeCell %s to offer %s", c.Name, MachineClass), func(ctx context.Context) (bool, error) {
 		var cc ComputeCell

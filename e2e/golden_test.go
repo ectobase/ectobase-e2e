@@ -18,10 +18,11 @@ import (
 // testGoldenPath (spec §4.1): the tenant makes an evpn Network and two Ceph
 // Volumes imported from the guest artifact (with its pull Secret), then
 // vm-a, which runs on a cell-a host with the DHCP address its NetworkLease
-// holds; vm-b runs on the other cell-a host and pings vm-a; data written
+// holds, and which its cell has (isDelegatedTo); vm-b runs on the other cell-a host,
+// moved there if need be, and pings vm-a; data written
 // to vm-a's disk survives a power-off and power-on (a new boot id proves
 // that the guest rebooted). Last, each host's certificate reads its own
-// VM's grant copies in the cell and not the other host's, and vm-a's
+// VM's grants in the cell and not the other host's, and vm-a's
 // volume grant is authorized for vm-a's host (authorizedFor).
 func testGoldenPath(t *testing.T) {
 	apply(t, networkYAML())
@@ -49,21 +50,20 @@ func testGoldenPath(t *testing.T) {
 
 	apply(t, machineYAML(vmA))
 	a := waitMachine(t, vmA, 10*time.Minute, "vm-a to run on cell-a", running(cellHosts(t, "cell-a")...))
+	isDelegatedTo(t, vmA, harness.CellA)
 	gA := guest(t, vmA)
 	s.ipA, s.macA = address(t, gA)
 	lease := leaseOf(t, a.Metadata.UID)
 	if lease.Spec.IP != s.ipA || !strings.EqualFold(lease.Spec.MAC, s.macA) {
 		t.Fatalf("vm-a has %s and %s; its NetworkLease holds %s and %s", s.ipA, s.macA, lease.Spec.IP, lease.Spec.MAC)
 	}
-	t.Logf("vm-a runs on %s at epoch %d with %s (%s)", a.Status.Host, a.Status.Epoch, s.ipA, s.macA)
+	t.Logf("vm-a runs on %s at epoch %d of %d to %d with %s (%s)", a.Status.Host, a.Status.ExecutionEpoch, a.Status.Epoch, a.Status.DelegatedUpToEpoch, s.ipA, s.macA)
 
 	apply(t, machineYAML(vmB))
 	b := waitMachine(t, vmB, 10*time.Minute, "vm-b to run on cell-a", running(cellHosts(t, "cell-a")...))
 	if b.Status.Host == a.Status.Host {
-		to := otherCellAHost(t, a.Status.Host)
-		t.Logf("vm-b landed on vm-a's host %s; moving it to %s", b.Status.Host, to)
-		requestMigration(t, vmB, b.Status.Epoch, "Offline", to, "")
-		b = waitMigrated(t, vmB, b.Status.Epoch, to)
+		t.Logf("vm-b landed on vm-a's host %s; moving it to %s", b.Status.Host, otherCellAHost(t, a.Status.Host))
+		b = moveWithin(t, vmB)
 	}
 	gB := guest(t, vmB)
 	s.ipB, _ = address(t, gB)
@@ -92,19 +92,20 @@ func testGoldenPath(t *testing.T) {
 		t.Fatalf("after the power cycle vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 
-	authorizedFor(t, vmA, a.Status.Host)
+	authorizedFor(t, vmA, gA)
 
 	// Both VMs run on different hosts: each host's certificate reads its
-	// own VM's grant copies and not the other's, which it is told do not
-	// exist (cell-apiserver spec §4.5, §8.3). The volume grant's copy holds
-	// the credential of its host.
-	hostA, hostB := a.Status.Host, machine(t, vmB).Status.Host
-	grantA := harness.ResNetworkAttachment + "/" + grantName(vmA, machine(t, vmA).Status.Epoch)
-	grantB := harness.ResNetworkAttachment + "/" + grantName(vmB, machine(t, vmB).Status.Epoch)
-	volA := harness.ResVolumeAttachment + "/" + volumeGrant(t, vmA+"-root")
-	volB := harness.ResVolumeAttachment + "/" + volumeGrant(t, vmB+"-root")
+	// own VM's grants and not the other's, which it is told do not exist
+	// (cell-apiserver spec §4.5, §8.3). The volume grant holds the credential of
+	// its host.
+	hostA, hostB := a.Status.Host, b.Status.Host
+	gB = guest(t, vmB)
+	grantA := harness.ResNetworkAttachment + "/" + gA.Run + "." + iface
+	grantB := harness.ResNetworkAttachment + "/" + gB.Run + "." + iface
+	volA := harness.ResVolumeAttachment + "/" + runGrant(t, vmA+"-root", gA).Metadata.Name
+	volB := harness.ResVolumeAttachment + "/" + runGrant(t, vmB+"-root", gB).Metadata.Name
 	for grant, host := range map[string]string{grantA: hostA, grantB: hostB, volA: hostA, volB: hostB} {
-		eventually(t, 2*time.Minute, fmt.Sprintf("cell-a's copy of the grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
+		eventually(t, 2*time.Minute, fmt.Sprintf("cell-a's grant %s to be labelled for %s", grant, host), func() (bool, string, error) {
 			var g harness.Object
 			if err := env.CellGet(ctx, harness.CellA, &g, "-n", ns, grant); err != nil {
 				return false, "", err
@@ -114,10 +115,10 @@ func testGoldenPath(t *testing.T) {
 	}
 	for _, c := range []struct{ host, own, other string }{{hostA, grantA, grantB}, {hostB, grantB, grantA}, {hostA, volA, volB}, {hostB, volB, volA}} {
 		if out, err := asHost(c.host, "get", "-n", ns, c.own); err != nil {
-			t.Fatalf("host %s reading its own grant copy %s: %v\n%s", c.host, c.own, err, out)
+			t.Fatalf("host %s reading its own grant %s: %v\n%s", c.host, c.own, err, out)
 		}
 		_, err := asHost(c.host, "get", "-n", ns, c.other)
-		refused(t, err, "NotFound", fmt.Sprintf("host %s reading the grant copy %s of another host's VM", c.host, c.other))
+		refused(t, err, "NotFound", fmt.Sprintf("host %s reading the grant %s of another host's VM", c.host, c.other))
 	}
 }
 
@@ -139,19 +140,20 @@ type authorization struct {
 	} `json:"status"`
 }
 
-// authorizedFor fails unless the grant of Machine name's boot volume is
-// authorized for host alone (M4 plan, host-scoped authorization): central
-// recorded host's incarnation as its binding, the provider answered that
-// revision with Authorized=True and a credential, and the credential is in
-// the authorization only, not in the grant's connection context. The
-// Machine shows VolumesAuthorized only while it is refused.
-func authorizedFor(t *testing.T, name, host string) {
+// authorizedFor fails unless the grant that g, the run of Machine name, has of its boot
+// volume is authorized for its host alone (M4 plan, host-scoped authorization): the cell
+// recorded the host's incarnation as its binding, the provider answered that revision
+// with Authorized=True and a credential, and the credential is in the authorization
+// only, not in the grant's connection context. Central's grant, which the cell has of
+// the assignment, has neither: no credential leaves the cell. The Machine shows
+// VolumesAuthorized only while it is refused.
+func authorizedFor(t *testing.T, name string, g harness.Guest) {
 	t.Helper()
-	uid := hostUID(t, cellOf(t, host), host)
-	grant := volumeGrant(t, name+"-root")
+	host, uid := g.Node, hostUID(t, g.Cell, g.Node)
+	grant := runGrant(t, name+"-root", g).Metadata.Name
 	eventually(t, 2*time.Minute, "the grant "+grant+" to be authorized for "+host, func() (bool, string, error) {
 		var a authorization
-		if err := env.Get(ctx, &a, "-n", ns, harness.ResVolumeAttachment, grant); err != nil {
+		if err := env.CellGet(ctx, g.Cell, &a, "-n", ns, harness.ResVolumeAttachment, grant); err != nil {
 			return false, "", err
 		}
 		b, z, state := a.Status.HostBinding, a.Status.Authorization, fmt.Sprintf("%+v", a.Status.Conditions)
@@ -171,19 +173,23 @@ func authorizedFor(t *testing.T, name, host string) {
 		}
 		return true, "", nil
 	})
+	var a authorization
+	if err := env.Get(ctx, &a, "-n", ns, harness.ResVolumeAttachment, volumeGrant(t, name+"-root")); err != nil {
+		t.Fatal(err)
+	}
+	if a.Status.HostBinding != nil || a.Status.Authorization != nil {
+		t.Errorf("central's grant of %s-root has a host binding: %v, an authorization: %v; both are the cell's", name, a.Status.HostBinding != nil, a.Status.Authorization != nil)
+	}
 	if c := harness.ConditionOf(machine(t, name).Status.Conditions, "VolumesAuthorized"); c != nil && c.Status != "True" {
 		t.Errorf("%s runs with VolumesAuthorized %+v", name, c)
 	}
 }
 
-// volumeGrant is the name of Volume vol's one live VolumeAttachment.
+// volumeGrant is the name of Volume vol's one live VolumeAttachment in central: that of
+// the assignment.
 func volumeGrant(t *testing.T, vol string) string {
 	t.Helper()
-	var v harness.Volume
-	if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, vol); err != nil {
-		t.Fatal(err)
-	}
-	gs, err := grantsOf(central, "storage.ectobase.dev/volume-uid="+v.Metadata.UID)
+	gs, err := grantsOfVolume(central, volumeUID(t, vol))
 	if err != nil {
 		t.Fatal(err)
 	}

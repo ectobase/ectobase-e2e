@@ -18,9 +18,8 @@
 # adds ectobase.dev/cell=<cell> to the computelets' nodeSelector,
 # issues the certificates (charts.go) and lets the cell join central (cells.go).
 # The broker renews the heartbeat Lease for 30s, central's
-# cell-lease-duration-max, and records the cell's execution authority for as
-# long; the cell scheduler and the computelets assume the same 2s clock
-# skew as central (values/ectobase-central.yaml).
+# cell-lease-duration-max. The cell scheduler and the computelets assume the same
+# 2s clock skew as central (values/ectobase-central.yaml).
 apiserver:
   mode: cell
 etcd:

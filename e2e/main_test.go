@@ -78,7 +78,7 @@ func testMain(m *testing.M) int {
 			return 1
 		}
 		env = e
-		if err := errors.Join(env.CheckLiveMigration(), env.CheckDelegation()); err != nil {
+		if err := env.CheckLiveMigration(); err != nil {
 			log.Printf("E2E_REUSE=1: %v", err)
 			return 1
 		}

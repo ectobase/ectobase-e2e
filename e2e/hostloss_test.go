@@ -6,11 +6,13 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,9 +21,10 @@ import (
 
 // testHostLoss (spec §4.4, revised by D13): vm-a's host loses its cell's
 // API (the partition is verified to cut it and only it) while its VM, krbd
-// and VXLAN traffic go on. The hostwatch marks the Host Lost; a HostLost
-// Fence is enforced by evpn and ceph; vm-a recovers on vm-b's host at a new
-// epoch with its IP and disk. The leftover VM on the lost host still runs
+// and VXLAN traffic go on. The hostwatch marks the Host Lost; the cell's own
+// HostLost Fence is enforced by evpn and ceph; vm-a recovers on vm-b's host at
+// the cell's next epoch with its IP and disk. Central makes no Fence and no new
+// assignment. The leftover VM on the lost host still runs
 // (spec §4.4, §7 D13/D20):
 //   - It reaches nobody: vm-b receives none of its echo requests, although it
 //     has a static ARP entry for vm-b. A failed round trip would not show that
@@ -33,7 +36,9 @@ import (
 //     recovered side.
 //
 // Once the partition heals, the host comes back by itself (hostReturns): its
-// computelet removes the leftover, and nothing else.
+// computelet removes the leftover, and nothing else. The Fence is gone by then. At Ceph
+// the lost run's entry and its user, which reaches no data, may stay for hours: the
+// cell did not wait for the host's word, so that reaches nobody.
 // artifacts/record/host-loss.json records what the leftover could still do.
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
@@ -42,24 +47,22 @@ func testHostLoss(t *testing.T) {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
 	old := guest(t, vmA)
-	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
+	oldAtt, oldMap := attachmentOf(t, vmA+"-root", old), onlyMapping(t, volumeUID(t, vmA+"-root"))
 	gB := guest(t, vmB)
 	s.dataHash = writeData(t, old)
 	generation := hostGeneration(t, lost)
 	osdMap := osdMapNow(t)
 
+	fences := watchFences(t, harness.CellA)
 	heal := partition(t, lost)
 	partitionCutsOnlyTheCell(t, lost)
-	eventually(t, 5*time.Minute, "the Host "+lost+" to be Lost", func() (bool, string, error) {
-		var h harness.Host
-		if err := env.CellGet(ctx, harness.CellA, &h, harness.ResHost, lost); err != nil {
-			return false, "", err
-		}
-		return harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
-	})
-	waitFence(t, fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch), "HostLost", env.NodeIPs[lost])
+	hostLost(t, lost)
+	fences.wait(t, old.Run, "HostLost", env.NodeIPs[lost])
 	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost host's vm-a")
-	waitRecovered(t, vmA, a.Status.Epoch, peer)
+	waitNextRun(t, a, peer)
+	if fs := fenceNames(t, central); len(fs) != 0 {
+		t.Errorf("central has the Fences %v: the lost host is its cell's matter", fs)
+	}
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
 		t.Errorf("after the recovery vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
@@ -71,7 +74,7 @@ func testHostLoss(t *testing.T) {
 
 	// The leftover: alive, unable to reach vm-b and to write the disk. The
 	// record is written however the checks end.
-	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch), BlockEntry: oldMap.BlockEntry(), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
+	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: old.Run, BlockEntry: oldMap.BlockEntry(), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
 	t.Cleanup(func() { record(t, "host-loss.json", rec) })
 	run(t, old, "echo alive", time.Minute)
 	leftoverIsCutOff(t, old, g, gB, lost, rec)
@@ -86,7 +89,23 @@ func testHostLoss(t *testing.T) {
 	instanceGone(t, lost, old.ID, 5*time.Minute)
 	waitMappings(t, 2)
 	noMappingsOf(t, lost)
+	eventually(t, 10*time.Minute, "the Fence of vm-a's lost run to go", func() (bool, string, error) {
+		fs := fencesOf(t, vmA)
+		return len(fs) == 0, fmt.Sprint(fs), nil
+	})
 	rec.Obligations = obligationsLeft(t, oldAtt)
+}
+
+// hostLost waits until its cell has Host host as Lost.
+func hostLost(t *testing.T, host string) {
+	t.Helper()
+	eventually(t, 5*time.Minute, "the Host "+host+" to be Lost", func() (bool, string, error) {
+		var h harness.Host
+		if err := env.CellGet(ctx, cellOf(t, host), &h, harness.ResHost, host); err != nil {
+			return false, "", err
+		}
+		return harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
+	})
 }
 
 // onlyBlocked fails unless what put the address of m's client on Ceph's blocklist
@@ -237,20 +256,56 @@ func partitionCutsOnlyTheCell(t *testing.T, node string) {
 // cephMonitorPort is the Ceph monitor's msgr2 port.
 const cephMonitorPort = "3300"
 
-// waitFence waits until the Fence name has reason and ip among its host
-// addresses, names both providers as enforcers (the network plugin
-// evpn.ectobase.dev and the VolumePool's volumeprovider), and is Complete with both Enforced.
-func waitFence(t *testing.T, name, reason, ip string) {
+// fenceWatch keeps every state of the Fences in one API. A cell deletes its own Fence as
+// soon as the next run is there, so a look every few seconds could miss it.
+type fenceWatch struct {
+	where string
+	mu    sync.Mutex
+	seen  []harness.Fence
+}
+
+// watchFences watches the Fences in cell c, or in central when c is nil, until the test
+// ends.
+func watchFences(t *testing.T, c *harness.Cell) *fenceWatch {
 	t.Helper()
-	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s (%s, %s) to be enforced", name, reason, ip), func() (bool, string, error) {
-		var f harness.Fence
-		if err := env.Get(ctx, &f, "-n", ns, harness.ResFence, name); err != nil {
-			return false, "", err
+	w := &fenceWatch{where: c.String()}
+	wctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	wg.Go(func() {
+		for wctx.Err() == nil { // the server ends a watch after a while
+			_ = watchObjects(wctx, c, func(f harness.Fence) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.seen = append(w.seen, f)
+			}, harness.ResFence)
+			select {
+			case <-time.After(time.Second):
+			case <-wctx.Done():
+			}
 		}
-		ok := f.Spec.Reason == reason && slices.Contains(f.Spec.HostAddresses, ip) &&
-			slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
-			f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
-		return ok, fmt.Sprintf("spec %+v status %+v", f.Spec, f.Status), nil
+	})
+	return w
+}
+
+// wait waits until w saw the Fence name with reason and with ip among its host
+// addresses, naming both providers as enforcers (the network plugin evpn.ectobase.dev
+// and the VolumePool's volumeprovider), and Complete with both Enforced.
+func (w *fenceWatch) wait(t *testing.T, name, reason, ip string) {
+	t.Helper()
+	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s in %s (%s, %s) to be enforced", name, w.where, reason, ip), func() (bool, string, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		ok := slices.ContainsFunc(w.seen, func(f harness.Fence) bool {
+			return f.Metadata.Name == name && f.Spec.Reason == reason && slices.Contains(f.Spec.HostAddresses, ip) &&
+				slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
+				f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
+		})
+		var last harness.Fence
+		if len(w.seen) > 0 {
+			last = w.seen[len(w.seen)-1]
+		}
+		return ok, fmt.Sprintf("%d states, the last one of %s: spec %+v status %+v", len(w.seen), last.Metadata.Name, last.Spec, last.Status), nil
 	})
 }
 

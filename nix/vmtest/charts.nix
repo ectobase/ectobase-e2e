@@ -9,8 +9,6 @@
 #   objects/<release>.yaml   everything else for central's API, without Secrets
 #   config/<ConfigMap>       the cell's kubeconfig
 #   secret/<Secret>/<key>    the certificates that the charts issue
-# Delegation is on here, and off in the charts and in the suite: the providers
-# also serve the cell directly, for the Machines that the cell recovers itself.
 { pkgs, charts, binaries, control, hosts }:
 let
   lib = pkgs.lib;
@@ -40,13 +38,12 @@ let
   onHosts = lib.mapAttrsToList (name: _: { inherit name; node = name; }) hosts;
   ceph = json "ceph.json" {
     image.tag = "vmtest";
-    volumeprovider.enableDelegation = true;
     volumeplugin = { nodeSelector = nowhere; hosts = onHosts; };
   };
   ch = json "ch.json" { image.tag = "vmtest"; machineruntime = { nodeSelector = nowhere; hosts = onHosts; }; };
   evpn = json "evpn.json" {
     image.tag = "vmtest";
-    controller = { enableDelegation = true; flags.rr = [ control ]; };
+    controller.flags.rr = [ control ];
     rr.flags = { clients = [ "192.168.1.0/24" ]; originator = [ control ]; };
     node.flags.rr = [ control ];
   };

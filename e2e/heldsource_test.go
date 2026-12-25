@@ -23,13 +23,14 @@ import (
 // process on its host keeps the volume's device open, so that no Unstage ends.
 // The guest is paused meanwhile, so the volumeprovider does not wait for
 // longer than its deadline (core docs/deployment.md, "Release statements"): it
-// cuts the source's client off. Here an entry on Ceph's blocklist is right, and
-// it is the proof of the order. It runs after testLiveMigration, with its VM.
+// cuts the source's client off. Here an entry on Ceph's blocklist is right, and it is the
+// proof of the order. The move is one inside cell-a, for a drain. It runs after
+// testLiveMigration, with its VM.
 //
 // It fails unless
 //   - the source's client is on the blocklist, by Ceph's own OSD maps, before
 //     the target's mapping takes writes or its vCPUs run, and the image's lock
-//     passes from the one to the other; central has no Fence;
+//     passes from the one to the other; nobody has a Fence;
 //   - no write that the disk acknowledged is lost (the journal, as in
 //     testLiveMigration), and the guest goes on with its memory if the source's
 //     runtime reports durable writes, and else is started anew from the disk
@@ -40,7 +41,7 @@ import (
 // Everything seen is in artifacts/record/live-migration-held-source.json.
 func testHeldSource(t *testing.T) {
 	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, "cell-a")...))
-	from, epoch := m.Status.Host, m.Status.Epoch
+	from := m.Status.Host
 	to := otherCellAHost(t, from)
 	src := guest(t, vmL)
 	var vol harness.Volume
@@ -49,10 +50,10 @@ func testHeldSource(t *testing.T) {
 	}
 	ip, mac := address(t, src)
 	boot, hash := bootID(t, src), writeData(t, src)
-	oldAtt, oldMap := readyGrant(t, vmL+"-root"), onlyMapping(t, vol.Metadata.UID)
+	oldAtt, oldMap := attachmentOf(t, vmL+"-root", src), onlyMapping(t, vol.Metadata.UID)
 	startJournal(t, src)
 
-	rec := &heldSourceRecord{moveRecord: moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}}
+	rec := &heldSourceRecord{moveRecord: moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: m.Status.Epoch, SourceRun: src.Epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}}
 	t.Cleanup(func() { record(t, "live-migration-held-source.json", rec) })
 	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src, oldAtt, harness.CellA)
 	t.Cleanup(func() { w.finish(&rec.moveRecord) }) // before the record's cleanup
@@ -60,17 +61,17 @@ func testHeldSource(t *testing.T) {
 	before := osdMapNow(t)
 	requested := guestClock(t, src)
 	rec.RequestedAt = time.Now()
-	requestMigration(t, vmL, epoch, "Live", to, "")
+	undrain := drainHost(t, from)
 
 	eventually(t, 5*time.Minute, "the volumeprovider to cut the held source off", func() (bool, string, error) {
 		owed, err := handoverFences(oldAtt)
 		rec.Obligations = owed
 		return len(owed) > 0, fmt.Sprintf("%+v", owed), err
 	})
-	grant := fmt.Sprintf("runtime.ectobase.dev/epoch=%d,storage.ectobase.dev/volume-uid=%s", epoch+1, vol.Metadata.UID)
+	grant := fmt.Sprintf("runtime.ectobase.dev/epoch=%d,storage.ectobase.dev/volume-uid=%s", src.Epoch+1, vol.Metadata.UID)
 	eventually(t, 2*time.Minute, "the volume to be the target's", func() (bool, string, error) {
 		var l harness.List[moveObject]
-		if err := env.Get(ctx, &l, "-n", ns, harness.ResVolumeAttachment, "-l", grant); err != nil {
+		if err := env.CellGet(ctx, harness.CellA, &l, "-n", ns, harness.ResVolumeAttachment, "-l", grant); err != nil {
 			return false, "", err
 		}
 		if len(l.Items) == 1 {
@@ -87,17 +88,20 @@ func testHeldSource(t *testing.T) {
 	rec.DeviceClosedAt = time.Now()
 
 	rec.DurableWrites = w.durableWrites(src.ID)
-	wantEpoch := epoch + 1
-	var r harness.Machine
+	wantRun := src.Epoch + 1
 	if rec.DurableWrites {
-		r = waitMigrated(t, vmL, epoch, to)
+		waitNextRun(t, m, to)
 	} else {
-		// The guest never ran at epoch+1, which ends once the source let go.
-		wantEpoch++
-		r = waitRecovered(t, vmL, epoch+1, cellHosts(t, "cell-a")...)
+		// The guest never ran at that epoch, which ends once the source let go. The cell
+		// starts it anew at the next.
+		wantRun++
+		waitMachine(t, vmL, 15*time.Minute, vmL+" to start anew in cell-a", func(now harness.Machine) (bool, error) {
+			ok, _ := running(cellHosts(t, harness.CellA.Name)...)(now)
+			return ok && now.Status.ExecutionEpoch >= wantRun, nil
+		})
 	}
-	rec.TargetEpoch = r.Status.Epoch
 	dst := guest(t, vmL)
+	rec.TargetEpoch, rec.TargetRun = machine(t, vmL).Status.Epoch, dst.Epoch
 	instanceGone(t, from, src.ID, 5*time.Minute)
 	eventually(t, 5*time.Minute, "the source's mapping to go", func() (bool, string, error) {
 		ms, err := mappingsOf(vol.Metadata.UID)
@@ -137,8 +141,8 @@ func testHeldSource(t *testing.T) {
 	if rec.Handover == nil || *rec.Handover != (volumeHandover{Source: "Fenced"}) {
 		t.Errorf("the target's grant says of the source %+v; want it Fenced, with nobody to vouch for its writes", rec.Handover)
 	}
-	if id := bootID(t, dst); rec.TargetEpoch != wantEpoch || (id == boot) != rec.DurableWrites {
-		t.Errorf("%s runs at epoch %d with the boot id %s (before the move %s); want epoch %d, and the same boot only with durable writes (%v)", vmL, rec.TargetEpoch, id, boot, wantEpoch, rec.DurableWrites)
+	if id := bootID(t, dst); rec.TargetEpoch != rec.SourceEpoch || rec.TargetRun != wantRun || (id == boot) != rec.DurableWrites {
+		t.Errorf("%s runs at epoch %d with the boot id %s (before the move %s); want epoch %d of the assignment %d, and the same boot only with durable writes (%v)", vmL, rec.TargetRun, id, boot, wantRun, rec.SourceEpoch, rec.DurableWrites)
 	}
 	if gotIP, gotMAC := address(t, dst); gotIP != ip || gotMAC != mac {
 		t.Errorf("after the move %s has %s and %s, want %s and %s", vmL, gotIP, gotMAC, ip, mac)
@@ -152,6 +156,7 @@ func testHeldSource(t *testing.T) {
 	if fs := fencesOf(t, vmL); len(fs) != 0 {
 		t.Errorf("the move left the Fences %v; the storage provider cuts a source off by itself", fs)
 	}
+	undrain()
 	rec.Logs = map[string][]string{
 		"volumeprovider":      grep(podLog(t, harness.ProvidersNamespace, "volumeprovider", "", rec.RequestedAt), oldAtt, "live migration's source"),
 		"volumeplugin source": grep(volumePluginLog(t, from, rec.RequestedAt), oldAtt),
