@@ -5,7 +5,8 @@
 # (wrapped by writeShellApplication). What internal/harness/certs.go issues for
 # the kind suite, and what kubeadm does for a control plane:
 #   DIR/kube/          central's kube-apiserver, its clients and front proxy
-#   DIR/cell/          the cell's CA, its apiserver, controllers and admin
+#   DIR/cell/          the cell's CA, its apiserver, controllers and admin, and the
+#                      providers that serve the cell directly
 #   DIR/host/<host>/   the host's certificate and its volume plugin's
 dir=$1 control=$2; shift 2
 mkdir -p "$dir"/{kube,cell,host}
@@ -47,6 +48,13 @@ kubeconfig "$c/admin.kubeconfig" "https://$control:9443" "$c/ca.crt" "$c/admin"
 # As the charts mount them: tls.crt, tls.key and ca.crt in a directory each.
 mount_of() { mkdir -p "$2"; cp "$1.crt" "$2/tls.crt"; cp "$1.key" "$2/tls.key"; cp "$c/ca.crt" "$2/ca.crt"; }
 for p in serving broker scheduler controller-manager; do mount_of "$c/$p" "$c/mount/$p"; done
+# A provider's name in the cell is its enforcer's (core's docs/deployment.md); a
+# slash in it is escaped for openssl.
+for p in 'ceph=volumepool\/ceph-a' 'evpn=evpn.ectobase.dev'; do
+  issue "$c" "$c/${p%%=*}" "/O=ectobase:cell-providers/CN=system:provider:${p#*=}" clientAuth
+  mount_of "$c/${p%%=*}" "$c/mount/${p%%=*}"
+  kubeconfig "$c/mount/${p%%=*}/kubeconfig" "https://$control:9443" ca.crt tls
+done
 for h in "$@"; do
   d=$dir/host/${h%%=*}
   mkdir -p "$d"

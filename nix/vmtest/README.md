@@ -3,13 +3,16 @@
 `make test-vm` crashes a host under a running VM and turns it on again, which
 kind's containers cannot do. Three NixOS VMs on your machine stand in for the
 cluster: `control` (Ceph, central, the cell's control plane), `hosta` and
-`hostb`. It needs `/dev/kvm` with nesting, 6 GiB of memory and about 15 minutes,
-and no root. Run one at a time.
+`hostb`. It needs `/dev/kvm` with nesting, 6 GiB of memory and about 30
+minutes, and no root. Run one at a time.
 
 The binaries, charts and values are the suite's, at the pins of `flake.lock`
 (`CORE_DIR=` and the others work here too). Only the wrapping differs: systemd
 units run the containers' command lines (`charts.nix`), and openssl issues the
 certificates (`pki.sh`). `setup.py` installs, `reboot.py` is the test.
+
+Delegation is on in this installation, for case 3. It is off by default in the charts
+and in the suite.
 
 ## What it shows
 
@@ -22,6 +25,8 @@ the timings of the kind suite.
 2. **The host stays away until it is declared lost.** The VM moves to the other
    host. Then the host comes back by itself, starts nothing old and takes a new
    VM. One of two hosts does not trip the mass-loss brake.
+3. **The same for a delegated Machine**, which its cell recovers by itself, not
+   central (`spec.recovery.delegated` of its MachineClass).
 
 After every crash:
 
@@ -36,12 +41,15 @@ After every crash:
   run; at Ceph no user, watcher or lock of it; in the APIs no object of it.
   Only the Fence of a run whose host was lost stays, until its Machine is deleted.
   The blocklist has one entry per ended run and nobody else's.
-- *A lost host's run: a known gap.* Its cephx user stays until the volume is deleted,
-  as the host's word that would end it has no way to the provider any more. The test
+- *A lost host's run: a known gap of case 2.* Its cephx user stays until the volume is
+  deleted, as the host's word that would end it has no way to the provider any more. The test
   accepts this one user only, with the caps that provider-ceph names, and tries a
   write with its key from the returned host. Ceph has to refuse it, and to take the
   same write from a user with a live run's caps. The run's block stays too. Once
   provider-ceph ends blocks without anybody's word, this exception goes.
+- *A lost host's run of a delegated Machine.* The cell keeps the run's grant until the
+  host is back and let go of it. So no user may be left some minutes later (case 3 has
+  no exception), and no Fence either. The block stays.
 - *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
 - *The network.* The VM keeps its address, and a VM that never stopped reaches it.
 
@@ -61,6 +69,8 @@ time between the two losses, 5 minutes at most.
   never starts them again. The Ceph plugin and evpn drop these marks at the next boot,
   and the test checks that. Cloud-hypervisor keeps them for good (its README says
   so), and they add up. The computelet's journal is a history too, and is not read.
+- **A cell without central.** Case 3 shows that the cell recovers its Machine by itself,
+  but central runs all the time, and evpn's controller keeps its state there.
 - **Pods.** After an outage of the ectobase API, evpn's controller works again
   at once, but its pod shows not ready for three more minutes. No Service and no
   rollout rule depends on that today.

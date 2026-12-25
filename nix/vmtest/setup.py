@@ -92,8 +92,10 @@ def install_central():
     control.wait_until_succeeds("kubectl wait --for=condition=Available --timeout=5s apiservice -l app.kubernetes.io/instance=ectobase", timeout=120)
     control.succeed("systemctl start central-controllers")
     control.wait_until_succeeds("kubectl apply -f /etc/vmtest-manifests/central.yaml", timeout=120)
-    apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "MachineClass", "metadata": {"name": "tiny"},
-           "spec": {"resources": {"cpu": "1", "memory": "256Mi"}}})
+    # Machines of the second class are recovered by their cell, not by central.
+    for name, more in {"tiny": {}, "tiny-delegated": {"recovery": {"delegated": True}}}.items():
+        apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "MachineClass", "metadata": {"name": name},
+               "spec": {"resources": {"cpu": "1", "memory": "256Mi"}, **more}})
     ips = {name: m.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip() for name, m in hosts.items()}
     apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "ComputeCell",
            "metadata": {"name": "cell-a", "labels": {"evpn.ectobase.dev/fabric": "default"}},
@@ -110,6 +112,10 @@ def install_central():
         control.wait_until_succeeds(f"kubectl apply -f /etc/vmtest/objects/{release}.json", timeout=60)
         for sa in sas:
             identity(sa)
+    # --cells-config, the same of both, from the charts' ConfigMaps.
+    cells = {get(f"-n ectobase-providers configmaps {name}")["data"]["cells.yaml"] for name in ["evpn-controller-cells", "ceph-volumeprovider-ceph-a-cells"]}
+    assert len(cells) == 1, cells
+    control.succeed(f"mkdir -p /etc/ectobase/cells-config && printf %s {shlex.quote(cells.pop().replace('CELL_UID', uid))} >/etc/ectobase/cells-config/cells.yaml")
     control.succeed("systemctl daemon-reload")
     control.wait_until_succeeds("systemctl start evpn-register", timeout=60)
     control.wait_until_succeeds("systemctl start ceph-register", timeout=60)

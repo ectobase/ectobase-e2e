@@ -61,6 +61,8 @@ let
         };
       };
       inCell = certificate: { "/etc/ectobase/cell" = "${pki}/cell/mount/${certificate}"; };
+      # The Secret with a provider's kubeconfig of the cell.
+      servesCell = provider: { "/etc/ectobase/cells/cell-a" = "${pki}/cell/mount/${provider}"; };
     in
     {
       imports = [ common ];
@@ -124,8 +126,8 @@ let
         evpn-rr = pod "evpn-evpn-rr-rr" { environment.HOST_IP = control; };
         evpn-register = pod "evpn-evpn-register-register" { sa = "evpn-register"; once = true; };
         ceph-register = pod "ceph-ceph-register-ceph-a-register" { sa = "ceph-register"; once = true; };
-        evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
-        ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
+        evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; mounts = servesCell "evpn"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
+        ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; mounts = servesCell "ceph"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
 
         etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };

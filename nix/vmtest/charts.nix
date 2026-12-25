@@ -9,6 +9,8 @@
 #   objects/<release>.yaml   everything else for central's API, without Secrets
 #   config/<ConfigMap>       a cell's kubeconfigs
 #   secret/<Secret>/<key>    the certificates that the charts issue
+# Delegation is on here, and off in the charts and in the suite: the providers
+# also serve the cell directly, for the Machines that the cell recovers itself.
 { pkgs, charts, binaries, control, hosts }:
 let
   lib = pkgs.lib;
@@ -36,14 +38,22 @@ let
       hosts = lib.mapAttrsToList (name: ip: { inherit name; node = name; storageAddresses = [ ip ]; }) hosts;
     };
   };
+  # A provider's entry for the cell. setup.py writes the ComputeCell's UID.
+  cells = secret: [ {
+    name = "cell-a";
+    uid = "CELL_UID";
+    hostRanges = map (ip: "${ip}/32") (lib.attrValues hosts);
+    kubeconfigSecret = secret;
+  } ];
   ceph = json "ceph.json" {
     image.tag = "vmtest";
+    volumeprovider.enableDelegation = true;
     volumeplugin = { nodeSelector = nowhere; hosts = lib.mapAttrsToList (name: _: { inherit name; node = name; }) hosts; };
   };
   ch = json "ch.json" { image.tag = "vmtest"; machineruntime.nodeSelector = nowhere; };
   evpn = json "evpn.json" {
     image.tag = "vmtest";
-    controller.flags.rr = [ control ];
+    controller = { enableDelegation = true; cells = cells "evpn-cell-a"; flags.rr = [ control ]; };
     rr.flags = { clients = [ "192.168.1.0/24" ]; originator = [ control ]; };
     node.flags.rr = [ control ];
   };
@@ -78,7 +88,8 @@ pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kube
   render central ectobase ectobase-system ectobase -f $values/ectobase-central.yaml -f ${central}
   render cell ectobase ectobase-cell-a ectobase -f $values/ectobase-cell.yaml -f ${cell}
   render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f ${ceph} \
-    --set-json 'volumePools[0].cellCAs=[{"secret":"cell-ca","uid":"$(CELL_UID)"}]'
+    --set-json 'volumePools[0].cellCAs=[{"secret":"cell-ca","uid":"$(CELL_UID)"}]' \
+    --set-json 'volumePools[0].cells=${builtins.toJSON (cells "ceph-a-cell-a")}'
   render ch ch ectobase-cell-a ch -f $values/ch.yaml -f ${ch}
   render evpn evpn ectobase-evpn-system evpn -f $values/evpn.yaml -f ${evpn}
   # What the image's entrypoint names: the bundle that install-host unpacked.
