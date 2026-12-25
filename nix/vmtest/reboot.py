@@ -465,17 +465,12 @@ with subtest("case 2: the host comes back"):
         kept_without_access(ended[-1], now)
     assert run_of("vm-a")[0] == now.epoch, "vm-a moved again"
     list_left("after four crashes")
-    with noted("case 2: the returned host takes a new VM once its quarantine is over"):
-        # The only room is on hosta. It was lost, so it is out of service for a while.
-        until = datetime.fromisoformat(host_object("hosta")["status"]["quarantineUntil"])
+    with noted("case 2: the returned host takes a new VM at once"):
+        # The only room is on hosta.
+        asked = time.monotonic()
         tenant("new")
-        time.sleep(20)
-        said = {"Host": host_object("hosta")["status"], "ComputeCell": get("computecells cell-a")["status"], "Machine": machine("new").get("status")}
-        print(f"RESULT case 2: what tells of hosta's quarantine: {json.dumps(said)}", flush=True)
         running("new", "hosta")
-        started = datetime.now(until.tzinfo)
-        assert started > until, f"hosta took a new VM at {started}, in its quarantine until {until}"
-        print(f"RESULT case 2: a new VM ran on hosta {(started - until).total_seconds():.0f} s after its quarantine", flush=True)
+        print(f"RESULT case 2: a new VM ran on hosta {time.monotonic() - asked:.0f} s after it was made", flush=True)
         new = address("new")
         wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
         host_holds("hosta", [Run("new")])

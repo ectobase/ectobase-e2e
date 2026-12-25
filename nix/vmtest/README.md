@@ -18,16 +18,15 @@ and in the suite.
 
 After the installation the script makes and deletes a tenant's objects, pulls the
 plug of a host, turns it on, and reads. All recovery is the system's own, with
-the timings of the kind suite, but for the quarantine of a host that was lost. It is
-5 minutes here and 3 hours there, so that the test sees the host take a VM again. A
-shorter one is safe: a lost run stays out by its entry on Ceph's blocklist, which does
-not run out (until 2106), and not by the quarantine.
+the timings of the kind suite. A host that was lost takes VMs again as soon as it is
+back. That is safe: a lost run stays out by its entry on Ceph's blocklist, which does
+not run out (until 2106).
 
 1. **The host is back at once, three times.** The VM runs again on it, at the next
    epoch. The test fails if the host was declared lost, as that is case 2.
 2. **The host stays away until it is declared lost.** The VM moves to the other
    host. Then the host comes back by itself, starts nothing old and takes a new
-   VM once its quarantine is over. One of two hosts does not trip the mass-loss brake.
+   VM at once. One of two hosts does not trip the mass-loss brake.
 3. **The same for a delegated Machine**, which its cell recovers by itself, not
    central (`spec.recovery.delegated` of its MachineClass).
 

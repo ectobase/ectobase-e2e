@@ -74,9 +74,6 @@ type cellDisconnectRecord struct {
 // goes; the operator readmits cell-b: Lost clears, its authority comes back,
 // and vm-d is placed on cell-b and runs there, with nothing released at Ceph.
 func testCellDisconnect(t *testing.T) {
-	if s.lostHost == "" {
-		t.Fatal("the host loss recorded no lost host; the recovery goes onto the cell-a host it left in service")
-	}
 	rec := &cellDisconnectRecord{LostSeconds: -1, ConnectedSeconds: -1, FencedSeconds: -1, RecoveredSeconds: -1,
 		ReadmittedSeconds: -1, VMDRunningSeconds: -1}
 	t.Cleanup(func() { record(t, "cell-disconnect.json", rec) })
@@ -229,7 +226,7 @@ func testCellDisconnect(t *testing.T) {
 	waitFence(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), "CellLost", env.NodeIPs[target])
 	rec.FencedSeconds = time.Since(partitioned).Seconds()
 	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost cell's vm-a")
-	waitRecovered(t, vmA, m.Status.Epoch, otherCellAHost(t, s.lostHost))
+	waitRecovered(t, vmA, m.Status.Epoch, cellHosts(t, harness.CellA.Name)...)
 	rec.RecoveredSeconds = time.Since(partitioned).Seconds()
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {

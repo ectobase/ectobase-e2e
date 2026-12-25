@@ -42,9 +42,6 @@ var s struct {
 	// dataHash is the SHA-256 of what the latest write put into vm-a's
 	// data area.
 	dataHash string
-	// lostHost is the cell-a host the host loss partitioned; it stays
-	// quarantined for the rest of the run.
-	lostHost string
 }
 
 func networkYAML() string {

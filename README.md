@@ -106,8 +106,8 @@ The scenarios run in order on one environment (`TestE2E` in
     nothing else): the Fence and recovery, and a leftover VM that is cut off:
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
     disk's clients and not the host. The host comes back by itself, under
-    another generation, and lets go of what it had; which fence obligations
-    are left at Ceph then is in `artifacts/record/host-loss.json`;
+    another generation, lets go of what it had, and takes Machines again; which
+    fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`;
 11. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b

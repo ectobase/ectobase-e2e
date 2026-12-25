@@ -38,7 +38,6 @@ import (
 func testHostLoss(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := a.Status.Host, b.Status.Host
-	s.lostHost = lost
 	if lost == peer {
 		t.Fatalf("vm-a and vm-b share %s; the offline migration keeps them apart", lost)
 	}
@@ -421,9 +420,8 @@ func hostGeneration(t *testing.T, host string) string {
 // itself once it reaches its cell (core docs/deployment.md, "A host that comes
 // back"): its computelet lets go of everything it had under the generation lost,
 // which the Fence ended, and takes another; then the hostwatch takes Lost off the
-// Host and the marker off its Lease. Nobody restarts or clears anything. The host
-// keeps its lost-host quarantine (lostAt plus the cell's lostHostQuarantine): it
-// takes no new work for the rest of the run.
+// Host and the marker off its Lease. Nobody restarts or clears anything. From then
+// on the host takes Machines again.
 func hostReturns(t *testing.T, host, lost string) {
 	t.Helper()
 	c := cellOf(t, host)

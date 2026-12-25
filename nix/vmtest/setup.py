@@ -129,10 +129,9 @@ def install_cell():
     # central's controllers make the agent's ServiceAccount.
     control.wait_until_succeeds("set -o pipefail; kubectl -n ectobase-cell-agents create token cell-a --duration=24h | tr -d '\n' >/etc/ectobase/bootstrap/token", timeout=120)
     control.succeed("systemctl start credential-agent && systemctl start broker cell-scheduler cell-controllers")
-    # The suite's CellConfiguration (internal/harness/charts.go), but for the
-    # quarantine, which is 3 h there: a host that was lost takes no new VM before.
+    # The suite's CellConfiguration (internal/harness/charts.go).
     apply({"apiVersion": "runtime.ectobase.dev/v1alpha1", "kind": "CellConfiguration", "metadata": {"name": "local"},
-           "spec": {"lostHostQuarantine": f"{QUARANTINE}s", "hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s", "activationMargin": "10s"}}, cell=True)
+           "spec": {"hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s", "activationMargin": "10s"}}, cell=True)
 
 
 def install_hosts():
@@ -160,5 +159,3 @@ def install():
 
 # How long a host may be silent, past its Lease's 40 s, before it is Lost.
 GRACE = 120
-# How long after that it takes no new VM, back or not.
-QUARANTINE = 300
