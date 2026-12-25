@@ -422,6 +422,21 @@ func vmUnits(t *testing.T, node, id string) []string {
 	return units
 }
 
+// vmRun identifies the run of g's VM unit: it is another one once the VM was started again,
+// also for a VM without a disk, whose guest cannot be asked.
+func vmRun(t *testing.T, g harness.Guest) string {
+	t.Helper()
+	out, err := harness.Run(ctx, "docker", "exec", g.Node, "systemctl", "show", "-p", "InvocationID", "--value", vmUnit(g.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := strings.TrimSpace(out)
+	if run == "" {
+		t.Fatalf("%s runs no VM unit of instance %s", g.Node, g.ID)
+	}
+	return run
+}
+
 // taps are the network agents' taps on node.
 func taps(t *testing.T, node string) []string {
 	t.Helper()

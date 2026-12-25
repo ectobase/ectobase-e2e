@@ -49,7 +49,7 @@ func testHostLoss(t *testing.T) {
 	}
 	br := bridgeMachineOn(t, lost)
 	brVM := guest(t, vmBr)
-	brBoot := bootID(t, brVM)
+	brRun := vmRun(t, brVM)
 	old := guest(t, vmA)
 	oldAtt, oldMap := readyGrant(t, vmA+"-root"), onlyMapping(t, waitVolume(t, vmA+"-root").Metadata.UID)
 	gB := guest(t, vmB)
@@ -110,8 +110,8 @@ func testHostLoss(t *testing.T) {
 		return ok && (c == nil || c.Reason != "HostFencingUnavailable"), nil
 	})
 	again := guest(t, vmBr)
-	if boot := bootID(t, again); again.ID != brVM.ID || boot != brBoot {
-		t.Errorf("%s runs as instance %s with boot ID %s, want the one from before the loss: %s with %s", vmBr, again.ID, boot, brVM.ID, brBoot)
+	if run := vmRun(t, again); again.ID != brVM.ID || run != brRun {
+		t.Errorf("%s runs as instance %s, started as %s, want the one from before the loss: %s, started as %s", vmBr, again.ID, run, brVM.ID, brRun)
 	}
 	oneExecution(t, vmBr, again, vmUnits(t, again.Node, again.ID))
 	deleteMachines(t, vmBr)
