@@ -18,7 +18,10 @@ and in the suite.
 
 After the installation the script makes and deletes a tenant's objects, pulls the
 plug of a host, turns it on, and reads. All recovery is the system's own, with
-the timings of the kind suite. The lost-host quarantine is shorter: 5 minutes, not 3 hours.
+the timings of the kind suite, but for the quarantine of a host that was lost. It is
+5 minutes here and 3 hours there, so that the test sees the host take a VM again. A
+shorter one is safe: a lost run stays out by its entry on Ceph's blocklist, which does
+not run out (until 2106), and not by the quarantine.
 
 1. **The host is back at once, three times.** The VM runs again on it, at the next
    epoch. The test fails if the host was declared lost, as that is case 2.
@@ -69,6 +72,9 @@ time between the two losses, 5 minutes at most.
   never starts them again. The Ceph plugin and evpn drop these marks at the next boot,
   and the test checks that. Cloud-hypervisor keeps them for good (its README says
   so), and they add up. The computelet's journal is a history too, and is not read.
+- **Anything about etcd.** Both etcds of `control` run without syncing to the disk
+  (`--unsafe-no-fsync`). `control` never crashes here, and on a busy disk every leader
+  lost its Lease. Only the hosts crash, and they have no etcd.
 - **A cell without central.** Case 3 shows that the cell recovers its Machine by itself,
   but central runs all the time, and evpn's controller keeps its state there.
 - **Pods.** After an outage of the ectobase API, evpn's controller works again

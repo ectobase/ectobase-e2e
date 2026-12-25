@@ -469,6 +469,9 @@ with subtest("case 2: the host comes back"):
         # The only room is on hosta. It was lost, so it is out of service for a while.
         until = datetime.fromisoformat(host_object("hosta")["status"]["quarantineUntil"])
         tenant("new")
+        time.sleep(20)
+        said = {"Host": host_object("hosta")["status"], "ComputeCell": get("computecells cell-a")["status"], "Machine": machine("new").get("status")}
+        print(f"RESULT case 2: what tells of hosta's quarantine: {json.dumps(said)}", flush=True)
         running("new", "hosta")
         started = datetime.now(until.tzinfo)
         assert started > until, f"hosta took a new VM at {started}, in its quarantine until {until}"
