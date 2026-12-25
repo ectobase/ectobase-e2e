@@ -15,9 +15,10 @@
     provider-ceph.url = "github:ectobase/ectobase-provider-ceph";
     provider-ch.url = "github:ectobase/ectobase-provider-cloud-hypervisor";
     provider-evpn.url = "github:ectobase/ectobase-provider-evpn";
+    provider-local-ephemeral.url = "github:ectobase/ectobase-provider-local-ephemeral";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, ... }:
+  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, provider-local-ephemeral, ... }:
     # kind, KVM and the images are x86_64 Linux only.
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
@@ -26,6 +27,7 @@
         ceph = provider-ceph.packages.${system};
         ch = provider-ch.packages.${system};
         evpn = provider-evpn.packages.${system};
+        localEphemeral = provider-local-ephemeral.packages.${system};
         # The suite's own images, tagged with this repository's revision.
         e2eImages = import ./nix/images.nix {
           inherit pkgs;
@@ -35,8 +37,13 @@
         calico = import ./nix/calico.nix { inherit pkgs; };
       in
       {
-        # The reboot test (nix/vmtest): make test-vm runs its driver.
-        checks.vm-reboot = import ./nix/vmtest { inherit pkgs core ceph ch evpn; inherit (self.packages.${system}) charts guest; cephTest = "${provider-ceph}/hack/ceph-test/ceph-test-bootstrap.sh"; };
+        # The tests in VMs (nix/vmtest): make test-vm and make test-vm-ephemeral run their
+        # drivers.
+        checks = pkgs.lib.mapAttrs' (name: script: pkgs.lib.nameValuePair "vm-${name}" (import ./nix/vmtest {
+          inherit pkgs core ceph ch evpn localEphemeral name script;
+          inherit (self.packages.${system}) charts guest;
+          cephTest = "${provider-ceph}/hack/ceph-test/ceph-test-bootstrap.sh";
+        })) { reboot = ./nix/vmtest/reboot.py; ephemeral = ./nix/vmtest/ephemeral.py; };
 
         packages = {
           # The component images, tagged with their input's revision
@@ -63,6 +70,7 @@
             { name = "ceph"; path = "${provider-ceph}/deploy/helm/ectobase-provider-ceph"; }
             { name = "ch"; path = "${provider-ch}/deploy/helm/ectobase-provider-cloud-hypervisor"; }
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }
+            { name = "local-ephemeral"; path = "${provider-local-ephemeral}/deploy/helm/ectobase-provider-local-ephemeral"; }
           ];
         };
 

@@ -202,7 +202,7 @@ make e2e                # Up, the scenarios, Down; logs of a failure in artifact
 make e2e E2E_KEEP=1     # keep the environment afterwards (make e2e-down removes it)
 make e2e LOCAL=1        # build the sibling checkouts (../ectobase, ../ectobase-provider-*)
 make e2e CORE_DIR=DIR   # build core from DIR (a linked worktree too), the providers from their pins;
-                        # CEPH_DIR, CH_DIR and EVPN_DIR do the same for a provider
+                        # CEPH_DIR, CH_DIR, EVPN_DIR, EPHEMERAL_DIR do it for a provider
 ```
 
 For iterating:
@@ -478,8 +478,8 @@ not implemented yet.
 
 ## Versions
 
-`flake.lock` pins the four repositories (core, provider-ceph,
-provider-cloud-hypervisor, provider-evpn). Each component image is tagged
+`flake.lock` pins the five repositories (core, provider-ceph,
+provider-cloud-hypervisor, provider-evpn, provider-local-ephemeral). Each component image is tagged
 with its repository's revision, and its chart comes from the same
 revision. `make bump-inputs` moves the pins to the repositories' main
 branches.
@@ -491,7 +491,8 @@ branches.
   build tag.
 - `make guest-smoke` boots the guest (`nix/guest.nix`) in cloud-hypervisor
   as you.
-- `make test-vm` crashes and reboots a host under a VM, in NixOS VMs
+- `make test-vm` crashes and reboots a host under a VM, in NixOS VMs,
+  and `make test-vm-ephemeral` tests VMs with a local ephemeral disk in the same ones
   ([nix/vmtest](nix/vmtest/README.md)).
 
 The harness is `internal/harness`, the scenarios `e2e/` (build tag

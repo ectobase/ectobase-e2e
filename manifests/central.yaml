@@ -4,9 +4,9 @@
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
 # tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
-# must exist before any Machine names them) and the Ceph VolumeClass (live
-# migration: krbd attachments can be held from two hosts). The harness
-# makes the ComputeCells (internal/harness/cells.go).
+# must exist before any Machine names them), the Ceph VolumeClass (live
+# migration: krbd attachments can be held from two hosts) and that of the local
+# ephemeral disks. The harness makes the ComputeCells (internal/harness/cells.go).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -59,3 +59,11 @@ metadata:
 spec:
   provisioner: ceph.ectobase.dev
   liveMigration: true
+---
+# Disks on the VM's own host, which are gone when the VM leaves it.
+apiVersion: storage.ectobase.dev/v1alpha1
+kind: VolumeClass
+metadata:
+  name: local-ephemeral
+spec:
+  provisioner: local-ephemeral.ectobase.dev

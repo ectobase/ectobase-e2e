@@ -1,20 +1,24 @@
-# The reboot test
+# The tests in VMs
 
-`make test-vm` crashes a host under a running VM and turns it on again, which
-kind's containers cannot do. Three NixOS VMs on your machine stand in for the
+- `make test-vm`, the reboot test, crashes a host under a running VM and turns it on again.
+- `make test-vm-ephemeral` tests VMs whose disk is on their own host
+  ([below](#the-test-of-local-ephemeral-disks)).
+
+Kind's containers can do neither. Three NixOS VMs on your machine stand in for the
 cluster: `control` (Ceph, central, the cell's control plane), `hosta` and
-`hostb`. It needs `/dev/kvm` with nesting, 6 GiB of memory and about 30
-minutes, and no root. Run one at a time.
+`hostb`. A test needs `/dev/kvm` with nesting and 6 GiB of memory, and no root. The reboot
+test takes about 30 minutes, the other one about 12 (an estimate). Run one at a time.
 
 The binaries, charts and values are the suite's, at the pins of `flake.lock`
 (`CORE_DIR=` and the others work here too). Only the wrapping differs: systemd
 units run the containers' command lines (`charts.nix`), and openssl issues the
-certificates (`pki.sh`). `setup.py` installs, `reboot.py` is the test.
+certificates (`pki.sh`). `setup.py` installs and has what the tests share, `reboot.py` and
+`ephemeral.py` are the tests.
 
 As in the suite, the cell runs the Machines itself and recovers them. Central
 gives one a new assignment only if the cell gave it back, as no healthy host there had room.
 
-## What it shows
+## The reboot test
 
 After the installation the script makes and deletes a tenant's objects, pulls the
 plug of a host, turns it on, and reads. All recovery is the system's own, with
@@ -63,7 +67,7 @@ The VM is back about 30 s after the first crash and later after the next ones. T
 core's back-off (`--advance-backoff`): a VM that is lost again soon waits twice the
 time between the two losses, 5 minutes at most.
 
-## What it does not show
+### What it does not show
 
 - **A write that is still on its way inside Ceph** when the host dies. The test has
   no means to hold one there.
@@ -81,3 +85,42 @@ time between the two losses, 5 minutes at most.
 - **Pods.** After an outage of the ectobase API, evpn's controller works again
   at once, but its pod shows not ready for three more minutes. No Service and no
   rollout rule depends on that today.
+
+## The test of local ephemeral disks
+
+The disks of the VolumeClass `local-ephemeral` are files on the VM's own host, made by
+[provider-local-ephemeral](https://github.com/ectobase/ectobase-provider-local-ephemeral).
+They need XFS or btrfs. So each host VM has a second virtual disk with XFS, made inside the
+VM. The developer's own file systems do not matter.
+
+`ephemeral.py` goes through one story with two VMs of the same image:
+
+1. `vm-e` boots from the image in the registry. There is no Ceph volume in this test.
+2. `vm-f` starts on the same host while Ceph stands still. All its processes are frozen, so
+   it does not refuse, it hangs. The second disk takes nearly nothing of the host's file
+   system, and the image is there once.
+3. `vm-e` reboots from inside, then is powered off and on. It is the same run, and what the
+   guest wrote is there.
+4. The process of `vm-f` is killed. The next run has a new disk, and the old one is gone.
+5. The host is drained. `vm-e` moves offline, and has a new disk on the other host.
+6. That host crashes and stays away until it is lost. `vm-e` runs on the first one with a new
+   disk. Then the lost host comes back. Its plugin begins with empty records, deletes the
+   disk that it finds, and keeps the image.
+7. The VMs are deleted. The hosts have no disk, only the image, and the APIs and the
+   provider no record.
+
+- *A new disk* means that the guest read all of it: it has the image's content, and zeros
+  behind that. The firmware may write its variables to the image's boot partition, so up to
+  four MiB of that may differ. The `RESULT` lines name them.
+- *No disk is left* means that a host has exactly the disks and the VMs of the runs that are
+  there, after every step.
+
+### What it does not show
+
+- **The container images of the provider, and what its pods mount.** The containers' command
+  lines run as systemd units here.
+- **A host without room.** The simulator has a scenario for that in core.
+- **What a lost host still does.** It is switched off here. One that is only cut off would run
+  its VM on, with a disk that nobody else has.
+- **The records' API server away.** No VM with such a disk starts then. The records are in the
+  Kubernetes cluster under central, which runs all the time.

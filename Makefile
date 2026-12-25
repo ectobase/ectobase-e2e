@@ -13,15 +13,17 @@ ifeq ($(LOCAL),1)
 E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
 	--override-input provider-ceph git+file://$(WORKSPACE)/ectobase-provider-ceph \
 	--override-input provider-ch git+file://$(WORKSPACE)/ectobase-provider-cloud-hypervisor \
-	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn
+	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn \
+	--override-input provider-local-ephemeral git+file://$(WORKSPACE)/ectobase-provider-local-ephemeral
 endif
 # CORE_DIR=<path> builds core from that checkout (a linked worktree too)
-# instead of its pin, and CEPH_DIR, CH_DIR and EVPN_DIR a provider; the
-# others keep theirs (or LOCAL=1's). For a revision that is on
+# instead of its pin, and CEPH_DIR, CH_DIR, EVPN_DIR and EPHEMERAL_DIR a
+# provider; the others keep theirs (or LOCAL=1's). For a revision that is on
 # no remote branch yet.
 override_dir = $(if $($(1)),--override-input $(2) git+file://$(abspath $($(1))))
 E2E_NIX_FLAGS += $(call override_dir,CORE_DIR,ectobase) $(call override_dir,CEPH_DIR,provider-ceph) \
-	$(call override_dir,CH_DIR,provider-ch) $(call override_dir,EVPN_DIR,provider-evpn)
+	$(call override_dir,CH_DIR,provider-ch) $(call override_dir,EVPN_DIR,provider-evpn) \
+	$(call override_dir,EPHEMERAL_DIR,provider-local-ephemeral)
 export E2E_NIX_FLAGS
 
 # e2e-env is built into bin/ and exec'd, not go run: go run does not pass
@@ -67,11 +69,15 @@ guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check
 # removes that itself.
 VMTEST_DIR ?= /tmp/ectobase-vmtest
 
-.PHONY: test-vm
+.PHONY: test-vm test-vm-ephemeral
 test-vm: ## Crash and reboot a host under a VM, in NixOS VMs (nix/vmtest; needs /dev/kvm, no root, 6 GiB)
+test-vm: VMTEST = reboot
+test-vm-ephemeral: ## A VM's local ephemeral disk through reboots, moves and the loss of its host, in the same NixOS VMs
+test-vm-ephemeral: VMTEST = ephemeral
+test-vm test-vm-ephemeral:
 	CGO_ENABLED=0 GOWORK=off $(GO) build -o bin/vmtest/ ./cmd/e2e-console
 	mkdir -p $(VMTEST_DIR)
-	driver="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#checks.$$(uname -m)-linux.vm-reboot.driver)" && \
+	driver="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#checks.$$(uname -m)-linux.vm-$(VMTEST).driver)" && \
 		XDG_RUNTIME_DIR=$(VMTEST_DIR) ECTOBASE_VMTEST_BIN=$(CURDIR)/bin/vmtest "$$driver/bin/nixos-test-driver" -o $(VMTEST_DIR)
 
 .PHONY: e2e-preflight
@@ -182,7 +188,7 @@ e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts
 
 .PHONY: bump-inputs
 bump-inputs: ## Move the repositories' pins to their main branches' heads
-	nix flake update ectobase provider-ceph provider-ch provider-evpn
+	nix flake update ectobase provider-ceph provider-ch provider-evpn provider-local-ephemeral
 
 .PHONY: help
 help: ## List the targets

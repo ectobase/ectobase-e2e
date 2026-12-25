@@ -1,0 +1,25 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-local-ephemeral, one release in ectobase-system:
+# - the volumeprovider in ectobase-providers, for the VolumePool local-ephemeral. Its
+#   records are in the Kubernetes cluster under central;
+# - the volumeplugin on the hosts, which makes the disks in its directory. That has to be
+#   on XFS or btrfs.
+# Both reach the suite's plain-HTTP registry.
+volumeprovider:
+  enabled: true
+  flags:
+    pool: local-ephemeral
+    capacity: 100Gi
+    plain-http-registry: [registry.e2e:5000]
+volumeplugin:
+  enabled: true
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule
+  flags:
+    plain-http-registry: [registry.e2e:5000]

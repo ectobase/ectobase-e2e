@@ -7,7 +7,6 @@
 # tenant's objects, crashes hosts and turns them on, and reads.
 import base64
 import hashlib
-from contextlib import contextmanager
 from datetime import datetime
 
 JOURNAL = 128 << 20  # where the journal starts on the disk, past the guest's image
@@ -25,107 +24,6 @@ echo "$l $h" | dd of=/dev/vda bs=4096 seek=$((32768+i)) count=1 oflag=direct con
 echo "$l $h"; p=$h; i=$((i+1)); sleep 0.05
 done | nc WITNESS PORT
 """
-
-
-reds = []
-
-
-@contextmanager
-def noted(what):
-    """A check that nothing after it depends on: if it fails, the test goes on, and
-    is red at its end."""
-    try:
-        yield
-    except Exception as e:
-        reds.append(what)
-        print(f"RED {what}: {e}", flush=True)
-
-
-# --- A tenant's objects and guests.
-
-def tenant(name):
-    """A Machine with a boot disk and an interface."""
-    apply({"apiVersion": "storage.ectobase.dev/v1alpha1", "kind": "Volume", "metadata": {"namespace": NS, "name": f"{name}-root"},
-           "spec": {"volumeClassRef": {"name": "ceph"}, "size": "1Gi", "source": {"image": {"reference": "registry.e2e:5000/e2e/guest:v1"}}}})
-    apply({"apiVersion": "compute.ectobase.dev/v1alpha1", "kind": "Machine", "metadata": {"namespace": NS, "name": name},
-           "spec": {"power": "On", "machineClassRef": {"name": "tiny"},
-                    "interfaces": [{"name": "net0", "attachment": {"className": "evpn", "ref": {"apiGroup": "evpn.ectobase.dev", "kind": "Network", "name": "net"}}}],
-                    "volumes": [{"name": "root", "volumeRef": {"name": f"{name}-root"}}]}})
-
-
-def delete(name):
-    central(f"-n {NS} delete machines.compute.ectobase.dev {name} --timeout=300s", timeout=310)
-    central(f"-n {NS} delete volumes.storage.ectobase.dev {name}-root --timeout=300s", timeout=310)
-
-
-def machine(name):
-    return get(f"-n {NS} machines.compute.ectobase.dev {name}")
-
-
-def run_of(name):
-    """The present run of the Machine: its epoch and its MachineInstance. Central has
-    one MachineInstance, the assignment; the runs are the cell's own, at the epoch
-    that the cell has on record."""
-    epoch = machine(name).get("status", {}).get("epoch", 0)
-    assignment = get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True) or {}
-    epoch = assignment.get("status", {}).get("execution", {}).get("epoch", 0)
-    return epoch, get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True)
-
-
-def standing(name):
-    """What there may be only one of at a time: in central the assignments whose end
-    is not decided, and in the cell the runs that have a host and are to stay."""
-    def of(cell):
-        return [o for o in items(f"-n {NS} machineinstances.runtime.ectobase.dev", cell)
-                if o["metadata"]["name"].startswith(f"{name}.e") and not o["metadata"].get("deletionTimestamp")]
-    ranges = [o["metadata"]["name"] for o in of(False) if o["spec"]["role"] == "Assignment"
-              and o.get("status", {}).get("delegation", {}).get("phase") not in ("Revoking", "Revoked")]
-    runs = [o["metadata"]["name"] for o in of(True) if o["spec"].get("assignmentRef") and o["spec"].get("hostRef")]
-    return ranges, runs
-
-
-def running(name, on, after=0, timeout=600):
-    """Wait for a run of the Machine later than epoch after; it must be on host on.
-    Returns its epoch. The run itself says that it runs: the Machine's state is the
-    last run's for a moment after its epoch went up. At no look may it have two
-    assignments, or two runs."""
-    two = []
-
-    def check():
-        two.extend(names for names in standing(name) if len(names) > 1)
-        s = machine(name).get("status", {})
-        epoch, run = run_of(name)
-        if epoch <= after or s.get("state") != "Running" or s.get("executionEpoch") != epoch:
-            return None
-        return (epoch, run) if run and run.get("status", {}).get("state") == "Running" else None
-    try:
-        epoch, run = wait(f"{name} to run after epoch {after}", timeout, check, every=0.5)
-    except Exception:
-        kinds = "machineinstances.runtime.ectobase.dev,volumeattachments.runtime.ectobase.dev,networkattachments.runtime.ectobase.dev"
-        why = {"machine": machine(name), "central": items(f"-n {NS} {kinds}"), "cell": items(f"-n {NS} {kinds}", cell=True), "hosts": items("hosts.runtime.ectobase.dev", cell=True)}
-        print(f"RESULT why {name} does not run: {json.dumps(why)}", flush=True)
-        raise
-    assert run["status"]["host"] == on, f"{name} runs on {run['status']['host']}, want {on}"
-    assert not two, f"{name} had two at a time: {two}"
-    return epoch
-
-
-def guest(name, script, timeout=60):
-    """A command's output on the serial console of the Machine's present run."""
-    epoch, run = run_of(name)
-    command = (f"PATH=$PATH:/usr/local/bin; e2e-console --id {run['metadata']['uid']} --machine-id {run['spec']['machineRef']['uid']}"
-               f" --epoch {epoch} --timeout {timeout}s -- {shlex.quote(script)}")
-    for _ in range(30):
-        rc, out = hosts[run["status"]["host"]].execute(command)
-        if rc != 254:  # nothing was typed yet
-            break
-        time.sleep(1)
-    assert rc == 0, f"{name}: {script!r} ended with {rc}: {out}"
-    return out.replace("\r", "").strip()
-
-
-def address(name):
-    return wait(f"{name}'s address", 60, lambda: guest(name, "ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1"))
 
 
 # --- One run of a Machine: what it holds on its host and at Ceph.
@@ -358,23 +256,20 @@ def list_left(when):
         print(f"RESULT left {when}, evpn's {kind}: {[o['metadata']['name'] for o in items(f'-A {kind}.evpn.ectobase.dev')]}", flush=True)
 
 
-def host_object(name):
-    return get(f"hosts.runtime.ectobase.dev {name}", cell=True)
-
-
 install()
 apply({"apiVersion": "evpn.ectobase.dev/v1alpha1", "kind": "Network", "metadata": {"namespace": NS, "name": "net"}, "spec": {"cidr": "10.20.0.0/24"}})
 
 # A host has room for two. The witness and another tenant's VM fill hostb, so that
 # vm-a runs on hosta, and has nowhere else to go until the other VM is deleted.
 with subtest("vm-a on hosta, the witness and another VM on hostb"):
-    apply_drain = f"kubectl --kubeconfig={CELL_ADMIN} patch hosts.runtime.ectobase.dev hosta --type=merge -p "
-    control.succeed(apply_drain + "'{\"spec\":{\"drain\":true}}'")
+    drain("hosta", True)
+    drained("hosta", True)
     for name in ["witness", "other"]:
         tenant(name)
     for name in ["witness", "other"]:
         running(name, "hostb")
-    control.succeed(apply_drain + "'{\"spec\":{\"drain\":false}}'")
+    drain("hosta", False)
+    drained("hosta", False)
     tenant("vm-a")
     running("vm-a", "hosta")
     assert condition(machine("vm-a"), "DelegationReady")["status"] == "True", machine("vm-a")["status"]
@@ -438,14 +333,6 @@ def last_run_is_whole():
     witness_ran_on()
 
 
-def crash(name):
-    """Pull the host's plug. What it had not synced is gone."""
-    generation = host_object(name)["status"]["hostGeneration"]["name"]
-    at = time.monotonic()
-    hosts[name].crash()
-    return at, generation
-
-
 def moves(how):
     """hosta crashes and stays away until it counts as lost; the VM under test moves
     to hostb. Returns the host generation that is over."""
@@ -458,15 +345,7 @@ def moves(how):
 
 def comes_back(how, generation):
     """hosta is turned on again. It returns by itself and starts nothing old."""
-    started = time.monotonic()
-    hosta.start()
-
-    def returned():
-        h = host_object("hosta")
-        return h if condition(h, "Lost")["status"] == "False" and condition(h, "Ready")["status"] == "True" else None
-    h = wait("hosta to return", 600, returned)
-    assert condition(h, "Lost")["reason"] == "HostReturned" and h["status"]["hostGeneration"]["name"] != generation, h["status"]
-    print(f"RESULT {how}: hosta returned {time.monotonic() - started:.0f} s after its start", flush=True)
+    turn_on("hosta", generation, how)
     host_holds("hosta", [])
 
 

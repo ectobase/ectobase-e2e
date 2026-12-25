@@ -61,7 +61,7 @@ done
 # slash in it is escaped for openssl.
 p=$dir/providers
 ca "$p" providers-ca
-for n in 'ceph=volumepool\/ceph-a' 'evpn=evpn.ectobase.dev'; do
+for n in 'ceph=volumepool\/ceph-a' 'local-ephemeral=volumepool\/local-ephemeral' 'evpn=evpn.ectobase.dev'; do
   issue "$p" "$p/${n%%=*}" "/O=ectobase:cell-providers/CN=system:provider:${n#*=}" clientAuth
   mkdir -p "$p/mount/${n%%=*}"
   cp "$p/${n%%=*}.crt" "$p/mount/${n%%=*}/tls.crt"

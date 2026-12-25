@@ -1,11 +1,12 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The reboot test's machines: hosts that crash and boot again, which kind's
-# containers cannot do. "control" runs Ceph, central (a kube-apiserver with
-# core's apiserver, its controllers and the providers' central parts) and the
-# control plane of one cell; "hosta" and "hostb" run what a host runs: the
-# computelet, provider-ceph's volumeplugin, cloud-hypervisor and the evpn agent.
+# The machines of the tests in VMs (README.md), and the test name with its script: hosts
+# that crash and boot again, and have disks of their own, which kind's containers cannot
+# do. "control" runs Ceph, central (a kube-apiserver with core's apiserver, its
+# controllers and the providers' central parts) and the control plane of one cell; "hosta"
+# and "hostb" run what a host runs: the computelet, the volumeplugins of provider-ceph and
+# of provider-local-ephemeral, cloud-hypervisor and the evpn agent.
 # The binaries, the charts and the values are the kind suite's, at the pins.
 #
 # What stands in for something else: systemd units for the pods (their command
@@ -16,15 +17,17 @@
 # The developer's machine needs /dev/kvm only: the VMs are the user's processes,
 # and nested KVM runs the guests. make test-vm runs the driver outside the Nix
 # sandbox, where the script can copy bin/e2e-console into the hosts.
-{ pkgs, charts, core, ceph, ch, evpn, guest, cephTest }:
+{ pkgs, charts, core, ceph, ch, evpn, localEphemeral, guest, cephTest, name, script }:
 let
   lib = pkgs.lib;
   # runNixOSTest's addresses: 192.168.1.<n> in the order of the names.
   control = "192.168.1.1";
   hosts = { hosta = "192.168.1.2"; hostb = "192.168.1.3"; };
+  # The local ephemeral disks, on a file system of their own.
+  ephemeralDisks = "/var/lib/ectobase/local-ephemeral";
   chart = import ./charts.nix {
-    inherit pkgs charts control hosts;
-    binaries = lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "ectobase-" n && n != "ectobase-ch-host-bundle") (core // ceph // ch // evpn));
+    inherit pkgs charts control hosts ephemeralDisks;
+    binaries = lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "ectobase-" n && n != "ectobase-ch-host-bundle") (core // ceph // ch // evpn // localEphemeral));
   };
   tool = name: runtimeInputs: file: pkgs.writeShellApplication { inherit name runtimeInputs; text = builtins.readFile file; };
 
@@ -73,7 +76,7 @@ let
       environment.variables.KUBECONFIG = "${kube}/admin.kubeconfig";
       systemd.tmpfiles.rules = [
         "d /srv/sa 0700" "d /run/ectobase 0755" "d /var/lib/ectobase-ceph 0700" "d /var/lib/registry 0755"
-        "d /etc/ectobase/known-cells 0755" "d /etc/ectobase/central-trust 0755"
+        "d /run/ectobase-local-ephemeral 0755" "d /etc/ectobase/known-cells 0755" "d /etc/ectobase/central-trust 0755"
         "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
       ];
       environment.etc."vmtest".source = chart;
@@ -134,6 +137,8 @@ let
         ceph-register = pod "ceph-ceph-register-ceph-a-register" { sa = "ceph-register"; once = true; };
         evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; mounts = servesCells "evpn"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
         ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; mounts = servesCells "ceph"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
+        local-ephemeral-register = pod "local-ephemeral-local-ephemeral-register-register" { sa = "local-ephemeral-register"; once = true; };
+        local-ephemeral-volumeprovider = pod "local-ephemeral-local-ephemeral-volumeprovider-volumeprovider" { sa = "local-ephemeral-volumeprovider"; mounts = servesCells "local-ephemeral"; };
 
         etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
@@ -159,6 +164,9 @@ let
       imports = [ common ];
       virtualisation.memorySize = 1536;
       virtualisation.diskSize = 3072;
+      # Clones need XFS or btrfs. It is made at the first boot, in here.
+      virtualisation.emptyDiskImages = [ 2048 ];
+      virtualisation.fileSystems.${ephemeralDisks} = { device = "/dev/vdb"; fsType = "xfs"; autoFormat = true; };
       # Nested KVM for cloud-hypervisor; krbd; what the evpn agent uses.
       boot.kernelModules = [ "kvm-amd" "kvm-intel" "rbd" "dm_mod" "vxlan" "bridge" "tun" "sch_ingress" "cls_bpf" "act_gact" "nf_tables" "nft_ct" "nft_meta_bridge" ];
       networking.dhcpcd.denyInterfaces = [ "ecto*" "br-*" "vx-*" ];
@@ -177,6 +185,10 @@ let
           path = with pkgs; [ kmod lvm2 util-linux ];
           serviceConfig = { ExecStart = start "ceph-ceph-volumeplugin-${name}-volumeplugin"; KillMode = "process"; };
         };
+        local-ephemeral-volumeplugin = daemon {
+          path = with pkgs; [ qemu-utils util-linux ];
+          serviceConfig.ExecStart = start "local-ephemeral-local-ephemeral-volumeplugin-volumeplugin";
+        };
         machineruntime = daemon {
           environment.HOST_IP = hosts.${name};
           path = with pkgs; [ dosfstools mtools ];
@@ -189,9 +201,9 @@ let
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "ectobase-reboot";
+  name = "ectobase-${name}";
   nodes = { control = controlNode; } // lib.mapAttrs (name: _: hostNode name) hosts;
-  testScript = builtins.readFile ./setup.py + "\n" + builtins.readFile ./reboot.py;
+  testScript = builtins.readFile ./setup.py + "\n" + builtins.readFile script;
   passthru.charts = chart;
   # Script helpers that lint cannot see across the two files.
   skipTypeCheck = true;

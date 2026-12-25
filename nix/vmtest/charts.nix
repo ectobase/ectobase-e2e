@@ -9,7 +9,7 @@
 #   objects/<release>.yaml   everything else for central's API, without Secrets
 #   config/<ConfigMap>       the cell's kubeconfig
 #   secret/<Secret>/<key>    the certificates that the charts issue
-{ pkgs, charts, binaries, control, hosts }:
+{ pkgs, charts, binaries, control, hosts, ephemeralDisks }:
 let
   lib = pkgs.lib;
   json = name: value: pkgs.writeText name (builtins.toJSON value);
@@ -40,7 +40,11 @@ let
     image.tag = "vmtest";
     volumeplugin = { nodeSelector = nowhere; hosts = onHosts; };
   };
-  ch = json "ch.json" { image.tag = "vmtest"; machineruntime = { nodeSelector = nowhere; hosts = onHosts; }; };
+  ch = json "ch.json" {
+    image.tag = "vmtest";
+    machineruntime = { nodeSelector = nowhere; hosts = onHosts; flags.vm-writable-paths = "${ephemeralDisks}/disks"; };
+  };
+  localEphemeral = json "local-ephemeral.json" { image.tag = "vmtest"; volumeplugin.flags.dir = ephemeralDisks; };
   evpn = json "evpn.json" {
     image.tag = "vmtest";
     controller.flags.rr = [ control ];
@@ -78,6 +82,7 @@ pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kube
   render central ectobase ectobase-system ectobase -f $values/ectobase-central.yaml -f ${central}
   render cell ectobase ectobase-cell-a ectobase -f $values/ectobase-cell.yaml -f ${cell}
   render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f ${ceph}
+  render local-ephemeral local-ephemeral ectobase-system local-ephemeral -f $values/local-ephemeral.yaml -f ${localEphemeral}
   render ch ch ectobase-cell-a ch -f $values/ch.yaml -f ${ch}
   render evpn evpn ectobase-evpn-system evpn -f $values/evpn.yaml -f ${evpn}
   # What the image's entrypoint names: the bundle that install-host unpacked.
