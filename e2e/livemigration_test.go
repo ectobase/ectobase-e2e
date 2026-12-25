@@ -50,6 +50,7 @@ func TestLiveMigration(t *testing.T) {
 	runScenarios(t, []scenario{
 		{"LiveMigration", testLiveMigration},
 		{"LiveMigrationHeldSource", testHeldSource},
+		{"LiveMigrationBetweenCells", testLiveBetweenCells},
 		{"Cleanup", func(t *testing.T) { cleanup(t, vmL, vmP) }},
 	})
 }
@@ -143,13 +144,131 @@ func testLiveMigrationRefused(t *testing.T) {
 func testLiveMigration(t *testing.T) {
 	apply(t, networkYAML())
 	apply(t, volumeYAML(vmL)+"---\n"+volumeYAML(vmP))
-	vol := waitVolume(t, vmL+"-root")
+	waitVolume(t, vmL+"-root")
 	waitVolume(t, vmP+"-root")
 	apply(t, pinnedMachineYAML(vmL, harness.CellA.Name)+"---\n"+pinnedMachineYAML(vmP, harness.CellB.Name))
 	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, "cell-a")...))
 	waitMachine(t, vmP, 10*time.Minute, vmP+" to run on cell-b", running(cellHosts(t, "cell-b")...))
+	to := otherCellAHost(t, m.Status.Host)
+	withinCell = movesLive(t, m, to, "live-migration", func() { requestMigration(t, vmL, m.Status.Epoch, "Live", to, "") })
+}
+
+// withinCell is what testLiveMigration recorded, for testLiveBetweenCells to compare.
+var withinCell *moveRecord
+
+// testLiveBetweenCells is testLiveMigration from cell-a to cell-b, of a Machine that
+// central manages: all that holds there holds here. It runs last, as the held source
+// needs vm-l in cell-a. vm-p goes offline to cell-a's other host first, so that the
+// two are on different hosts before and after the move.
+//
+// Besides, nothing of vm-l stays in cell-a: no instance, grant or allocation in the
+// cell's API, and none of its attachments at evpn; and each cell can read only what
+// is its own (isolatedMigratedGrants).
+//
+// What is seen of both cells at once, and what is not, is in the record (Seen).
+func testLiveBetweenCells(t *testing.T) {
+	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, harness.CellA.Name)...))
+	from, to := m.Status.Host, cellHosts(t, harness.CellB.Name)[0]
+	p, old := machine(t, vmP), guest(t, vmP)
+	moveToCell(t, vmP, p.Status.Epoch, "Offline", harness.CellA, otherCellAHost(t, from))
+	waitMigrated(t, vmP, p.Status.Epoch, otherCellAHost(t, from))
+	instanceGone(t, to, old.ID, 5*time.Minute)
+	hostIsEmpty(t, to)
+
+	before := fmt.Sprintf("%s.e%d", vmL, m.Status.Epoch)
+	oldGrants := grantsOfInstance(t, before)
+	rec := movesLive(t, m, to, "live-migration-between-cells", func() { moveToCell(t, vmL, m.Status.Epoch, "Live", harness.CellB, "") })
+	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmL, rec.TargetEpoch))
+	nothingInCell(t, harness.CellA, m.Metadata.UID)
+	onlyAtEvpn(t, m.Metadata.UID, rec.TargetEpoch)
+	if w := withinCell; w != nil {
+		t.Logf("downtime %.3f s between the cells, %.3f s within cell-a; the peer's outage %.1f s and %.1f s; the whole move %.1f s and %.1f s",
+			rec.DowntimeSeconds, w.DowntimeSeconds, rec.OutageSeconds, w.OutageSeconds, rec.DurationSeconds, w.DurationSeconds)
+	}
+}
+
+// nothingInCell waits until c's API has nothing of Machine uid: no instance, no grant,
+// and no entry in a host's allocations.
+func nothingInCell(t *testing.T, c *harness.Cell, uid string) {
+	t.Helper()
+	eventually(t, 5*time.Minute, c.Name+" to have nothing of Machine "+uid, func() (bool, string, error) {
+		var left []string
+		for _, res := range []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment} {
+			out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", res, "-l", machineUIDLabel+"="+uid, "-o", "name")
+			if err != nil {
+				return false, "", err
+			}
+			left = append(left, strings.Fields(out)...)
+		}
+		var records harness.List[struct {
+			Metadata harness.Meta `json:"metadata"`
+			Spec     struct {
+				Entries []struct {
+					MachineUID string `json:"machineUID"`
+				} `json:"entries"`
+			} `json:"spec"`
+		}]
+		if err := env.CellGet(ctx, c, &records, harness.ResHostAllocation); err != nil {
+			return false, "", err
+		}
+		for _, r := range records.Items {
+			for _, e := range r.Spec.Entries {
+				if e.MachineUID == uid {
+					left = append(left, "an allocation on "+r.Metadata.Name)
+				}
+			}
+		}
+		return len(left) == 0, fmt.Sprint(left), nil
+	})
+}
+
+// onlyAtEvpn waits until the attachment of epoch is the only one of Machine uid that
+// evpn's record of its interface does not show as released, and fails if one was fenced.
+func onlyAtEvpn(t *testing.T, uid string, epoch int64) {
+	t.Helper()
+	eventually(t, time.Minute, fmt.Sprintf("evpn to have only epoch %d of Machine %s attached", epoch, uid), func() (bool, string, error) {
+		var l harness.List[struct {
+			Spec struct {
+				MachineID   string `json:"machineID"`
+				Attachments []struct {
+					Epoch    int64  `json:"epoch"`
+					Node     string `json:"node"`
+					Released bool   `json:"released"`
+					Fenced   bool   `json:"fenced"`
+				} `json:"attachments"`
+			} `json:"spec"`
+		}]
+		if err := env.Get(ctx, &l, "-A", harness.ResFabricSubject); err != nil {
+			return false, "", err
+		}
+		attached, wrong := 0, false
+		state := ""
+		for _, r := range l.Items {
+			if r.Spec.MachineID != uid {
+				continue
+			}
+			state += fmt.Sprintf("%+v", r.Spec.Attachments)
+			for _, a := range r.Spec.Attachments {
+				if a.Fenced {
+					t.Fatalf("evpn fenced an attachment of a live move: %+v", a)
+				}
+				if !a.Released {
+					attached++
+					wrong = wrong || a.Epoch != epoch
+				}
+			}
+		}
+		return attached == 1 && !wrong, state, nil
+	})
+}
+
+// movesLive moves m, which is vm-l and runs, to the host to, by calling request, and
+// fails unless all holds that testLiveMigration names. What it saw is recorded in
+// artifacts/record/<name>-<UTC time>.json, and returned.
+func movesLive(t *testing.T, m harness.Machine, to, name string, request func()) *moveRecord {
+	t.Helper()
+	vol := waitVolume(t, vmL+"-root")
 	from, epoch := m.Status.Host, m.Status.Epoch
-	to := otherCellAHost(t, from)
 	src, peer := guest(t, vmL), guest(t, vmP)
 	ip, mac := address(t, src)
 	address(t, peer)
@@ -165,16 +284,24 @@ func testLiveMigration(t *testing.T) {
 	startJournal(t, src)
 	run(t, peer, fmt.Sprintf("rm -f /tmp/live.ping; ping -i %.1f %s >/tmp/live.ping 2>&1 & echo $! >/tmp/live.pid", pingInterval.Seconds(), ip), time.Minute)
 
-	rec := &moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
-	t.Cleanup(func() { record(t, "live-migration-"+time.Now().UTC().Format("20060102T150405Z")+".json", rec) })
-	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt)
+	cells := []*harness.Cell{cellOf(t, from)}
+	if c := cellOf(t, to); c != cells[0] {
+		cells = append(cells, c)
+	}
+	rec := &moveRecord{From: from, To: to, FromCell: cells[0].Name, ToCell: cells[len(cells)-1].Name, Seen: seenAtOnce,
+		IP: ip, MAC: mac, BootID: boot, SourceEpoch: epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}
+	if len(cells) > 1 {
+		rec.within(withinCell)
+	}
+	t.Cleanup(func() { record(t, name+"-"+time.Now().UTC().Format("20060102T150405Z")+".json", rec) })
+	w := watchMove(t, m.Metadata.UID, vol.Metadata.UID, src.ID, oldAtt, cells...)
 	t.Cleanup(func() { w.finish(rec) }) // before the record's cleanup
 	time.Sleep(3 * time.Second)
 
 	before := osdMapNow(t)
 	requested := guestClock(t, src)
 	rec.RequestedAt = time.Now()
-	requestMigration(t, vmL, epoch, "Live", to, "")
+	request()
 	r := waitMigrated(t, vmL, epoch, to)
 	dst := guest(t, vmL)
 	rec.TargetEpoch = r.Status.Epoch
@@ -228,6 +355,7 @@ func testLiveMigration(t *testing.T) {
 		"relay target":        relayLog(t, to, dst.ID),
 	}
 	rec.checkAttempt(t, r, src.ID, dst.ID)
+	return rec
 }
 
 // supportsLive fails unless each grant of Machine name at epoch can be held
@@ -324,6 +452,8 @@ var endpointToken = regexp.MustCompile(`(ch-migrate://[^/\s"]+/)[^\s",}]+`)
 // moveRecord is artifacts/record/live-migration-<time>.json.
 type moveRecord struct {
 	From, To                           string
+	FromCell, ToCell                   string `json:",omitempty"`
+	Seen                               string `json:",omitempty"`
 	IP, MAC, BootID                    string
 	SourceEpoch, TargetEpoch           int64
 	AttemptID                          string
@@ -339,8 +469,11 @@ type moveRecord struct {
 	// ran and the target's first; DowntimeSeconds is between them.
 	SourceStoppedAt, TargetStartedAt time.Time
 	DowntimeSeconds                  float64
-	SourceRan, TargetRan             []harness.Span
-	SourceSamples, TargetSamples     int
+	// WithinCell is, of a move between cells, the same VM's move within a cell just
+	// before, to compare.
+	WithinCell                   *moveTimes `json:",omitempty"`
+	SourceRan, TargetRan         []harness.Span
+	SourceSamples, TargetSamples int
 	// LongestSampleGapSeconds is the longest time in which neither VMM was
 	// looked at.
 	LongestSampleGapSeconds float64
@@ -372,6 +505,23 @@ type moveRecord struct {
 	Events []moveEvent
 	Logs   map[string][]string
 }
+
+// moveTimes are the times of a move that a person compares first.
+type moveTimes struct{ DurationSeconds, DowntimeSeconds, OutageSeconds, SlowestPingMS float64 }
+
+// within puts the times of w, if any, beside r's.
+func (r *moveRecord) within(w *moveRecord) {
+	if w != nil {
+		r.WithinCell = &moveTimes{w.DurationSeconds, w.DowntimeSeconds, w.OutageSeconds, w.SlowestPingMS}
+	}
+}
+
+// seenAtOnce says, in a record, which of its observations have one clock and one look
+// for the source and the target, whatever cells they are in, and which have not.
+const seenAtOnce = "All hosts are nodes on one machine. SourceRan/TargetRan, Mappings/Writable and SourceDevice are samples of that machine's /proc and /sys, " +
+	"which show the hosts of both cells; a pass looks at the source first and then at the target, every 10 ms or later (LongestSampleGapSeconds). " +
+	"LockOwners and Watchers are Ceph's own answers. Events come from a watch of central and one of each cell's API: " +
+	"their times are those of arrival, so they do not show the order of what happened in two of them."
 
 // pings reads the peer's ping: its summary and harness.PingGapsScript's line.
 func (r *moveRecord) pings(t *testing.T, out string) {
@@ -496,7 +646,7 @@ func (r *moveRecord) checkWriters(t *testing.T) {
 	}
 }
 
-// checkAttempt fails unless what central and cell-a showed is one live
+// checkAttempt fails unless what central and the cells showed is one live
 // attempt that succeeded, and the source's host and the volumeprovider say that
 // the source let go.
 func (r *moveRecord) checkAttempt(t *testing.T, m harness.Machine, srcUID, dstUID string) {
@@ -608,7 +758,7 @@ type volumeHandover struct {
 }
 
 // moveEvent is a state of one object, as a watch in Scope (central or
-// cell-a) brought it.
+// a cell) brought it.
 type moveEvent struct {
 	At            time.Time
 	Scope         string
@@ -651,10 +801,10 @@ type moveWatch struct {
 //     process of its own;
 //   - as fast as the CLIs answer, the lock's owners and the watchers;
 //   - by watches, the Machine, its instances and grants, in central and in
-//     cell-a.
-func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string) *moveWatch {
+//     cells.
+func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string, cells ...*harness.Cell) *moveWatch {
 	t.Helper()
-	w := watchGuests(t, vmL, machineUID, srcUID)
+	w := watchGuests(t, vmL, machineUID, srcUID, cells...)
 	stop := w.ctx.Done()
 	w.disk.volume, w.disk.attachment = volume, oldAtt
 	w.disk.start(&w.wg, stop)
@@ -663,7 +813,7 @@ func watchMove(t *testing.T, machineUID, volume, srcUID, oldAtt string) *moveWat
 
 // watchGuests is the part of watchMove that costs the host next to nothing,
 // of the move of the Machine name: the vCPU samples and the watches.
-func watchGuests(t *testing.T, name, machineUID, srcUID string) *moveWatch {
+func watchGuests(t *testing.T, name, machineUID, srcUID string, cells ...*harness.Cell) *moveWatch {
 	t.Helper()
 	wctx, cancel := context.WithCancel(ctx)
 	w := &moveWatch{ctx: wctx, cancel: cancel, origin: time.Now(), disk: &diskWatch{}}
@@ -692,16 +842,15 @@ func watchGuests(t *testing.T, name, machineUID, srcUID string) *moveWatch {
 			w.target = append(w.target, harness.VCPUSample{At: time.Now(), NS: ns})
 		}
 	})
-	for _, s := range []struct {
-		cell       *harness.Cell
-		kubeconfig string
-		res        []string
-	}{
-		{central, env.Kubeconfig(), []string{harness.ResMachine, harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment}},
-		{harness.CellA, env.CellAdminKubeconfig(harness.CellA), []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment}},
-	} {
-		for _, res := range s.res {
-			args := []string{"--kubeconfig", s.kubeconfig, "-n", ns, "get", res, "--watch", "-o", "json"}
+	for _, cell := range append([]*harness.Cell{central}, cells...) {
+		kubeconfig, watched := env.Kubeconfig(), []string{harness.ResMachineInstance, harness.ResNetworkAttachment, harness.ResVolumeAttachment}
+		if cell == central {
+			watched = append(watched, harness.ResMachine)
+		} else {
+			kubeconfig = env.CellAdminKubeconfig(cell)
+		}
+		for _, res := range watched {
+			args := []string{"--kubeconfig", kubeconfig, "-n", ns, "get", res, "--watch", "-o", "json"}
 			if res == harness.ResMachine {
 				args = append(args, "--field-selector", "metadata.name="+name)
 			} else {
@@ -713,7 +862,7 @@ func watchGuests(t *testing.T, name, machineUID, srcUID string) *moveWatch {
 				err = cmd.Start()
 			}
 			if err != nil {
-				t.Fatalf("watching %s in %s: %v", res, s.cell, err)
+				t.Fatalf("watching %s in %s: %v", res, cell, err)
 			}
 			w.wg.Go(func() {
 				defer func() { _ = cmd.Wait() }()
@@ -721,11 +870,11 @@ func watchGuests(t *testing.T, name, machineUID, srcUID string) *moveWatch {
 					var o moveObject
 					if err := dec.Decode(&o); err != nil {
 						if wctx.Err() == nil {
-							t.Errorf("the watch of %s in %s ended: %v", res, s.cell, err)
+							t.Errorf("the watch of %s in %s ended: %v", res, cell, err)
 						}
 						return
 					}
-					w.see(s.cell.String(), srcUID, o)
+					w.see(cell.String(), srcUID, o)
 				}
 			})
 		}

@@ -213,7 +213,7 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	id := uint64(time.Now().UnixNano())
 	run(t, src, fmt.Sprintf("e2e-guest load %x %s %s", id, c.load, strings.Join(devices, " ")), time.Minute)
 	run(t, b.peer, "e2e-guest probe "+b.ip[c.machine], time.Minute)
-	w := watchGuests(t, c.machine, m.Metadata.UID, src.ID)
+	w := watchGuests(t, c.machine, m.Metadata.UID, src.ID, harness.CellA)
 	defer w.finish(&moveRecord{}) // when the run is given up
 	time.Sleep(benchLead)
 

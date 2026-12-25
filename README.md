@@ -250,6 +250,14 @@ The guest keeps its memory if cloud-hypervisor's provider reports durable writes
 and else starts anew from its disk; `durableWrites` in
 `artifacts/record/live-migration-held-source.json` says which it was.
 
+Last, the VM moves live from cell-a to cell-b, as central manages it
+(`testLiveBetweenCells`), with all the checks of the first move. Nothing of it may
+stay in cell-a or attached at evpn. Its downtime stands beside that of the move
+within the cell in `artifacts/record/live-migration-between-cells-<time>.json`. The
+record also says what was seen of both cells at once (`Seen`): the guests, the
+mappings and Ceph were, the APIs of the two cells were not. The live move of a Machine
+that is delegated to its cell is not covered.
+
 `TestLiveMigrationRefused` is the other side, for a kept default
 environment: an explicit `Live` is `Blocked` and nothing starts.
 

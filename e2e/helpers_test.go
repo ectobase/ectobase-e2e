@@ -262,6 +262,15 @@ func requestMigration(t *testing.T, name string, epoch int64, mode, host, cell s
 	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": ann}})
 }
 
+// moveToCell moves Machine name away from epoch to cell c, the only one that its
+// selector allows from then on, and there to host unless it is "". The selector
+// decides, and not the migrate-cell hint, which only says which cell to prefer.
+func moveToCell(t *testing.T, name string, epoch int64, mode string, c *harness.Cell, host string) {
+	t.Helper()
+	patch(t, name, map[string]any{"spec": map[string]any{"cellSelector": map[string]any{"matchLabels": map[string]any{harness.CellNameLabel: c.Name}}}})
+	requestMigration(t, name, epoch, mode, host, "")
+}
+
 func setPower(t *testing.T, name, power string) {
 	t.Helper()
 	patch(t, name, map[string]any{"spec": map[string]any{"power": power}})
