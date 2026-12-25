@@ -54,14 +54,14 @@ spec:
   deviceKinds: [TAP]
 ---
 # An interface on the hosts' own bridge (provider-bridge). The provider
-# cannot cut a lost host off, and the class accepts that.
+# cannot cut a lost host off, and hostFencing keeps its default, Required: a
+# Machine waits for its lost host.
 apiVersion: networking.ectobase.dev/v1alpha1
 kind: NetworkAttachmentClass
 metadata:
   name: bridge
 spec:
   plugin: bridge.ectobase.dev
-  hostFencing: NotRequired
   deviceKinds: [TAP]
 ---
 apiVersion: storage.ectobase.dev/v1alpha1

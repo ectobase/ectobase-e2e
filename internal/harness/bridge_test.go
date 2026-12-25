@@ -41,11 +41,11 @@ func TestBridges(t *testing.T) {
 }
 
 // The provider's values allow the bridge the harness makes, and the class
-// says that it needs no host fencing.
+// keeps hostFencing at its default, Required.
 func TestBridgeValues(t *testing.T) {
 	for file, want := range map[string]string{
 		"values/bridge.yaml":     "allowedBridges: [" + Bridge + "]",
-		"manifests/central.yaml": "  name: " + BridgeClass + "\nspec:\n  plugin: " + BridgePlugin + "\n  hostFencing: NotRequired\n",
+		"manifests/central.yaml": "  name: " + BridgeClass + "\nspec:\n  plugin: " + BridgePlugin + "\n  deviceKinds: [TAP]\n",
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", file))
 		if err != nil {

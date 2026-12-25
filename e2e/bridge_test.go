@@ -19,9 +19,6 @@ const (
 	lan = "lan"
 	// lanRef refers to it.
 	lanRef = "{apiGroup: bridge.ectobase.dev, kind: BridgeNetwork, name: " + lan + "}"
-	// fencedClass is a class of the bridge plugin that requires what the
-	// plugin cannot do: hostFencing keeps its default, Required.
-	fencedClass = "bridge-fenced"
 )
 
 func bridgeNetworkYAML() string {
@@ -35,32 +32,20 @@ spec:
 `, ns, lan, harness.Bridge)
 }
 
-func fencedClassYAML() string {
-	return fmt.Sprintf(`apiVersion: networking.ectobase.dev/v1alpha1
-kind: NetworkAttachmentClass
-metadata:
-  name: %s
-spec:
-  plugin: %s
-  deviceKinds: [TAP]
-`, fencedClass, harness.BridgePlugin)
-}
-
 // testBridgeNetwork (M4 plan §6), a second network provider beside evpn:
 //   - a Machine whose one interface is on the host's bridge boots, gets
 //     its address from the DHCP server on that bridge (harness.CreateBridges)
 //     and pings the bridge;
 //   - a Machine with an evpn and a bridge interface uses both: vm-a over
 //     the overlay, the bridge on the other;
-//   - deleting them takes their taps off the hosts;
-//   - a class that requires host fencing, which the bridge provider does
-//     not have, gets no grant: the Machine says
-//     NetworkReady=False/HostFencingUnavailable.
+//   - deleting them takes their taps off the hosts.
+//
+// The class requires host fencing (the default), which this provider does not
+// have. That keeps nothing from starting: only a Machine whose host is lost waits.
 func testBridgeNetwork(t *testing.T) {
-	const one, dual, refused = "br-one", "br-dual", "br-fenced"
-	apply(t, bridgeNetworkYAML()+"---\n"+fencedClassYAML()+"---\n"+volumeYAML(one)+"---\n"+volumeYAML(dual))
+	const one, dual = "br-one", "br-dual"
+	apply(t, bridgeNetworkYAML()+"---\n"+volumeYAML(one)+"---\n"+volumeYAML(dual))
 	bridge := nic{harness.BridgeClass, lanRef}
-	apply(t, machineManifest(refused, "", false, nic{fencedClass, lanRef}))
 	waitVolume(t, one+"-root")
 	waitVolume(t, dual+"-root")
 	apply(t, machineManifest(one, "", true, bridge)+"---\n"+
@@ -115,18 +100,7 @@ func testBridgeNetwork(t *testing.T) {
 		}
 	}
 
-	// The refusal, made before the others ran.
-	r := waitMachine(t, refused, time.Minute, refused+" to be refused for want of host fencing", func(m harness.Machine) (bool, error) {
-		c := harness.ConditionOf(m.Status.Conditions, "NetworkReady")
-		return c != nil && c.Status == "False" && c.Reason == "HostFencingUnavailable" && strings.Contains(c.Message, harness.BridgePlugin), nil
-	})
-	if got := strings.TrimSpace(kubectl(t, "-n", ns, "get", harness.ResNetworkAttachment, "-l", machineUIDLabel+"="+r.Metadata.UID, "-o", "name")); got != "" {
-		t.Errorf("%s has the grants %s; a class that needs host fencing gets none on %s", refused, got, harness.BridgePlugin)
-	}
-	notPlaced(t, refused)
-
-	deleteMachines(t, one, dual, refused)
-	kubectl(t, "delete", "networkattachmentclasses.networking.ectobase.dev", fencedClass)
+	deleteMachines(t, one, dual)
 	kubectl(t, "-n", ns, "delete", harness.ResVolume, one+"-root", dual+"-root", "--wait=false")
 	kubectl(t, "-n", ns, "delete", harness.ResBridgeNetwork, lan, "--timeout=1m")
 	volumeGone(t, one+"-root")

@@ -84,9 +84,9 @@ The scenarios run in order on one environment (`TestE2E` in
    lock owners or epochs watching it;
 7. BridgeNetwork: a Machine on the host's bridge gets a DHCP address there
    and reaches the bridge; one with an evpn and a bridge interface uses
-   both; their taps go with them. A class that requires host fencing gets
-   no grant from the bridge provider, which has none
-   (`HostFencingUnavailable`);
+   both; their taps go with them. The class requires host fencing, which the
+   bridge provider does not have. So a Machine would wait for its lost host
+   (`HostFencingUnavailable`); the scenario loses none;
 8. ProviderIndependence: an outage of one provider blocks exactly the
    fresh Machines that need it. Ceph cut off its volumeprovider, the evpn
    agents gone from the hosts, each against four Machines (diskless without
