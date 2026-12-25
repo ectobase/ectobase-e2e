@@ -118,7 +118,9 @@ VM. The developer's own file systems do not matter.
 ### What it does not show
 
 - **The container images of the provider, and what its pods mount.** The containers' command
-  lines run as systemd units here.
+  lines run as systemd units here. `make test-kind-ephemeral` shows the volumeplugin's. It
+  needs a machine whose Docker storage is on btrfs or XFS, and stages one disk, without
+  ectobase. The volumeprovider's image and pod are in no test.
 - **A host without room.** The simulator has a scenario for that in core.
 - **What a lost host still does.** It is switched off here. One that is only cut off would run
   its VM on, with a disk that nobody else has.

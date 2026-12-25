@@ -494,6 +494,9 @@ branches.
 - `make test-vm` crashes and reboots a host under a VM, in NixOS VMs,
   and `make test-vm-ephemeral` tests VMs with a local ephemeral disk in the same ones
   ([nix/vmtest](nix/vmtest/README.md)).
+- `make test-kind-ephemeral` runs the volumeplugin of the local ephemeral disks as a pod
+  in a kind cluster of its own, and stages a disk. Docker's storage has to be on btrfs or
+  XFS (`hack/ephemeral-kind.sh`).
 
 The harness is `internal/harness`, the scenarios `e2e/` (build tag
 `e2e`), and the serial-console client `cmd/e2e-console`.

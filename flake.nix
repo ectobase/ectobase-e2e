@@ -62,6 +62,23 @@
           inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
           # The guest disk (nix/guest.nix): $out/disk.raw.
           guest = pkgs.callPackage ./nix/guest.nix { };
+          # What hack/ephemeral-kind.sh needs (make test-kind-ephemeral).
+          ephemeral-kind = pkgs.linkFarm "ectobase-e2e-ephemeral-kind" {
+            "volumeplugin.tar.gz" = localEphemeral.image-ectobase-local-ephemeral-volumeplugin;
+            "registry.tar.gz" = e2eImages.image-e2e-registry;
+            chart = "${provider-local-ephemeral}/deploy/helm/ectobase-provider-local-ephemeral";
+            proto = "${ectobase}/eri/proto";
+            # Static, as it runs in the kind node.
+            grpcurl = "${pkgs.grpcurl.overrideAttrs (o: { env = o.env // { CGO_ENABLED = "0"; }; })}/bin/grpcurl";
+            "disk.raw" = "${self.packages.${system}.guest}/disk.raw";
+            "disk.qcow2" = pkgs.runCommand "e2e-guest.qcow2" { nativeBuildInputs = [ pkgs.qemu-utils ]; } ''
+              qemu-img convert -f raw -O qcow2 ${self.packages.${system}.guest}/disk.raw $out
+            '';
+            env = pkgs.writeText "env" ''
+              PLUGIN_TAG=${localEphemeral.image-ectobase-local-ephemeral-volumeplugin.imageTag}
+              REGISTRY_IMAGE=localhost/ectobase-e2e/registry:${e2eImages.image-e2e-registry.imageTag}
+            '';
+          };
           # The charts, and core's script with which a cell joins central, from
           # the same revisions as the images.
           charts = pkgs.linkFarm "ectobase-e2e-charts" [

@@ -80,6 +80,10 @@ test-vm test-vm-ephemeral:
 	driver="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#checks.$$(uname -m)-linux.vm-$(VMTEST).driver)" && \
 		XDG_RUNTIME_DIR=$(VMTEST_DIR) ECTOBASE_VMTEST_BIN=$(CURDIR)/bin/vmtest "$$driver/bin/nixos-test-driver" -o $(VMTEST_DIR)
 
+.PHONY: test-kind-ephemeral
+test-kind-ephemeral: ## The local ephemeral disks' volumeplugin as a pod, in a kind cluster of its own (Docker's storage on btrfs or XFS)
+	kit="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#ephemeral-kind)" && hack/ephemeral-kind.sh "$$kit"
+
 .PHONY: e2e-preflight
 e2e-preflight: ## Check the host: tools, /dev/kvm, Docker, free disk, stale state
 	$(E2E_ENV_BUILD) && exec bin/e2e-env preflight
