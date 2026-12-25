@@ -11,8 +11,8 @@ The binaries, charts and values are the suite's, at the pins of `flake.lock`
 units run the containers' command lines (`charts.nix`), and openssl issues the
 certificates (`pki.sh`). `setup.py` installs, `reboot.py` is the test.
 
-As in the suite, the cell runs the Machines itself and recovers them: central gives each
-one assignment, and the test fails if it ever gives another.
+As in the suite, the cell runs the Machines itself and recovers them. Central
+gives one a new assignment only if the cell gave it back, as no healthy host there had room.
 
 ## What it shows
 
@@ -23,13 +23,18 @@ back. That is safe: a lost run stays out by its entry on Ceph's blocklist, which
 not run out (until 2106).
 
 1. **The host is back at once, three times.** The VM runs again on it, at the next
-   epoch. The test fails if the host was declared lost, as that is case 2.
+   epoch. The test fails if the host was declared lost, as that is case 2. The other host is
+   full, and this one counts only once its plugins are well again. So the cell may give the
+   VM back meanwhile, and then it starts with a new assignment. The `RESULT` lines say how
+   often that was.
 2. **The host stays away until it is declared lost.** The cell cuts the run off and
    starts the VM on the other host. Then the host comes back by itself, starts nothing
    old and takes a new VM at once. One of two hosts does not trip the mass-loss brake.
+   The other host has room, so a new assignment is a failure here.
 
 After every crash:
 
+- *One at a time.* At no look does the VM have two assignments, or two runs with a host.
 - *The data.* The VM writes a chain of records, each with the hash of the one
   before. Another VM is told of every record that Ceph acknowledged. All of them
   are on the image, read from Ceph itself, and nothing else is.

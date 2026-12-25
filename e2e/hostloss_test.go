@@ -256,29 +256,29 @@ func partitionCutsOnlyTheCell(t *testing.T, node string) {
 // cephMonitorPort is the Ceph monitor's msgr2 port.
 const cephMonitorPort = "3300"
 
-// fenceWatch keeps every state of the Fences in one API. A cell deletes its own Fence as
-// soon as the next run is there, so a look every few seconds could miss it.
-type fenceWatch struct {
+// stateWatch keeps every state of some objects in one API, for what is there too shortly
+// to be found by a look every few seconds.
+type stateWatch[T any] struct {
 	where string
 	mu    sync.Mutex
-	seen  []harness.Fence
+	seen  []T
 }
 
-// watchFences watches the Fences in cell c, or in central when c is nil, until the test
-// ends.
-func watchFences(t *testing.T, c *harness.Cell) *fenceWatch {
+// watchStates watches the tenant's objects that args name for kubectl get, in cell c or,
+// when c is nil, in central, until the test ends.
+func watchStates[T any](t *testing.T, c *harness.Cell, args ...string) *stateWatch[T] {
 	t.Helper()
-	w := &fenceWatch{where: c.String()}
+	w := &stateWatch[T]{where: c.String()}
 	wctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	wg.Go(func() {
 		for wctx.Err() == nil { // the server ends a watch after a while
-			_ = watchObjects(wctx, c, func(f harness.Fence) {
+			_ = watchObjects(wctx, c, func(o T) {
 				w.mu.Lock()
 				defer w.mu.Unlock()
-				w.seen = append(w.seen, f)
-			}, harness.ResFence)
+				w.seen = append(w.seen, o)
+			}, args...)
 			select {
 			case <-time.After(time.Second):
 			case <-wctx.Done():
@@ -288,24 +288,41 @@ func watchFences(t *testing.T, c *harness.Cell) *fenceWatch {
 	return w
 }
 
+// states are those seen until now.
+func (w *stateWatch[T]) states() []T {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.seen)
+}
+
+// fenceWatch keeps the states of the Fences in one API. A cell deletes its own Fence as
+// soon as the next run is there.
+type fenceWatch struct{ *stateWatch[harness.Fence] }
+
+// watchFences watches the Fences in cell c, or in central when c is nil, until the test
+// ends.
+func watchFences(t *testing.T, c *harness.Cell) fenceWatch {
+	t.Helper()
+	return fenceWatch{watchStates[harness.Fence](t, c, harness.ResFence)}
+}
+
 // wait waits until w saw the Fence name with reason and with ip among its host
 // addresses, naming both providers as enforcers (the network plugin evpn.ectobase.dev
 // and the VolumePool's volumeprovider), and Complete with both Enforced.
-func (w *fenceWatch) wait(t *testing.T, name, reason, ip string) {
+func (w fenceWatch) wait(t *testing.T, name, reason, ip string) {
 	t.Helper()
 	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s in %s (%s, %s) to be enforced", name, w.where, reason, ip), func() (bool, string, error) {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		ok := slices.ContainsFunc(w.seen, func(f harness.Fence) bool {
+		seen := w.states()
+		ok := slices.ContainsFunc(seen, func(f harness.Fence) bool {
 			return f.Metadata.Name == name && f.Spec.Reason == reason && slices.Contains(f.Spec.HostAddresses, ip) &&
 				slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
 				f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
 		})
 		var last harness.Fence
-		if len(w.seen) > 0 {
-			last = w.seen[len(w.seen)-1]
+		if len(seen) > 0 {
+			last = seen[len(seen)-1]
 		}
-		return ok, fmt.Sprintf("%d states, the last one of %s: spec %+v status %+v", len(w.seen), last.Metadata.Name, last.Spec, last.Status), nil
+		return ok, fmt.Sprintf("%d states, the last one of %s: spec %+v status %+v", len(seen), last.Metadata.Name, last.Spec, last.Status), nil
 	})
 }
 

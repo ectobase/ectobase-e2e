@@ -14,6 +14,7 @@ JOURNAL = 128 << 20  # where the journal starts on the disk, past the guest's im
 RECORD = 4096
 LENGTH = 64  # MiB: 16384 records, far more than a run writes here (about 13 a second)
 CRASHES = 3  # of case 1
+RANGE = 1001  # from one assignment to the next: its own epoch and the cell's 1000
 
 # The guest's writer: record i is "<i> <boot id> <hash of record i-1> <hash>",
 # written once with O_DIRECT and, once Ceph acknowledged it, told to the witness.
@@ -71,19 +72,27 @@ def run_of(name):
     return epoch, get(f"-n {NS} machineinstances.runtime.ectobase.dev {name}.e{epoch}", cell=True)
 
 
-def assigned_once(name):
-    """The Machine still has the cell's first assignment: central gave it no other, so
-    whatever recovered it was the cell."""
-    s = machine(name)["status"]
-    assert s["epoch"] == 1, f"central gave {name} a new assignment: {s}"
-    return s
+def standing(name):
+    """What there may be only one of at a time: in central the assignments whose end
+    is not decided, and in the cell the runs that have a host and are to stay."""
+    def of(cell):
+        return [o for o in items(f"-n {NS} machineinstances.runtime.ectobase.dev", cell)
+                if o["metadata"]["name"].startswith(f"{name}.e") and not o["metadata"].get("deletionTimestamp")]
+    ranges = [o["metadata"]["name"] for o in of(False) if o["spec"]["role"] == "Assignment"
+              and o.get("status", {}).get("delegation", {}).get("phase") not in ("Revoking", "Revoked")]
+    runs = [o["metadata"]["name"] for o in of(True) if o["spec"].get("assignmentRef") and o["spec"].get("hostRef")]
+    return ranges, runs
 
 
 def running(name, on, after=0, timeout=600):
     """Wait for a run of the Machine later than epoch after; it must be on host on.
     Returns its epoch. The run itself says that it runs: the Machine's state is the
-    last run's for a moment after its epoch went up."""
+    last run's for a moment after its epoch went up. At no look may it have two
+    assignments, or two runs."""
+    two = []
+
     def check():
+        two.extend(names for names in standing(name) if len(names) > 1)
         s = machine(name).get("status", {})
         epoch, run = run_of(name)
         if epoch <= after or s.get("state") != "Running" or s.get("executionEpoch") != epoch:
@@ -97,6 +106,7 @@ def running(name, on, after=0, timeout=600):
         print(f"RESULT why {name} does not run: {json.dumps(why)}", flush=True)
         raise
     assert run["status"]["host"] == on, f"{name} runs on {run['status']['host']}, want {on}"
+    assert not two, f"{name} had two at a time: {two}"
     return epoch
 
 
@@ -122,6 +132,7 @@ def address(name):
 
 class Run:
     def __init__(self, name):
+        self.assignment = machine(name)["status"]["epoch"]
         self.epoch, run = run_of(name)
         self.name, self.host, self.instance = name, run["status"]["host"], run["metadata"]["uid"]
         self.objects = f"{name}.e{self.epoch}"
@@ -296,6 +307,12 @@ def nothing_left(host, ended, fenced=()):
                 if any(n == r.objects or n.startswith(r.objects + ".") for r in ended)]
         fences = [o["metadata"]["name"] for o in items("-A fences.runtime.ectobase.dev", cell)]
         assert not left and not fences, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}"
+        # Nor of an epoch that the cell gave back, as no host took it.
+        name = ended[-1].name
+        if m := machine(name):
+            want = {f"{name}.e{m['status']['epoch']}"} | ({f"{name}.e{m['status']['executionEpoch']}"} if cell else set())
+            found = {o["metadata"]["name"] for o in items(f"-n {NS} machineinstances.runtime.ectobase.dev", cell) if o["metadata"]["name"].startswith(f"{name}.e")}
+            assert found == want, f"{'the cell' if cell else 'central'} has {found}, want {want}"
     kept = {r.user for r in ended} & {u["entity"] for u in users()}
     want = {r.user for r in fenced}
     assert kept == want, f"Ceph has the users {kept} of ended runs, want {want}"
@@ -362,6 +379,7 @@ with subtest("vm-a on hosta, the witness and another VM on hostb"):
     running("vm-a", "hosta")
     assert condition(machine("vm-a"), "DelegationReady")["status"] == "True", machine("vm-a")["status"]
     ip, witness_boot = address("vm-a"), guest("witness", "cat /proc/sys/kernel/random/boot_id")
+    witness_epoch = run_of("witness")[0]
     port, ended, now = 9000, [], Run("vm-a")
     boot = guest("vm-a", "cat /proc/sys/kernel/random/boot_id")
     start_journal("vm-a", "witness", port)
@@ -369,16 +387,26 @@ with subtest("vm-a on hosta, the witness and another VM on hostb"):
     assert blocked()[0] == set(), f"the blocklist has {blocked()[0]} before any crash"
 
 
-def recovered(on, crashed_at, how):
+def witness_ran_on():
+    """The other VM never stopped, and nobody gave it another run."""
+    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and run_of("witness")[0] == witness_epoch
+
+
+def recovered(on, crashed_at, how, given_back=False):
     """The VM under test runs again on host on, by itself, with all that the crashed
-    run was told is written; the crashed run's access is over. The new run writes on."""
+    run was told is written; the crashed run's access is over. The new run writes on.
+
+    The cell starts it at the next epoch. If no healthy host has room at that moment, it
+    gives the VM back, and central gives it a new assignment: that is right only where
+    the caller says so."""
     global port, now, boot
     old, old_boot = now, boot
     epoch = running(old.name, on, after=old.epoch)
     took = time.monotonic() - crashed_at
-    assert epoch == old.epoch + 1, f"{old.name} went from epoch {old.epoch} to {epoch}"
-    assigned_once(old.name)
     now, boot = Run(old.name), guest(old.name, "cat /proc/sys/kernel/random/boot_id")
+    rounds = (now.assignment - old.assignment) // RANGE
+    assert given_back or rounds == 0, f"central gave {old.name} a new assignment, at epoch {now.assignment}, although {on} had room"
+    assert epoch == (now.assignment if rounds else old.epoch) + 1, f"{old.name} went from epoch {old.epoch} to {epoch}, with the assignment {now.assignment}"
     assert boot != old_boot
     records = check_journal(old, "witness", port, old_boot)
     before = blocked_before(old, now)
@@ -394,8 +422,8 @@ def recovered(on, crashed_at, how):
     # The network: the same address, reached from a VM that never stopped.
     assert address(now.name) == ip
     wait(f"the witness to reach {now.name}", 60, lambda: guest("witness", f"ping -c 3 -W 2 {ip} >/dev/null && echo yes"))
-    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and assigned_once("witness")["executionEpoch"] == 2
-    print(f"RESULT {how}: {now.name} ran again {took:.0f} s after the crash, at epoch {now.epoch} on {on}; {records} records intact;"
+    witness_ran_on()
+    print(f"RESULT {how}: {now.name} ran again {took:.0f} s after the crash, at epoch {now.epoch} on {on}; the cell gave it back {rounds} times; {records} records intact;"
           f" the old client was blocked {before:.1f} s before the new run got its key; {len(ended)} blocks", flush=True)
     port += 1
     start_journal(now.name, "witness", port)
@@ -407,7 +435,7 @@ def last_run_is_whole():
     guest(now.name, "touch /tmp/stop; sleep 1")
     print(f"RESULT {now.name}'s last run wrote {check_journal(now, 'witness', port, boot)} records", flush=True)
     ended_for_good(ended, now)
-    assert guest("witness", "cat /proc/sys/kernel/random/boot_id") == witness_boot and assigned_once("witness")["executionEpoch"] == 2
+    witness_ran_on()
 
 
 def crash(name):
@@ -448,7 +476,8 @@ for i in range(1, CRASHES + 1):
         hosta.start()
         hosta.wait_for_unit("computelet.service")
         back = time.monotonic() - crashed
-        recovered("hosta", crashed, f"case 1, crash {i}")
+        # hostb is full, and hosta counts only once it and its plugins are well again.
+        recovered("hosta", crashed, f"case 1, crash {i}", given_back=True)
         h = host_object("hosta")
         assert h["status"]["hostGeneration"]["name"] != generation
         # What this case is about is a host that nobody gave up on: with a Lost

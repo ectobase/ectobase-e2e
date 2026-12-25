@@ -114,9 +114,9 @@ type Machine struct {
 }
 
 // MachineStatus is a Machine's status. Epoch is that of its assignment to a cell: it
-// changes when the Machine gets a new assignment, for a planned move or after the loss
-// of a cell. The epochs from there to DelegatedUpToEpoch are the cell's, and
-// ExecutionEpoch is the one of them that it runs, as it reported last.
+// changes when the Machine gets a new assignment, for a planned move, after the loss of a
+// cell, or as its cell gave it back. The epochs from there to DelegatedUpToEpoch are the
+// cell's, and ExecutionEpoch is the one of them that it runs, as it reported last.
 type MachineStatus struct {
 	State              string           `json:"state"`
 	Host               string           `json:"host"`

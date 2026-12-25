@@ -95,8 +95,9 @@ The scenarios run in order on one environment (`TestE2E` in
 8. ProviderIndependence: an outage of one provider blocks exactly the
    fresh Machines that need it. Ceph cut off its volumeprovider, the evpn
    agents gone from the hosts, each against two Machines (with a Ceph volume, and
-   with that and an evpn interface); then the
-   volumeprovider scaled to 0, and one host without its volumeplugin. The
+   with that and an evpn interface); then the volumeprovider scaled to 0, and
+   cell-b's one host without its volumeplugin: cell-b gives a Machine that may run
+   only there back, and it stays with central until that host is well. The
    running VMs notice nothing, and every blocked Machine runs once the
    provider is back, with nobody touching it;
 9. CentralLoss: central is down as a whole for five minutes (its external
@@ -145,12 +146,13 @@ heartbeat. That stops nothing in the cell: only a confirmed loss fences what it 
 Central has one MachineInstance of a Machine, the assignment `<name>.e<status.epoch>`,
 with grants that hold no credential. The run is in the cell alone:
 `<name>.e<status.executionEpoch>`, with grants of its own. Central writes
-`status.epoch` anew only for a planned move or after the loss of a cell, and
-`status.responsible` names the cell.
+`status.epoch` anew only for a planned move, after the loss of a cell, or if the cell
+gave the Machine back. `status.responsible` names the cell.
 
 | What happens | Who acts | What changes |
 |---|---|---|
 | a VM ends, or its host is lost or drained | the cell | the next execution epoch; a Fence in the cell if the host was lost, until the next run is there |
+| a VM is to start, and no healthy host of the cell takes it | the cell gives it back, central places it | a new assignment, in another cell if one fits; no Fence |
 | `migrate` or `reschedule` | central | a new assignment, in another cell or in the same one |
 | a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, and a new assignment |
 

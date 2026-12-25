@@ -66,10 +66,12 @@ type independenceRecord struct {
 // offers the plugin, and central places nothing that needs it (Unschedulable). Between
 // the two the volumeprovider is scaled to 0: its reports go stale with its Lease, and a
 // Machine that needs it is blocked (NoProvider). During the EVPN outage cell-b's host
-// also loses its Ceph volumeplugin, for a Machine that selects cell-b only: central
-// gives it to the cell (Ceph itself serves), and there no host fits
-// (HostScheduled=False/NoFit). The table's Machines select cell-a, so that this
-// concerns none of them.
+// also loses its Ceph volumeplugin, for a Machine that selects cell-b only. Only healthy
+// hosts count for a place, and central does not see that a volumeplugin fails: it gives
+// the Machine to cell-b, where no host fits (NoFit), and cell-b gives it back. From then on
+// central has it and asks cell-b again after a wait (BackingOff), as no other cell is
+// allowed (waitGivenBack). The table's Machines select cell-a, so that this concerns none
+// of them.
 //
 // After each end of an outage every blocked Machine runs, with nobody
 // doing anything to it. vm-a and vm-b, on both cell-a hosts, run on
@@ -173,20 +175,20 @@ func testProviderIndependence(t *testing.T) {
 			fmt.Sprintf("cell-a %+v, cell-b %+v, %s %+v", a.Status.NetworkProfiles, b.Status.NetworkProfiles, hostB, h.Status.VolumePlugins), nil
 	})
 	evpnOut.apply(t)
+	inB := watchStates[moveObject](t, harness.CellB, harness.ResMachineInstance)
 	apply(t, machineManifest(noFit, harness.CellB.Name))
 	waitMachine(t, evpnOut.ceph, 5*time.Minute, evpnOut.ceph+" to run without evpn", running(cellHosts(t, "cell-a")...))
 	rec.Blocked[evpnOut.both] = []string{waitUnplaced(t, evpnOut.both, harness.NetworkPlugin)}
-	waitMachine(t, noFit, 3*time.Minute, noFit+" to fit no host for want of a volumeplugin", func(m harness.Machine) (bool, error) {
-		c := harness.ConditionOf(m.Status.Conditions, "HostScheduled")
-		return c != nil && c.Status == "False" && c.Reason == "NoFit" && strings.Contains(c.Message, harness.VolumeDriver), nil
-	})
-	rec.Blocked[noFit] = falseConditions(t, noFit)
+	rec.Blocked[noFit] = waitGivenBack(t, noFit, inB, harness.VolumeDriver)
+	time.Sleep(staysBlocked)
 	notPlaced(t, evpnOut.both, noFit)
+	neverPlaced(t, noFit, inB)
 	w.check(t, "while the hosts had no evpn agent")
 	since = time.Now()
 	agents()
 	waitRunning(t, "after the agents' return", evpnOut.both, noFit)
 	rec.RestoredSeconds["agents"] = time.Since(since).Seconds()
+	isDelegatedTo(t, noFit, harness.CellB)
 	g := guest(t, evpnOut.both)
 	address(t, g)
 	ping(t, g, s.ipA)
@@ -329,6 +331,45 @@ func waitPoolOut(t *testing.T, name, reason string) []string {
 		}), nil
 	})
 	return append(falseConditions(t, name), grantConditions(t, name)...)
+}
+
+// waitGivenBack waits until central has Machine name again, as its cell gave it back
+// (NoRoom), and waits before it asks for a place once more (BackingOff). That comes
+// with the third refusal: central begins the first new round of the cells at once. runs are
+// the states of the cell's instances: one of the Machine's must have said that no host fits,
+// naming why. It returns that and what the Machine says then.
+func waitGivenBack(t *testing.T, name string, runs *stateWatch[moveObject], why string) []string {
+	t.Helper()
+	waitMachine(t, name, 3*time.Minute, name+" to be given back by "+runs.where+", and to wait in central", func(m harness.Machine) (bool, error) {
+		c := harness.ConditionOf(m.Status.Conditions, "Recovery")
+		return c != nil && c.Status == "False" && c.Reason == "BackingOff" && strings.Contains(c.Message, "NoRoom") &&
+			m.Status.Responsible.String() == "central", nil
+	})
+	var said []string
+	for _, x := range runs.states() {
+		c := harness.ConditionOf(x.Status.Conditions, "HostScheduled")
+		if strings.HasPrefix(x.Metadata.Name, name+".e") && c != nil && c.Status == "False" && c.Reason == "NoFit" && strings.Contains(c.Message, why) {
+			said = append(said, fmt.Sprintf("%s's %s HostScheduled=False/NoFit: %s", runs.where, x.Metadata.Name, c.Message))
+		}
+	}
+	if said = slices.Compact(said); len(said) == 0 {
+		t.Errorf("%s gave %s back, and none of its instances said NoFit for %s", runs.where, name, why)
+	}
+	return append(said, falseConditions(t, name)...)
+}
+
+// neverPlaced fails if any instance of Machine name had a host, by the states runs, or if
+// it has a Fence: nothing of it ran, so there is nothing to cut off.
+func neverPlaced(t *testing.T, name string, runs *stateWatch[moveObject]) {
+	t.Helper()
+	for _, x := range runs.states() {
+		if strings.HasPrefix(x.Metadata.Name, name+".e") && x.Status.Host != "" {
+			t.Errorf("%s's %s had the host %s; it must have none", runs.where, x.Metadata.Name, x.Status.Host)
+		}
+	}
+	if fs := fencesOf(t, name); len(fs) != 0 {
+		t.Errorf("%s has the Fences %v, and nothing of it ran", name, fs)
+	}
 }
 
 // notPlaced fails for each Machine that has a host or runs.
