@@ -7,6 +7,7 @@
 # tenant's objects, crashes hosts and turns them on, and reads.
 import base64
 import hashlib
+from contextlib import contextmanager
 from datetime import datetime
 
 JOURNAL = 128 << 20  # where the journal starts on the disk, past the guest's image
@@ -22,6 +23,20 @@ echo "$l $h" | dd of=/dev/vda bs=4096 seek=$((32768+i)) count=1 oflag=direct con
 echo "$l $h"; p=$h; i=$((i+1)); sleep 0.05
 done | nc WITNESS PORT
 """
+
+
+reds = []
+
+
+@contextmanager
+def noted(what):
+    """A check that nothing after it depends on: if it fails, the test goes on, and
+    is red at its end."""
+    try:
+        yield
+    except Exception as e:
+        reds.append(what)
+        print(f"RED {what}: {e}", flush=True)
 
 
 # --- A tenant's objects and guests.
@@ -437,26 +452,30 @@ with subtest("case 2: the host stays away, and vm-a moves"):
 
 with subtest("case 2: the host comes back"):
     comes_back("case 2", generation)
-    wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=ended[-1:]))
-    kept_without_access(ended[-1], now)
+    with noted("case 2: nothing but the known gap is left"):
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended, fenced=ended[-1:]))
+    with noted("case 2: the kept user reaches no data"):
+        kept_without_access(ended[-1], now)
     assert run_of("vm-a")[0] == now.epoch, "vm-a moved again"
     list_left("after four crashes")
-    # The only room is on hosta.
-    tenant("new")
-    running("new", "hosta")
-    new = address("new")
-    wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
-    host_holds("hosta", [Run("new")])
+    with noted("case 2: the returned host takes a new VM"):  # the only room is on hosta
+        tenant("new")
+        running("new", "hosta")
+        new = address("new")
+        wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
+        host_holds("hosta", [Run("new")])
 
 with subtest("vm-a's last records are whole; what its lost run left goes with it"):
-    last_run_is_whole()
+    with noted("vm-a's last records"):
+        last_run_is_whole()
     # hostb is full, so vm-d gets the room on hosta, and later the one that vm-a leaves.
     delete("new")
     tenant("vm-d", "tiny-delegated")
     running("vm-d", "hosta")
     delete("vm-a")
-    wait("nothing to be left of vm-a's ended runs", 300, lambda: nothing_left("hosta", ended))
-    assert "error connecting to the cluster" in login(ended[-1]), f"the lost host's key still logs in: {login(ended[-1])}"
+    with noted("the deleted vm-a's lost run"):
+        wait("nothing to be left of vm-a's ended runs", 300, lambda: nothing_left("hosta", ended))
+        assert "error connecting to the cluster" in login(ended[-1]), f"the lost host's key still logs in: {login(ended[-1])}"
 
 with subtest("case 3: as case 2, for a Machine that its cell recovers"):
     m = machine("vm-d")
@@ -469,29 +488,37 @@ with subtest("case 3: as case 2, for a Machine that its cell recovers"):
     generation = moves("case 3")
     lost = ended[-1]
     assert machine("vm-d")["status"]["epoch"] == m["status"]["epoch"], "central gave vm-d a new range of epochs: the cell did not recover it"
-    print(f"RESULT case 3: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user", flush=True)
+    grant = get(f"-n {NS} volumeattachments.runtime.ectobase.dev {lost.objects}.root", cell=True)
+    print(f"RESULT case 3: while hosta is away, Ceph {'keeps' if lost.user in {u['entity'] for u in users()} else 'does not keep'} the lost run's user {lost.user};"
+          f" the cell's grant: {grant and {'finalizers': grant['metadata'].get('finalizers'), 'deleted': grant['metadata'].get('deletionTimestamp'), 'status': grant.get('status')}}", flush=True)
 
 with subtest("case 3: the host comes back, and its word ends the lost run's user"):
     comes_back("case 3", generation)
     back = time.monotonic()
     # No exception here (kept_without_access): the cell keeps the lost run's grant
     # until its host let go, so the provider is to hear of it.
-    wait("the lost run's user to be gone", 300, lambda: lost.user not in {u["entity"] for u in users()})
-    print(f"RESULT case 3: the lost run's user was gone {time.monotonic() - back:.0f} s after hosta's return", flush=True)
-    wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
-    assert "error connecting to the cluster" in login(lost), f"the lost host's key still logs in: {login(lost)}"
-    host_holds("hosta", [])
+    with noted("case 3: the lost run's user goes"):
+        wait("the lost run's user to be gone", 300, lambda: lost.user not in {u["entity"] for u in users()})
+        print(f"RESULT case 3: the lost run's user was gone at most {time.monotonic() - back:.0f} s after hosta was Ready", flush=True)
+        assert "error connecting to the cluster" in login(lost), f"the lost host's key still logs in: {login(lost)}"
+    with noted("case 3: nothing but the block is left"):
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
+        host_holds("hosta", [])
     assert run_of("vm-d")[0] == now.epoch, "vm-d moved again"
-    last_run_is_whole()  # the lost run's block is there, and exactly the ended runs'
+    with noted("vm-d's last records, and the ended runs' blocks"):
+        last_run_is_whole()
     list_left("after case 3")
 
 with subtest("the tenants delete their VMs: only the ended runs' blocks stay"):
     for name in ["vm-d", "witness"]:
         delete(name)
-    wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
-    for name in hosts:
-        wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+    with noted("the end: nothing but the blocks is left"):
+        wait("nothing to be left of the ended runs", 300, lambda: nothing_left("hosta", ended))
+        for name in hosts:
+            wait(f"{name} to hold nothing", 120, lambda: host_holds(name, []))
+    list_left("after the VMs are deleted")
     assert not users(), f"Ceph still has the users {[u['entity'] for u in users()]}"
     entries, _ = blocked()
     assert entries == {f"{r.address}:0/0" for r in ended}, f"the blocklist has {entries}"
-    list_left("after the VMs are deleted")
+
+assert not reds, f"red: {reds}"
