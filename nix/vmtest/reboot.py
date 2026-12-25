@@ -12,6 +12,7 @@ from datetime import datetime
 
 JOURNAL = 128 << 20  # where the journal starts on the disk, past the guest's image
 RECORD = 4096
+LENGTH = 64  # MiB: 16384 records, far more than a run writes here (about 13 a second)
 CRASHES = 3  # of case 1
 
 # The guest's writer: record i is "<i> <boot id> <hash of record i-1> <hash>",
@@ -83,7 +84,13 @@ def running(name, on, after=0, timeout=600):
         if epoch <= after or s.get("state") != "Running" or (in_cell and s.get("executionEpoch") != epoch):
             return None
         return (epoch, run) if run and run.get("status", {}).get("state") == "Running" else None
-    epoch, run = wait(f"{name} to run after epoch {after}", timeout, check, every=0.5)
+    try:
+        epoch, run = wait(f"{name} to run after epoch {after}", timeout, check, every=0.5)
+    except Exception:
+        kinds = "machineinstances.runtime.ectobase.dev,volumeattachments.runtime.ectobase.dev,networkattachments.runtime.ectobase.dev"
+        why = {"machine": machine(name), "central": items(f"-n {NS} {kinds}"), "cell": items(f"-n {NS} {kinds}", cell=True), "hosts": items("hosts.runtime.ectobase.dev", cell=True)}
+        print(f"RESULT why {name} does not run: {json.dumps(why)}", flush=True)
+        raise
     assert run["status"]["host"] == on, f"{name} runs on {run['status']['host']}, want {on}"
     return epoch
 
@@ -212,7 +219,7 @@ def start_journal(name, witness, port):
     """Start writing at the journal's first record, over whatever an earlier run
     wrote there; the witness, another VM, keeps the last record it was told of."""
     guest(witness, f"rm -f /tmp/r{port}; (setsid nc -l -p {port} >/tmp/r{port} 2>/dev/null &)")
-    guest(name, f"dd if=/dev/zero of=/dev/vda bs=1M seek={JOURNAL >> 20} count=16 oflag=direct conv=notrunc 2>/dev/null")
+    guest(name, f"dd if=/dev/zero of=/dev/vda bs=1M seek={JOURNAL >> 20} count={LENGTH} oflag=direct conv=notrunc 2>/dev/null")
     script = base64.b64encode(WRITER.replace("WITNESS", address(witness)).replace("PORT", str(port)).encode()).decode()
     guest(name, f"rm -f /tmp/stop; echo {script} | base64 -d >/tmp/w.sh; (setsid sh /tmp/w.sh </dev/null >/dev/null 2>&1 &)")
     wait(f"{name}'s journal to grow", 60, lambda: int(guest(witness, f"wc -l </tmp/r{port}")) > 50)
@@ -224,7 +231,7 @@ def check_journal(run, witness, port, boot):
     or later, and nothing of another boot. Returns how many."""
     last = guest(witness, f"tail -n 1 /tmp/r{port}")
     control.succeed(f"rm -f /tmp/disk && rbd {CEPH} --no-progress export {run.image} /tmp/disk")
-    raw = base64.b64decode(control.succeed(f"dd if=/tmp/disk bs=1M skip={JOURNAL >> 20} count=16 2>/dev/null | gzip -c | base64 -w0 && rm /tmp/disk"))
+    raw = base64.b64decode(control.succeed(f"dd if=/tmp/disk bs=1M skip={JOURNAL >> 20} count={LENGTH} 2>/dev/null | gzip -c | base64 -w0 && rm /tmp/disk"))
     import gzip
     raw = gzip.decompress(raw)
     n, before, seen = 0, "0", False
@@ -458,9 +465,14 @@ with subtest("case 2: the host comes back"):
         kept_without_access(ended[-1], now)
     assert run_of("vm-a")[0] == now.epoch, "vm-a moved again"
     list_left("after four crashes")
-    with noted("case 2: the returned host takes a new VM"):  # the only room is on hosta
+    with noted("case 2: the returned host takes a new VM once its quarantine is over"):
+        # The only room is on hosta. It was lost, so it is out of service for a while.
+        until = datetime.fromisoformat(host_object("hosta")["status"]["quarantineUntil"])
         tenant("new")
         running("new", "hosta")
+        started = datetime.now(until.tzinfo)
+        assert started > until, f"hosta took a new VM at {started}, in its quarantine until {until}"
+        print(f"RESULT case 2: a new VM ran on hosta {(started - until).total_seconds():.0f} s after its quarantine", flush=True)
         new = address("new")
         wait("the witness to reach the new VM", 60, lambda: guest("witness", f"ping -c 3 -W 2 {new} >/dev/null && echo yes"))
         host_holds("hosta", [Run("new")])

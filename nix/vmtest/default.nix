@@ -101,9 +101,11 @@ let
           })}";
         };
 
+        # The etcds do not sync to the disk: this machine never crashes, and a busy
+        # developer's disk made every leader lose its Lease.
         # Central's Kubernetes. Core's apiserver keeps its objects in the same
         # etcd, under groups of its own.
-        etcd-central = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --data-dir=/var/lib/etcd-central --listen-client-urls=http://127.0.0.1:2379 --advertise-client-urls=http://127.0.0.1:2379 --listen-peer-urls=http://127.0.0.1:2380"; };
+        etcd-central = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-central --listen-client-urls=http://127.0.0.1:2379 --advertise-client-urls=http://127.0.0.1:2379 --listen-peer-urls=http://127.0.0.1:2380"; };
         kube-apiserver = boot {
           serviceConfig.ExecStart = lib.concatStringsSep " " [
             "${pkgs.kubernetes}/bin/kube-apiserver --etcd-servers=http://127.0.0.1:2379 --secure-port=6443 --authorization-mode=RBAC"
@@ -129,7 +131,7 @@ let
         evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; mounts = servesCell "evpn"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
         ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; mounts = servesCell "ceph"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
 
-        etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
+        etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
         credential-agent = pod "cell-ectobase-broker-credential-agent" { };
         broker = pod "cell-ectobase-broker-broker" { mounts = inCell "broker"; };

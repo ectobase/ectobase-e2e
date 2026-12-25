@@ -18,13 +18,13 @@ and in the suite.
 
 After the installation the script makes and deletes a tenant's objects, pulls the
 plug of a host, turns it on, and reads. All recovery is the system's own, with
-the timings of the kind suite.
+the timings of the kind suite. The lost-host quarantine is shorter: 5 minutes, not 3 hours.
 
 1. **The host is back at once, three times.** The VM runs again on it, at the next
    epoch. The test fails if the host was declared lost, as that is case 2.
 2. **The host stays away until it is declared lost.** The VM moves to the other
    host. Then the host comes back by itself, starts nothing old and takes a new
-   VM. One of two hosts does not trip the mass-loss brake.
+   VM once its quarantine is over. One of two hosts does not trip the mass-loss brake.
 3. **The same for a delegated Machine**, which its cell recovers by itself, not
    central (`spec.recovery.delegated` of its MachineClass).
 
