@@ -41,11 +41,9 @@ func TestNames(t *testing.T) {
 
 // Every cell has a namespace, a NodePort and hosts of its own, and its
 // namespace is none of central's: two cells sharing one would collide on
-// the chart's fixed Secret names and the cluster-wide NodePort, and a cell
-// release in ectobase-cells would put its pods' ServiceAccounts into the
-// cell-principal group.
+// the chart's fixed Secret names and the cluster-wide NodePort.
 func TestCellsAreDisjoint(t *testing.T) {
-	namespaces := map[string]bool{SystemNamespace: true, EvpnNamespace: true, BridgeNamespace: true, ProvidersNamespace: true, TenantNamespace: true, CellNamespace: true, CellAgentNamespace: true}
+	namespaces := map[string]bool{SystemNamespace: true, EvpnNamespace: true, BridgeNamespace: true, ProvidersNamespace: true, TenantNamespace: true, CellNamespace: true}
 	ports := map[int]bool{}
 	hosts := map[string]bool{}
 	for _, c := range Cells {

@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -15,13 +16,13 @@ import (
 
 // CellEgressPolicy is the NetworkPolicy in each cell's namespace that keeps
 // the cell from depending on the Kubernetes that hosts it. Every pod of the
-// namespace may reach only:
+// namespace may reach only (its broker one thing more: BrokerEgressPolicy):
 //   - the namespace's own pods (cell-apiserver, etcd, broker, cell
 //     scheduler, cell controller manager);
 //   - the cluster DNS (the cell's components name its etcd, and central by
 //     CentralAlias);
 //   - central at its external endpoint (CentralContainer:CentralPort), the
-//     configured cell.central.server;
+//     address that the cell joined central with;
 //   - its own cell-apiserver's NodePort on the infra node (cell.server, as
 //     every cell client reaches it);
 //   - its hosts.
@@ -37,17 +38,19 @@ import (
 // verifies it.
 const CellEgressPolicy = "ectobase-e2e-cell-egress"
 
+// BrokerEgressPolicy is the NetworkPolicy in each cell's namespace that lets the
+// cell's broker, and no other pod, reach the hosting kube-apiserver too: there it
+// keeps the cell's certificate for central (CellCentralSecret). Its Role allows
+// it that Secret alone. In this suite the same kube-apiserver is central's, but
+// the broker knows central only by CentralAlias, so PartitionCell leaves this
+// policy as it is.
+const BrokerEgressPolicy = "ectobase-e2e-broker-egress"
+
 // cellEgressPolicy is CellEgressPolicy for cell c, central's external
 // endpoint at centralIP and the nodes at nodeIPs. A partitioned cell's
 // policy leaves central out (PartitionCell).
 func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string, partitioned bool) ([]byte, error) {
-	ip := func(addr string) (map[string]any, error) {
-		if net.ParseIP(addr).To4() == nil {
-			return nil, fmt.Errorf("the egress policy of %s: %q is no IPv4 address", c.Name, addr)
-		}
-		return map[string]any{"ipBlock": map[string]any{"cidr": addr + "/32"}}, nil
-	}
-	tcp := func(port int) []any { return []any{map[string]any{"protocol": "TCP", "port": port}} }
+	ip := func(addr string) (map[string]any, error) { return egressPeer(c, addr) }
 	central, err := ip(centralIP)
 	if err != nil {
 		return nil, err
@@ -68,9 +71,9 @@ func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string, part
 		},
 	}
 	if !partitioned {
-		rules = append(rules, map[string]any{"to": []any{central}, "ports": tcp(centralPort)})
+		rules = append(rules, map[string]any{"to": []any{central}, "ports": egressTCP(centralPort)})
 	}
-	rules = append(rules, map[string]any{"to": []any{infra}, "ports": tcp(c.NodePort)})
+	rules = append(rules, map[string]any{"to": []any{infra}, "ports": egressTCP(c.NodePort)})
 	var hosts []any
 	for _, h := range c.Hosts {
 		p, err := ip(nodeIPs[h])
@@ -80,12 +83,47 @@ func cellEgressPolicy(c *Cell, centralIP string, nodeIPs map[string]string, part
 		hosts = append(hosts, p)
 	}
 	rules = append(rules, map[string]any{"to": hosts})
+	return egressPolicy(CellEgressPolicy, c, map[string]any{}, rules)
+}
+
+// brokerEgressPolicy is BrokerEgressPolicy for cell c, the nodes at nodeIPs.
+func brokerEgressPolicy(c *Cell, nodeIPs map[string]string) ([]byte, error) {
+	hosting, err := egressPeer(c, nodeIPs[ControlPlane])
+	if err != nil {
+		return nil, err
+	}
+	port, _ := strconv.Atoi(CentralPort)
+	labels := map[string]any{}
+	for l := range strings.SplitSeq(BrokerPods, ",") {
+		k, v, _ := strings.Cut(l, "=")
+		labels[k] = v
+	}
+	return egressPolicy(BrokerEgressPolicy, c, map[string]any{"matchLabels": labels},
+		[]any{map[string]any{"to": []any{hosting}, "ports": egressTCP(port)}})
+}
+
+// egressPeer is the address addr as a NetworkPolicy's peer.
+func egressPeer(c *Cell, addr string) (map[string]any, error) {
+	if net.ParseIP(addr).To4() == nil {
+		return nil, fmt.Errorf("the egress policy of %s: %q is no IPv4 address", c.Name, addr)
+	}
+	return map[string]any{"ipBlock": map[string]any{"cidr": addr + "/32"}}, nil
+}
+
+// egressTCP is the TCP port port as a NetworkPolicy's ports.
+func egressTCP(port int) []any {
+	return []any{map[string]any{"protocol": "TCP", "port": port}}
+}
+
+// egressPolicy is the NetworkPolicy name in cell c's namespace that allows the
+// pods of selector the egress of rules.
+func egressPolicy(name string, c *Cell, selector map[string]any, rules []any) ([]byte, error) {
 	return json.Marshal(map[string]any{
 		"apiVersion": "networking.k8s.io/v1",
 		"kind":       "NetworkPolicy",
-		"metadata":   map[string]any{"name": CellEgressPolicy, "namespace": c.Namespace},
+		"metadata":   map[string]any{"name": name, "namespace": c.Namespace},
 		"spec": map[string]any{
-			"podSelector": map[string]any{},
+			"podSelector": selector,
 			"policyTypes": []any{"Egress"},
 			"egress":      rules,
 		},
@@ -103,19 +141,20 @@ type EgressProbe struct {
 }
 
 // CellEgressProbes are what cell c's namespace must and must not reach: its
-// own cell-apiserver (its Service and its NodePort) and central at
-// cell.central.server, but not the hosting kube-apiserver
-// (kubernetes.default.svc, or the control plane's address), central's
+// own cell-apiserver (its Service and its NodePort) and central at its
+// external endpoint, but not the hosting kube-apiserver
+// (kubernetes.default.svc, or the control plane's address) unless it is the
+// cell's broker, nor central's
 // in-cluster Service, nor another cell's cell-apiserver (its Service or
 // its NodePort). A partitioned cell (PartitionCell) must not reach central
-// either.
-func (e *Env) CellEgressProbes(c *Cell, partitioned bool) []EgressProbe {
+// either, its broker included.
+func (e *Env) CellEgressProbes(c *Cell, partitioned, broker bool) []EgressProbe {
 	probes := []EgressProbe{
 		{"its own cell-apiserver's Service", "ectobase-apiserver." + c.Namespace + ".svc.cluster.local:443", true},
 		{"its own cell-apiserver's NodePort", net.JoinHostPort(e.NodeIPs[InfraNode], strconv.Itoa(c.NodePort)), true},
-		{"central at cell.central.server", net.JoinHostPort(CentralAlias, CentralPort), !partitioned},
-		{"the hosting kube-apiserver at kubernetes.default.svc", "kubernetes.default.svc.cluster.local:443", false},
-		{"the hosting kube-apiserver at the control plane's address", net.JoinHostPort(e.NodeIPs[ControlPlane], CentralPort), false},
+		{"central at its external endpoint", net.JoinHostPort(CentralAlias, CentralPort), !partitioned},
+		{"the hosting kube-apiserver at kubernetes.default.svc", "kubernetes.default.svc.cluster.local:443", broker},
+		{"the hosting kube-apiserver at the control plane's address", net.JoinHostPort(e.NodeIPs[ControlPlane], CentralPort), broker},
 		{"central's in-cluster apiserver Service", "ectobase-apiserver." + SystemNamespace + ".svc.cluster.local:443", false},
 	}
 	for _, o := range Cells {
@@ -152,26 +191,33 @@ func parseEgressProbes(out string) map[string]bool {
 	return got
 }
 
-// CheckCellEgress runs CellEgressProbes(c, partitioned) from a pod in cell c's namespace,
-// under its egress policy as every cell pod is (the hostkit image, without
-// a ServiceAccount token, on the infra worker like the cell's control
-// plane), and returns an error listing every probe that came out other
-// than it must. The probes run as soon as the pod starts, as a cell
-// component dials at its start: a policy that holds only once the pod has
-// been running a while fails it.
+// CheckCellEgress runs CellEgressProbes from two pods in cell c's namespace,
+// under its egress policies as every cell pod is: one like any pod, one with the
+// labels of the cell's broker. They have the hostkit image and no ServiceAccount
+// token, and run on the infra worker like the cell's control plane. It returns an
+// error listing every probe that came out other than it must. The probes run as
+// soon as the pod starts, as a cell component dials at its start: a policy that
+// holds only once the pod has been running a while fails it.
 func (e *Env) CheckCellEgress(ctx context.Context, c *Cell, partitioned bool) error {
-	probes := e.CellEgressProbes(c, partitioned)
-	pod := "ectobase-e2e-egress-probe"
+	return errors.Join(
+		e.checkEgress(ctx, c, "a pod", "ectobase-e2e-egress-probe", "run=ectobase-e2e-egress-probe", e.CellEgressProbes(c, partitioned, false)),
+		e.checkEgress(ctx, c, "the broker", "ectobase-e2e-egress-probe-broker", BrokerPods, e.CellEgressProbes(c, partitioned, true)))
+}
+
+// checkEgress runs probes from the pod pod with labels in cell c's namespace, which
+// stands for who.
+func (e *Env) checkEgress(ctx context.Context, c *Cell, who, pod, labels string, probes []EgressProbe) error {
 	_, _ = e.Kubectl(ctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
 	overrides := `{"spec":{"automountServiceAccountToken":false}}`
-	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "run", pod, "--image="+HostkitRef(e.Tags["e2e"]), "--image-pull-policy=Never",
+	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "run", pod, "--image="+HostkitRef(e.Tags["e2e"]), "--image-pull-policy=Never", "--labels="+labels,
 		"--restart=Never", "--overrides="+overrides, "--command", "--", "/opt/e2e/bin/sh", "-c", egressProbeScript(probes)); err != nil {
 		return err
 	}
+	// Gone before anybody looks for the cell's broker by its labels.
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		_, _ = e.Kubectl(dctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=false")
+		_, _ = e.Kubectl(dctx, "-n", c.Namespace, "delete", "pod", pod, "--ignore-not-found", "--wait=true")
 	}()
 	if _, err := e.Kubectl(ctx, "-n", c.Namespace, "wait", "pod/"+pod, "--for=jsonpath={.status.phase}=Succeeded", "--timeout=2m"); err != nil {
 		return err
@@ -192,20 +238,18 @@ func (e *Env) CheckCellEgress(ctx context.Context, c *Cell, partitioned bool) er
 		}
 	}
 	if len(wrong) > 0 {
-		return fmt.Errorf("%s's egress: %s\nthe probe's output:\n%s", c.Name, strings.Join(wrong, "; "), out)
+		return fmt.Errorf("the egress of %s of %s: %s\nthe probe's output:\n%s", who, c.Name, strings.Join(wrong, "; "), out)
 	}
 	return nil
 }
 
 // BrokerPods selects a cell's broker pods in its namespace: of a cell's
-// pods only they reach central (the broker, with its credential agent
-// beside it).
+// pods only they reach central.
 const BrokerPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=broker"
 
 // PartitionCell cuts cell c off central and nothing else: its egress
-// policy loses central's external endpoint, so that its broker (and its
-// credential agent) reach neither central's kube-apiserver nor its
-// ectobase API, while the cell's control plane, its hosts and its guests'
+// policy loses central's external endpoint, so that its broker reaches
+// neither central's kube-apiserver nor its ectobase API, while the cell's control plane, its hosts and its guests'
 // network and storage go on. Calico keeps admitting a connection that was
 // established before a policy change, so the broker's pod is then
 // replaced: no connection opened before the partition outlives it, and the

@@ -110,13 +110,15 @@ func testEnvironment(t *testing.T) {
 }
 
 // cellEgress checks what the separate clusters used to prove: a cell
-// depends on no Kubernetes but its own cell-apiserver and central at
-// cell.central.server. From a pod in each cell's namespace, under the
+// depends on no Kubernetes but its own cell-apiserver and central at its
+// external endpoint. From a pod in each cell's namespace, under the
 // namespace's egress policy (harness.CellEgressPolicy): its own
 // cell-apiserver and central's external endpoint answer;
 // kubernetes.default.svc, the control plane's own address and central's
-// in-cluster Service do not. And no pod of a cell's control plane carries
-// a ServiceAccount token.
+// in-cluster Service do not. The cell's broker alone reaches the hosting
+// kube-apiserver, where it keeps the cell's certificate for central
+// (harness.BrokerEgressPolicy), and no other pod of a cell's control plane
+// carries a ServiceAccount token.
 func cellEgress(t *testing.T) {
 	t.Helper()
 	for _, c := range harness.Cells {
@@ -131,6 +133,9 @@ func cellEgress(t *testing.T) {
 			t.Fatalf("%s's namespace %s has no ectobase pods", c.Name, c.Namespace)
 		}
 		for _, p := range pods.Items {
+			if p.Metadata.Labels["app.kubernetes.io/component"] == "broker" {
+				continue
+			}
 			if p.Spec.AutomountServiceAccountToken == nil || *p.Spec.AutomountServiceAccountToken {
 				t.Errorf("the pod %s/%s of %s may mount a ServiceAccount token (automountServiceAccountToken %v)", c.Namespace, p.Metadata.Name, c.Name, p.Spec.AutomountServiceAccountToken)
 			}

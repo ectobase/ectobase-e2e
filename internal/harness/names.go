@@ -94,7 +94,7 @@ const (
 )
 
 // CentralServer is central's kube-apiserver URL as the cells reach it
-// (cell.central.server): the external endpoint, never the in-cluster
+// (joinCell): the external endpoint, never the in-cluster
 // kubernetes.default.svc. Its name is a SAN of the kube-apiserver's
 // certificate (kind/e2e.yaml).
 const CentralServer = "https://" + CentralAlias + ":" + CentralPort

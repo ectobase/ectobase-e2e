@@ -26,9 +26,8 @@ import (
 //     cell-a's admin and host certificates, presented to cell-b's
 //     cell-apiserver (trusting its serving certificate), are Unauthorized,
 //     and the other way round.
-//   - In central, each cell's principal (the ServiceAccount
-//     ectobase-cells/<cell>, with the token its broker uses, read from the
-//     broker's pod) reads its own ComputeCell and the instance
+//   - In central, each cell's principal (with the certificate its broker
+//     uses, read from the broker's Secret) reads its own ComputeCell and the instance
 //     copies of its own cell, and nothing else: the other cell's
 //     ComputeCell and heartbeat Lease, the tenant's Machines, Volumes and
 //     Fences, central's Secrets and the other cell's instances are
@@ -183,35 +182,15 @@ func otherCell(c *harness.Cell) *harness.Cell {
 	return harness.CellA
 }
 
-// brokerTokens are the brokers' tokens read so far, by cell: each is
-// read again once it is brokerTokenReuse old (the credential agent
-// requests a new one after half of its 10-minute lifetime, so one read
-// now stays valid for at least that long).
-var brokerTokens = map[string]struct {
-	token string
-	at    time.Time
-}{}
-
-// brokerTokenReuse is how long a broker token read is used.
-const brokerTokenReuse = 2 * time.Minute
-
-// asCell runs kubectl against central as cell c's principal, the
-// ServiceAccount ectobase-cells/<cell>, with the very token c's broker
-// authenticates with (harness.BrokerToken: its credential agent's, read
-// from the broker's pod), over central's external endpoint and CA: nothing
-// else authenticates the request. The token goes into a kubeconfig of the
-// test's temporary directory (0600), never into a command line or a log.
+// asCell runs kubectl against central as cell c's principal, with the very
+// certificate c's broker authenticates with (harness.CellCertificate): nothing
+// else authenticates the request. The key goes into a kubeconfig of the test's temporary directory (0600), never into
+// a command line or a log.
 func asCell(t *testing.T, c *harness.Cell, args ...string) (string, error) {
 	t.Helper()
-	tok, ok := brokerTokens[c.Name]
-	if !ok || time.Since(tok.at) > brokerTokenReuse {
-		token, pod, err := env.BrokerToken(ctx, c)
-		if err != nil {
-			t.Fatalf("reading %s's broker token: %v", c.Name, err)
-		}
-		t.Logf("%s's principal: its broker's token, read from %s", c.Name, pod)
-		tok.token, tok.at = token, time.Now()
-		brokerTokens[c.Name] = tok
+	crt, key, err := env.CellCertificate(ctx, c)
+	if err != nil {
+		t.Fatalf("reading %s's certificate for central: %v", c.Name, err)
 	}
 	server := strings.TrimSpace(kubectl(t, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"))
 	caData := strings.TrimSpace(kubectl(t, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}"))
@@ -225,12 +204,13 @@ clusters:
 users:
   - name: %s
     user:
-      token: %s
+      client-certificate-data: %s
+      client-key-data: %s
 contexts:
   - name: principal
     context: {cluster: central, user: %s}
 current-context: principal
-`, server, caData, c.Name, tok.token, c.Name)
+`, server, caData, c.Name, crt, key, c.Name)
 	p := filepath.Join(t.TempDir(), c.Name+".kubeconfig")
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

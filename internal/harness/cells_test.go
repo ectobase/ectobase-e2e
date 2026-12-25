@@ -57,14 +57,16 @@ func TestCellNotReady(t *testing.T) {
 	}
 }
 
-func TestCellBootstrapTokenArgs(t *testing.T) {
-	if credentialLifetime != 7*24*time.Hour {
-		t.Fatalf("credentialLifetime = %v; want 7 days", credentialLifetime)
+// A cell joins central at its external endpoint, and its Secret goes into the
+// cell's namespace.
+func TestCellJoin(t *testing.T) {
+	e := &Env{Repo: "/r", Charts: "/c"}
+	c := cellJoin(e, CellA)
+	if want := "/c/cell-join.sh --server https://central.e2e:6443 --namespace ectobase-cell-a cell-a"; c.String() != want {
+		t.Errorf("the join is %q, want %q", c, want)
 	}
-	args := cellBootstrapTokenArgs(CellA)
-	want := []string{"-n", "ectobase-cell-agents", "create", "token", "cell-a", "--duration=168h0m0s"}
-	if !slices.Equal(args, want) {
-		t.Errorf("cellBootstrapTokenArgs = %v, want %v", args, want)
+	if want := []string{"KUBECONFIG=" + e.Kubeconfig()}; !slices.Equal(c.Env, want) {
+		t.Errorf("its environment is %v, want %v", c.Env, want)
 	}
 }
 

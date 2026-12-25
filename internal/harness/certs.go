@@ -21,8 +21,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// credentialLifetime is how long the credentials Up makes stay valid: the
-// cells' certificates and the brokers' tokens. A kept environment
+// credentialLifetime is how long the cells' certificates stay valid, which Up
+// makes; a broker renews its certificate for central itself. A kept environment
 // (E2E_KEEP=1, make e2e-up) works that long.
 const credentialLifetime = 7 * 24 * time.Hour
 

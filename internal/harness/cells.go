@@ -5,24 +5,19 @@ package harness
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 )
 
 const (
-	// CellNamespace holds each cell's principal ServiceAccount and its
-	// heartbeat Lease in central; CellAgentNamespace each cell's credential
-	// agent's ServiceAccount, which may only request the principal's
-	// tokens (core's chart, templates/cells.yaml).
-	CellNamespace      = "ectobase-cells"
-	CellAgentNamespace = "ectobase-cell-agents"
-	// The Secrets of a cell's broker and credential agent in its
-	// namespace (core's chart, cell.central.caSecret and bootstrapSecret).
-	CentralCASecret     = "ectobase-central-ca"
-	CellBootstrapSecret = "ectobase-cell-bootstrap"
+	// CellNamespace holds each cell's heartbeat Lease in central (core's
+	// chart, templates/cells.yaml).
+	CellNamespace = "ectobase-cells"
+	// CellCentralSecret is the Secret in a cell's namespace with which its
+	// broker reaches central: joinCell makes it, and the broker keeps the
+	// cell's certificate in it (core celljoin.SecretName).
+	CellCentralSecret = "ectobase-cell-central"
 )
 
 // CellLease is cell's heartbeat Lease in CellNamespace, which its broker
@@ -81,7 +76,7 @@ func (e *Env) cellUIDs(ctx context.Context) (map[string]string, error) {
 
 // CreateCells registers the cells in central as an operator does: a
 // ComputeCell for each. Central's controller manager then makes each
-// cell's principal, credential agent ServiceAccount and heartbeat Lease.
+// cell's heartbeat Lease and its right to it.
 func (e *Env) CreateCells(ctx context.Context) error {
 	for _, c := range Cells {
 		if err := e.Apply(ctx, cellManifest(c.Name, e.hostRanges(c))); err != nil {
@@ -91,44 +86,37 @@ func (e *Env) CreateCells(ctx context.Context) error {
 	return nil
 }
 
-// cellCentralSecrets gives cell c its way to central, in its namespace:
-// the Secret CellBootstrapSecret with a token of the cell's credential
-// agent ServiceAccount (which the controller manager makes once the cell
-// exists), and CentralCASecret with central's CA (ca.crt), which signed
-// the kube-apiserver's certificate for CentralServer too.
-func cellCentralSecrets(ctx context.Context, e *Env, c *Cell) error {
-	var token string
-	start := time.Now()
-	if err := Wait(ctx, 2*time.Minute, 2*time.Second, "the credential agent ServiceAccount "+CellAgentNamespace+"/"+c.Name, func(ctx context.Context) (bool, error) {
-		var err error
-		token, err = e.Kubectl(ctx, cellBootstrapTokenArgs(c)...)
-		return err == nil, err
-	}); err != nil {
-		return err
-	}
-	log.Printf("%s's bootstrap token (after %s)", c.Name, time.Since(start).Round(time.Second))
-	caB64, err := e.Kubectl(ctx, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}")
+// joinCell lets cell c join central as an operator does: core's cell-join.sh
+// makes a join token in central and prints the Secret CellCentralSecret, with
+// which the cell's broker asks for its certificate. The ComputeCell and the
+// cell's namespace have to exist.
+func joinCell(ctx context.Context, e *Env, c *Cell) error {
+	secret, err := cellJoin(e, c).Run(ctx)
 	if err != nil {
 		return err
 	}
-	ca, err := base64.StdEncoding.DecodeString(strings.TrimSpace(caB64))
-	if err != nil {
-		return err
-	}
-	if err := e.ApplySecret(ctx, c.Namespace, CellBootstrapSecret, "Opaque", map[string][]byte{"token": []byte(strings.TrimSpace(token))}); err != nil {
-		return err
-	}
-	return e.ApplySecret(ctx, c.Namespace, CentralCASecret, "Opaque", map[string][]byte{"ca.crt": ca})
+	return e.Apply(ctx, []byte(secret))
 }
 
-// cellBootstrapTokenArgs are kubectl's arguments (in central) that request
-// the bootstrap token of cell c's credential agent: valid for
-// credentialLifetime, as the cells' certificates, so that a kept
-// environment (E2E_KEEP=1, make e2e-up) works for 7 days and then needs a
-// new Up. The agent renews the broker's own tokens from it.
-func cellBootstrapTokenArgs(c *Cell) []string {
-	return []string{"-n", CellAgentNamespace, "create", "token", c.Name,
-		"--duration=" + credentialLifetime.String()}
+// cellJoin is the command that prints cell c's CellCentralSecret.
+func cellJoin(e *Env, c *Cell) Cmd {
+	return Cmd{Name: e.chart("cell-join.sh"), Args: []string{"--server", CentralServer, "--namespace", c.Namespace, c.Name},
+		Env: []string{"KUBECONFIG=" + e.Kubeconfig()}}
+}
+
+// CellCertificate returns the certificate and the key with which cell c's broker
+// authenticates to central now, both PEM in base64: what it keeps in
+// CellCentralSecret, nothing issued for a test.
+func (e *Env) CellCertificate(ctx context.Context, c *Cell) (crt, key string, err error) {
+	out, err := e.Kubectl(ctx, "-n", c.Namespace, "get", "secret", CellCentralSecret, "-o", `jsonpath={.data.tls\.crt} {.data.tls\.key}`)
+	if err != nil {
+		return "", "", err
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return "", "", fmt.Errorf("the Secret %s/%s has no certificate", c.Namespace, CellCentralSecret)
+	}
+	return f[0], f[1], nil
 }
 
 // cellConditions are the conditions central requires of a cell to place

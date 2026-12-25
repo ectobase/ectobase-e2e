@@ -27,8 +27,9 @@ nodes:
     image: kindest/node:v1.33.12@sha256:3f5c8443c620245e4d355cfe09e96a91ead32ceaa569d3f1ca9edf0cb2fe2ff4
     # kube-apiserver publishes the user UID header in
     # extension-apiserver-authentication, so the aggregated ectobase
-    # apiserver sees a cell principal's UID (a principal without one is
-    # denied; core's hack/kind-central.yaml). central.e2e, central's
+    # apiserver sees a provider's UID (core's hack/kind-central.yaml).
+    # kubeadm itself admits the bootstrap tokens and signs the certificates
+    # with which the cells join. central.e2e, central's
     # external endpoint (harness.CentralServer), is a SAN of its serving
     # certificate. The patch replaces kind's own certSANs, so it repeats
     # them (the host's kubeconfig names 127.0.0.1).

@@ -7,9 +7,8 @@
 # for at most 30s, a cell Lost once it stayed expired 90s more, and an
 # assumed clock skew of 2s (the controller manager checks the three at its
 # start; core docs/deployment.md, "Execution authority and a cell's
-# loss"). The cells' brokers reach central as their cells' principals
-# (ectobase-cells/<cell>) through its external endpoint
-# (harness.CentralServer).
+# loss"). The cells' brokers reach central with their cells' certificates
+# through its external endpoint (harness.CentralServer).
 etcd:
   persistence:
     enabled: false

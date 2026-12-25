@@ -71,14 +71,13 @@ let
       environment.systemPackages = (with pkgs; [ pkgs.ceph kubernetes jq openssl oras ]) ++ [ ceph.ectobase-ceph-volumeprovider ];
       environment.variables.KUBECONFIG = "${kube}/admin.kubeconfig";
       systemd.tmpfiles.rules = [
-        "d /srv/sa 0700" "d /run/ectobase 0755" "d /run/ectobase/central 0700" "d /var/lib/ectobase-ceph 0700" "d /var/lib/registry 0755"
-        "L+ /etc/ectobase/central-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-central-kubeconfig"
+        "d /srv/sa 0700" "d /run/ectobase 0755" "d /var/lib/ectobase-ceph 0700" "d /var/lib/registry 0755"
         "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
-        "L+ /etc/ectobase/central-ca/ca.crt - - - - ${kube}/ca.crt"
       ];
       environment.etc."vmtest".source = chart;
       environment.etc."vmtest-manifests".source = ../../manifests;
       environment.etc."vmtest-guest".source = guest;
+      environment.etc."vmtest-cell-join".source = "${charts}/cell-join.sh";
 
       systemd.services = {
         ceph-test = {
@@ -115,12 +114,15 @@ let
             "--requestheader-allowed-names=front-proxy --requestheader-username-headers=X-Remote-User --requestheader-group-headers=X-Remote-Group"
             # As in kind/e2e.yaml: core sees a provider's UID.
             "--requestheader-extra-headers-prefix=X-Remote-Extra- --requestheader-uid-headers=X-Remote-Uid"
+            # The cell joins with a bootstrap token.
+            "--enable-bootstrap-token-auth"
           ];
         };
         kube-controller-manager = boot {
           serviceConfig.ExecStart = "${pkgs.kubernetes}/bin/kube-controller-manager --kubeconfig=${kube}/admin.kubeconfig --leader-elect=false"
             + " --service-account-private-key-file=${kube}/sa.key --root-ca-file=${kube}/ca.crt"
-            + " --controllers=garbage-collector-controller,namespace-controller,serviceaccount-controller,clusterrole-aggregation-controller";
+            + " --cluster-signing-cert-file=${kube}/ca.crt --cluster-signing-key-file=${kube}/ca.key"
+            + " --controllers=garbage-collector-controller,namespace-controller,serviceaccount-controller,clusterrole-aggregation-controller,certificatesigningrequest-signing-controller";
         };
 
         central-apiserver = pod "central-ectobase-apiserver-apiserver" { sa = "ectobase-apiserver"; mounts."/etc/ectobase/tls" = "${chart}/secret/ectobase-apiserver-tls"; };
@@ -133,8 +135,8 @@ let
 
         etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
-        credential-agent = pod "cell-ectobase-broker-credential-agent" { };
-        broker = pod "cell-ectobase-broker-broker" { mounts = inCell "broker"; };
+        # The Kubernetes that the broker keeps the cell's certificate in is central's here.
+        broker = pod "cell-ectobase-broker-broker" { sa = "ectobase-broker"; mounts = inCell "broker"; };
         cell-scheduler = pod "cell-ectobase-cell-scheduler-cell-scheduler" { mounts = inCell "scheduler"; };
         cell-controllers = pod "cell-ectobase-cell-controller-manager-cell-controller-manager" { mounts = inCell "controller-manager"; };
       };

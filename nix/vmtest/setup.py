@@ -125,10 +125,12 @@ def install_central():
 def install_cell():
     control.succeed("systemctl start cell-apiserver")
     wait("the cell's API", 120, lambda: control.succeed(f"kubectl --kubeconfig={CELL_ADMIN} get --raw /readyz"))
-    control.succeed("mkdir -p /etc/ectobase/bootstrap && cp /etc/vmtest/config/ectobase-bootstrap-kubeconfig /etc/ectobase/bootstrap/kubeconfig")
-    # central's controllers make the agent's ServiceAccount.
-    control.wait_until_succeeds("set -o pipefail; kubectl -n ectobase-cell-agents create token cell-a --duration=24h | tr -d '\n' >/etc/ectobase/bootstrap/token", timeout=120)
-    control.succeed("systemctl start credential-agent && systemctl start broker cell-scheduler cell-controllers")
+    # The broker's ServiceAccount and its right to the Secret of the join.
+    central("create namespace ectobase-cell-a")
+    central("apply -f /etc/vmtest/objects/cell.json")
+    identity("ectobase-broker")
+    control.succeed("set -o pipefail; /etc/vmtest-cell-join --server https://central.e2e:6443 --namespace ectobase-cell-a cell-a | kubectl apply -f -")
+    control.succeed("systemctl start broker cell-scheduler cell-controllers")
     # The suite's CellConfiguration (internal/harness/charts.go).
     apply({"apiVersion": "runtime.ectobase.dev/v1alpha1", "kind": "CellConfiguration", "metadata": {"name": "local"},
            "spec": {"hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s", "activationMargin": "10s"}}, cell=True)

@@ -71,10 +71,40 @@ func TestCellEgressPolicy(t *testing.T) {
 	}
 }
 
+// The broker alone may reach the hosting kube-apiserver, and nothing else that
+// the cell's other pods may not.
+func TestBrokerEgressPolicy(t *testing.T) {
+	ips := map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3"}
+	b, err := brokerEgressPolicy(CellA, ips)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"ectobase-e2e-broker-egress","namespace":"ectobase-cell-a"},` +
+		`"spec":{"egress":[{"ports":[{"port":6443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"172.18.0.2/32"}}]}],` +
+		`"podSelector":{"matchLabels":{"app.kubernetes.io/component":"broker","app.kubernetes.io/instance":"ectobase"}},"policyTypes":["Egress"]}}`
+	if string(b) != want {
+		t.Errorf("the broker's policy is\n  %s\nwant\n  %s", b, want)
+	}
+	if _, err := brokerEgressPolicy(CellA, nil); err == nil {
+		t.Error("a policy without the control plane's address succeeded")
+	}
+	e := &Env{NodeIPs: ips}
+	others, broker := e.CellEgressProbes(CellA, false, false), e.CellEgressProbes(CellA, false, true)
+	for i, p := range others {
+		hosting := p.Addr == "172.18.0.2:6443" || p.Addr == "kubernetes.default.svc.cluster.local:443"
+		if hosting && p.Open {
+			t.Errorf("any pod of the cell may reach %s", p.What)
+		}
+		if broker[i].Addr != p.Addr || broker[i].Open != (p.Open || hosting) {
+			t.Errorf("the broker's probe %+v, any other pod's %+v", broker[i], p)
+		}
+	}
+}
+
 // The probes include both sides, and the script's lines parse back.
 func TestEgressProbes(t *testing.T) {
 	e := &Env{NodeIPs: map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3"}}
-	probes := e.CellEgressProbes(CellB, false)
+	probes := e.CellEgressProbes(CellB, false, false)
 	var open, closed int
 	for _, p := range probes {
 		if p.Open {
@@ -143,7 +173,7 @@ func TestPartitionedCellEgress(t *testing.T) {
 		t.Errorf("the partitioned policy allows\n  %v\nwant the full one without central's endpoint\n  %v", got, kept)
 	}
 	e := &Env{NodeIPs: ips}
-	whole, partitioned := e.CellEgressProbes(CellB, false), e.CellEgressProbes(CellB, true)
+	whole, partitioned := e.CellEgressProbes(CellB, false, true), e.CellEgressProbes(CellB, true, true)
 	if len(whole) != len(partitioned) {
 		t.Fatalf("%d probes, %d when partitioned", len(whole), len(partitioned))
 	}

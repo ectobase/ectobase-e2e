@@ -7,7 +7,7 @@
 #   start/<release>-<workload>-<container>   a script that runs the container's
 #       command line, for a systemd unit; $(NAME) reads the unit's environment
 #   objects/<release>.yaml   everything else for central's API, without Secrets
-#   config/<ConfigMap>       a cell's kubeconfigs
+#   config/<ConfigMap>       the cell's kubeconfig
 #   secret/<Secret>/<key>    the certificates that the charts issue
 # Delegation is on here, and off in the charts and in the suite: the providers
 # also serve the cell directly, for the Machines that the cell recovers itself.
@@ -29,12 +29,10 @@ let
     broker.flags = { health-probe-bind-address = ":8181"; metrics-bind-address = "0"; };
     cellScheduler.flags = { health-probe-bind-address = ":8182"; metrics-bind-address = "0"; };
     cellControllerManager.flags = { health-probe-bind-address = ":8183"; metrics-bind-address = "0"; };
-    credentialAgent.flags.metrics-bind-address = "0";
     computelet = { nodeSelector = nowhere; flags = { cpu = "2"; memory = "1Gi"; }; };
     cell = {
       name = "cell-a";
       server = "https://${control}:9443";
-      central.server = "https://central.e2e:6443";
       hosts = lib.mapAttrsToList (name: ip: { inherit name; node = name; storageAddresses = [ ip ]; }) hosts;
     };
   };

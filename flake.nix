@@ -46,7 +46,7 @@
           inherit (core) image-ectobase-etcd image-ectobase-apiserver
             image-ectobase-controller-manager image-ectobase-broker
             image-ectobase-cell-scheduler image-ectobase-cell-controller-manager
-            image-ectobase-credential-agent image-ectobase-computelet;
+            image-ectobase-computelet;
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
@@ -58,9 +58,11 @@
           inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
           # The guest disk (nix/guest.nix): $out/disk.raw.
           guest = pkgs.callPackage ./nix/guest.nix { };
-          # The charts, from the same revisions as the images.
+          # The charts, and core's script with which a cell joins central, from
+          # the same revisions as the images.
           charts = pkgs.linkFarm "ectobase-e2e-charts" [
             { name = "ectobase"; path = "${ectobase}/deploy/helm/ectobase"; }
+            { name = "cell-join.sh"; path = "${ectobase}/hack/cell-join.sh"; }
             { name = "ceph"; path = "${provider-ceph}/deploy/helm/ectobase-provider-ceph"; }
             { name = "ch"; path = "${provider-ch}/deploy/helm/ectobase-provider-cloud-hypervisor"; }
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }

@@ -21,7 +21,6 @@ func TestImageTargets(t *testing.T) {
 		"image-ectobase-broker":                  infra,
 		"image-ectobase-cell-scheduler":          infra,
 		"image-ectobase-cell-controller-manager": infra,
-		"image-ectobase-credential-agent":        infra,
 		"image-ectobase-computelet":              hosts,
 		"image-ectobase-ceph-volumeprovider":     infra,
 		"image-ectobase-ceph-volumeplugin":       hosts,

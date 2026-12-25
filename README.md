@@ -41,11 +41,13 @@ Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
 `central.e2e:6443`, their cell-apiserver's NodePort and their hosts: not
 the hosting kube-apiserver (`kubernetes.default.svc`) and not central's
-in-cluster Services. Calico, the cluster's CNI in place of kindnet,
+in-cluster Services. The broker alone also reaches the hosting kube-apiserver
+(`ectobase-e2e-broker-egress`): it keeps the cell's certificate for central in
+the Secret `ectobase-cell-central` there. Calico, the cluster's CNI in place of kindnet,
 enforces it from a pod's first packet (kindnet's policy engine lets a
 new pod's first connections through), and the Environment scenario checks
-it from a fresh pod in each cell's namespace. This stands in
-for separate clusters: a cell must need nothing from the Kubernetes that
+it from fresh pods in each cell's namespace. This stands in
+for separate clusters: a cell must need nothing else from the Kubernetes that
 hosts it.
 
 The suite is the cell PoC's acceptance test (milestones M1 to M4): two
@@ -57,16 +59,15 @@ The scenarios run in order on one environment (`TestE2E` in
 `e2e/e2e_test.go`):
 1. Environment: every host Ready through its cell, each cell's egress
    policy holds (it reaches its own cell-apiserver and central's external
-   endpoint, not the hosting kube-apiserver, central's in-cluster Service
-   or the other cell's cell-apiserver);
+   endpoint, not the hosting kube-apiserver but for its broker, and not
+   central's in-cluster Service or the other cell's cell-apiserver);
 2. GoldenPath: Network, imported boot volumes (persistent storage), DHCP,
    host binding, ping, data across a power cycle; the volume's grant is
    authorized for its host's incarnation, with a credential that is not in
    the connection context and that no other host can read;
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
    certificates, and in central each cell's principal, with the very
-   token its broker uses (read from the broker's pod by an ephemeral
-   container), reads and writes nothing of the other cell's or central's
+   certificate its broker uses (read from the broker's Secret), reads and writes nothing of the other cell's or central's
    but its own cell's objects: not the other cell's grants or the
    volume credentials in them, and no cell changes a committed
    assignment;
@@ -454,7 +455,7 @@ kubectl annotate computecells.compute.ectobase.dev cell-b compute.ectobase.dev/r
 ```
 
 A kept environment (`E2E_KEEP=1`, `make e2e-up`) works for 7 days: the
-brokers' tokens to central and the cells' certificates expire then.
+cells' certificates expire then.
 Remove it with `make e2e-down` and make a new one.
 
 `make e2e-down` succeeds only when the host is clean. If it cannot run,

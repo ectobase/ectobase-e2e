@@ -35,11 +35,11 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // are not awaited, only their hooks (WaitReady waits for the rest). With delegation
 // on, evpn and ceph serve the cells directly too (DelegationEnv).
 //
-// Each cell, in its namespace (Cells): its egress NetworkPolicy first
-// (cellEgressPolicy), then core as a cell (cell-apiserver, a computelet per
-// host, the cell's broker with its credential agent, the cell scheduler and
+// Each cell, in its namespace (Cells): its egress NetworkPolicies first
+// (cellEgressPolicy, brokerEgressPolicy), then core as a cell (cell-apiserver, a
+// computelet per host, the cell's broker, the cell scheduler and
 // the cell controller manager, each under its own certificate; cellSecrets
-// makes their Secrets, cellCentralSecrets gives the broker its way to central), and
+// makes their Secrets, joinCell the broker's for central), and
 // on the cell's hosts cloud-hypervisor, with their migration certificates
 // only, and the bridge provider's agent. The cell releases are not awaited
 // either: their pods become ready once the cell-apiserver answers. Last,
@@ -167,11 +167,17 @@ func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) er
 	if err != nil {
 		return err
 	}
-	if err := e.Apply(ctx, policy); err != nil {
-		return fmt.Errorf("its egress NetworkPolicy: %w", err)
-	}
-	if err := cellCentralSecrets(ctx, e, c); err != nil {
+	brokers, err := brokerEgressPolicy(c, e.NodeIPs)
+	if err != nil {
 		return err
+	}
+	for _, p := range [][]byte{policy, brokers} {
+		if err := e.Apply(ctx, p); err != nil {
+			return fmt.Errorf("its egress NetworkPolicies: %w", err)
+		}
+	}
+	if err := joinCell(ctx, e, c); err != nil {
+		return fmt.Errorf("joining central: %w", err)
 	}
 	hosts, err := cellSecrets(ctx, e, c, pki)
 	if err != nil {
@@ -196,7 +202,7 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 			"-f", e.values("ectobase-cell"), "--set", "image.tag=" + e.Tags["ectobase"],
 			"--set", "cell.name=" + c.Name,
 			"--set", "cell.service.nodePort=" + strconv.Itoa(c.NodePort),
-			"--set", "cell.server=" + e.CellServer(c), "--set", "cell.central.server=" + CentralServer,
+			"--set", "cell.server=" + e.CellServer(c),
 			"--set-json", "cell.hosts=" + hosts, "--set-json", "computelet.nodeSelector=" + onCell},
 		append([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],

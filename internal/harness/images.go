@@ -38,7 +38,6 @@ var Images = []Image{
 	{"image-ectobase-broker", "ectobase", Infra},
 	{"image-ectobase-cell-scheduler", "ectobase", Infra},
 	{"image-ectobase-cell-controller-manager", "ectobase", Infra},
-	{"image-ectobase-credential-agent", "ectobase", Infra},
 	{"image-ectobase-computelet", "ectobase", Hosts},
 	{"image-ectobase-ceph-volumeprovider", "ceph", Infra},
 	{"image-ectobase-ceph-volumeplugin", "ceph", Hosts},

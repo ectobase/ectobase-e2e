@@ -14,9 +14,9 @@
 # flag any more: it is the cell's CellConfiguration local, which the
 # harness creates as the cell admin (charts.go). Each host offers 4 CPUs
 # and 4 GiB: four e2e-small Machines. The harness sets cell.name,
-# cell.service.nodePort, cell.server, cell.central.server and cell.hosts,
-# adds ectobase.dev/cell=<cell> to the computelets' nodeSelector, and
-# issues the certificates (charts.go).
+# cell.service.nodePort, cell.server and cell.hosts,
+# adds ectobase.dev/cell=<cell> to the computelets' nodeSelector,
+# issues the certificates (charts.go) and lets the cell join central (cells.go).
 # The broker renews the heartbeat Lease for 30s, central's
 # cell-lease-duration-max, and records the cell's execution authority for as
 # long; the cell scheduler and the computelets assume the same 2s clock

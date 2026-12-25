@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// A cell's releases go into its namespace, with its name and
-// NodePort; it reaches central only at the external endpoint; its
+// A cell's releases go into its namespace, with its name and NodePort; its
 // computelets, its cloud-hypervisor and its bridge agent run on its own
 // hosts only.
 func TestCellReleases(t *testing.T) {
@@ -25,7 +24,7 @@ func TestCellReleases(t *testing.T) {
 	for _, want := range []string{
 		"install ectobase /c/ectobase -n ectobase-cell-b -f /r/values/ectobase-cell.yaml",
 		"cell.name=cell-b", "cell.service.nodePort=30444",
-		"cell.server=https://172.18.0.3:30444", "cell.central.server=https://central.e2e:6443",
+		"cell.server=https://172.18.0.3:30444",
 		`cell.hosts=[{"name":"h"}]`, "computelet.nodeSelector=" + onCell,
 	} {
 		if !strings.Contains(core, want) {
