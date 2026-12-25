@@ -19,8 +19,8 @@
 #
 # The harness adds what depends on the environment (internal/harness/
 # volumeplugin.go): the hosts (volumeplugin.hosts) with the Secret of each
-# one's certificate, and the cells' CAs (volumePools[0].cellCAs), without which
-# no volume leaves a host but by a Fence.
+# one's certificate, without which no volume leaves a host but by a Fence. The
+# volumeprovider finds the cells and their CAs in central.
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf

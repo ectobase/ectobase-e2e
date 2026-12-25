@@ -102,21 +102,14 @@ def install_central():
            "spec": {"hostRanges": [f"{ip}/32" for ip in ips.values()]}})
 
     # The providers' central parts, registered by their charts' Jobs.
-    uid = get("computecells cell-a")["metadata"]["uid"]
-    control.succeed(f"mkdir -p /etc/ectobase/cell-ca/{uid} && cp /srv/pki/cell/ca.crt /etc/ectobase/cell-ca/{uid}/")
-    control.succeed("mkdir -p /run/systemd/system/ceph-volumeprovider.service.d && "
-                    f"printf '[Service]\nEnvironment=CELL_UID={uid}\n' >/run/systemd/system/ceph-volumeprovider.service.d/cell.conf")
+    # Every cell gets their CA through central.
+    central("-n ectobase-providers create secret generic ectobase-provider-ca-a --from-file=tls.crt=/srv/pki/providers/ca.crt")
     for who in ["clients", "originators"]:
         control.succeed(f"mkdir -p /etc/ectobase/evpn/{who} && openssl rand -hex 16 | tr -d '\n' >/etc/ectobase/evpn/{who}/password")
     for release, sas in {"evpn": ["evpn-register", "evpn-controller"], "ceph": ["ceph-register", "ceph-volumeprovider-ceph-a"]}.items():
         control.wait_until_succeeds(f"kubectl apply -f /etc/vmtest/objects/{release}.json", timeout=60)
         for sa in sas:
             identity(sa)
-    # --cells-config, the same of both, from the charts' ConfigMaps.
-    cells = {get(f"-n ectobase-providers configmaps {name}")["data"]["cells.yaml"] for name in ["evpn-controller-cells", "ceph-volumeprovider-ceph-a-cells"]}
-    assert len(cells) == 1, cells
-    control.succeed(f"mkdir -p /etc/ectobase/cells-config && printf %s {shlex.quote(cells.pop().replace('CELL_UID', uid))} >/etc/ectobase/cells-config/cells.yaml")
-    control.succeed("systemctl daemon-reload")
     control.wait_until_succeeds("systemctl start evpn-register", timeout=60)
     control.wait_until_succeeds("systemctl start ceph-register", timeout=60)
     control.succeed("systemctl start evpn-rr evpn-controller ceph-volumeprovider")
@@ -131,6 +124,11 @@ def install_cell():
     identity("ectobase-broker")
     control.succeed("set -o pipefail; /etc/vmtest-cell-join --server https://central.e2e:6443 --namespace ectobase-cell-a cell-a | kubectl apply -f -")
     control.succeed("systemctl start broker cell-scheduler cell-controllers")
+    # What the kubelet does with the ConfigMap that the broker fills: the cell-apiserver
+    # takes the providers' CA from it.
+    trust = wait("the CAs from central", 120, lambda: next(d for d in [get("-n ectobase-cell-a configmap ectobase-central-trust")["data"]] if d["provider-ca.crt"]))
+    for name, content in trust.items():
+        control.succeed(f"printf %s {shlex.quote(content)} >/etc/ectobase/central-trust/{name}")
     # The suite's CellConfiguration (internal/harness/charts.go).
     apply({"apiVersion": "runtime.ectobase.dev/v1alpha1", "kind": "CellConfiguration", "metadata": {"name": "local"},
            "spec": {"hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s", "activationMargin": "10s"}}, cell=True)
@@ -145,7 +143,7 @@ def install_hosts():
         h.copy_from_host(os.environ["ECTOBASE_VMTEST_BIN"] + "/e2e-console", "/usr/local/bin/e2e-console")
         h.succeed("touch /etc/ectobase/ready && sync && systemctl start evpn-node volumeplugin machineruntime computelet")
     wait("the cell to be ready", 300, lambda: all(condition(get("computecells cell-a"), c)["status"] == "True"
-         for c in ["Registered", "Connected", "HealthReported", "SchedulingReady", "RecoveryControllerReady"]))
+         for c in ["Registered", "Connected", "HealthReported", "SchedulingReady", "Trusted", "RecoveryControllerReady"]))
     for name in hosts:
         wait(f"{name} to be Ready", 120, lambda: condition(get(f"hosts.runtime.ectobase.dev {name}", cell=True), "Ready")["status"] == "True")
 

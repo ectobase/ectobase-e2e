@@ -34,8 +34,15 @@ report a host ready before anything that needs it is placed there, and Up
 ends only when every provider reports every host ready.
 
 Each host's ceph volumeplugin is a Deployment of its own with a certificate
-from its cell's CA, with which it signs that it let go of a volume. An older
-chart's DaemonSet installs as before, for the benchmark's comparison.
+from its cell's CA, with which it signs that it let go of a volume.
+Cloud-hypervisor is a Deployment for each host too. An older
+ceph chart's DaemonSet installs as before, for the benchmark's comparison.
+
+The harness issues all certificates itself, like an operator with a PKI of their own; no
+cert-manager runs. Each cell has a CA. The providers have another one, in the Secret
+`ectobase-provider-ca-a` of `ectobase-providers`: central gives it to every cell, with the
+CAs of all cells. A cell takes no VM before it is `Trusted`: it has them, and every other
+connected cell has its CA.
 
 Each cell's namespace has a NetworkPolicy (`ectobase-e2e-cell-egress`)
 that lets its pods reach only their own namespace, the cluster DNS,
@@ -208,7 +215,7 @@ What the opt-in sets (`internal/harness/live.go`, `values/live-*.yaml`):
 
 | Component | Setting |
 |---|---|
-| cloud-hypervisor | `disable-live-migration: false`, and a certificate per host for the migration stream (one CA for all cells). `live-migration-min-uptime` stays at 10s: it makes a deadlock early in a guest's boot rarer (cloud-hypervisor#9463) |
+| cloud-hypervisor | `disable-live-migration: false`, and a certificate per host for the migration stream, from its cell's CA, in the Secret `ectobase-migration-<host>`. Each end checks the other with the CAs of all cells, which come from central. `live-migration-min-uptime` stays at 10s: it makes a deadlock early in a guest's boot rarer (cloud-hypervisor#9463) |
 | ceph | `--experimental-volume-writer-handoff` |
 | evpn, core | no switch: the classes allow live migration (`manifests/central.yaml`) and the providers' capabilities decide |
 
@@ -271,7 +278,7 @@ every other suite refuses such an environment. What it sets
 
 | Component | Setting |
 |---|---|
-| ceph, evpn | `enableDelegation`, and both cells in `cells`: each provider serves each cell directly, with a client certificate of the cell's CA |
+| ceph, evpn | `enableDelegation`: each provider serves each cell directly. It finds the cells in central, and has one certificate for all of them, from the providers' CA |
 | core | no switch: the MachineClass `e2e-small-delegated` asks for it (`manifests/delegation.yaml`) |
 
 Up fails unless both providers then offer `delegation` and renew their Lease in each

@@ -39,10 +39,10 @@ func TestCellNotReady(t *testing.T) {
 	all := []Condition{
 		{Type: "Registered", Status: "True"}, {Type: "Connected", Status: "True"},
 		{Type: "HealthReported", Status: "True"}, {Type: "SchedulingReady", Status: "True"},
-		{Type: "RecoveryControllerReady", Status: "True"},
+		{Type: "Trusted", Status: "True"}, {Type: "RecoveryControllerReady", Status: "True"},
 	}
 	if err := cellNotReady(cell(all...)); err != nil {
-		t.Errorf("a cell with all five conditions True: %v", err)
+		t.Errorf("a cell with all six conditions True: %v", err)
 	}
 	for i, c := range all {
 		missing := slices.Delete(slices.Clone(all), i, i+1)

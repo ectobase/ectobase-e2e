@@ -67,23 +67,6 @@ func TestLiveMigrationMissing(t *testing.T) {
 	}
 }
 
-func TestMigrationFilesAreTheCellsOwn(t *testing.T) {
-	all := map[string][]byte{"ca.pem": nil}
-	for _, h := range AllHosts() {
-		all[h+".pem"], all[h+"-key.pem"] = nil, nil
-	}
-	got := migrationFiles(all, CellB)
-	h := CellB.Hosts[0]
-	if len(got) != 3 {
-		t.Errorf("cell-b gets %d files, want the CA and its one host's", len(got))
-	}
-	for _, f := range []string{"ca.pem", h + ".pem", h + "-key.pem"} {
-		if _, ok := got[f]; !ok {
-			t.Errorf("cell-b lacks %s", f)
-		}
-	}
-}
-
 const (
 	attA = "0b8f1f6e-3c1d-4a55-9d2e-0123456789ab"
 	attB = "1b8f1f6e-3c1d-4a55-9d2e-0123456789ab"

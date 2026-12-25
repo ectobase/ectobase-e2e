@@ -31,7 +31,8 @@ func TestCellReleases(t *testing.T) {
 			t.Errorf("the core release lacks %q: %s", want, core)
 		}
 	}
-	for _, want := range []string{"install ch /c/ch -n ectobase-cell-b -f /r/values/ch.yaml", "image.tag=ch1", "machineruntime.nodeSelector=" + onCell} {
+	for _, want := range []string{"install ch /c/ch -n ectobase-cell-b -f /r/values/ch.yaml", "image.tag=ch1",
+		`machineruntime.hosts=[{"name":"ectobase-e2e-worker4","node":"ectobase-e2e-worker4"}]`} {
 		if !strings.Contains(ch, want) {
 			t.Errorf("the cloud-hypervisor release lacks %q: %s", want, ch)
 		}

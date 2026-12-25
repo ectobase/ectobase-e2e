@@ -16,8 +16,8 @@ import (
 // What provider-ceph's volumeplugin needs so that a volume leaves its host on
 // the host's word, without a Fence (its docs/operations.md, "How a holder
 // ends"; core docs/deployment.md, "Release statements"): on each host a
-// certificate that signs the statement, and in central the cells' CAs that the
-// volumeprovider checks the signatures with.
+// certificate that signs the statement. The volumeprovider checks the signature
+// with the cell's CA, which it finds in central.
 //
 // An older chart runs the plugin as one DaemonSet, signs nothing and ignores
 // these values. The downtime benchmark installs both with this harness.
@@ -29,72 +29,46 @@ const pluginDaemonSet = "ceph-volumeplugin"
 // namespace. The chart's name.
 func pluginSecret(host string) string { return "ectobase-volumeplugin-" + host }
 
-// cellCASecret holds c's CA for the volumeprovider, in ProvidersNamespace.
-func cellCASecret(c *Cell) string { return VolumePool + "-" + c.Name + "-ca" }
-
-// releaseSecrets makes the Secrets of cell c that ceph's release mounts, from
-// c's PKI (CellPKI): the cell's CA for the volumeprovider, and the certificate
-// of each host's volumeplugin.
+// releaseSecrets makes the Secret of each volumeplugin of cell c, from c's PKI
+// (CellPKI).
 func releaseSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) error {
-	if err := e.ApplySecret(ctx, ProvidersNamespace, cellCASecret(c), "Opaque", map[string][]byte{"ca.crt": files["ca.crt"]}); err != nil {
-		return err
-	}
 	for _, h := range c.Hosts {
-		who := "volumeplugin-" + h
-		if err := e.ApplySecret(ctx, SystemNamespace, pluginSecret(h), "Opaque", map[string][]byte{
-			"tls.crt": files[who+".crt"], "tls.key": files[who+".key"],
-		}); err != nil {
+		if err := e.ApplySecret(ctx, SystemNamespace, pluginSecret(h), "Opaque", tlsFiles(files, "volumeplugin-"+h)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// cephRelease are helm's arguments for provider-ceph's release: the
-// volumeprovider with the CA of every cell, by the UID of its ComputeCell
-// (uids, by the cell's name), and a volumeplugin on every host; with delegation on,
-// it serves the cells directly too.
-func cephRelease(e *Env, uids map[string]string) ([]string, error) {
-	var cas, hosts []map[string]string
-	for _, c := range Cells {
-		uid := uids[c.Name]
-		if uid == "" {
-			return nil, fmt.Errorf("the ComputeCell %s has no UID", c.Name)
-		}
-		cas = append(cas, map[string]string{"uid": uid, "secret": cellCASecret(c)})
-		for _, h := range c.Hosts {
-			hosts = append(hosts, map[string]string{"name": h, "node": h})
-		}
+// tlsFiles are name's certificate and key in files, as a Secret has them.
+func tlsFiles(files map[string][]byte, name string) map[string][]byte {
+	return map[string][]byte{"tls.crt": files[name+".crt"], "tls.key": files[name+".key"]}
+}
+
+// chartHosts are hosts as the charts take them that make a Deployment for each:
+// a JSON list with every host on its own node.
+func chartHosts(hosts []string) string {
+	var list []map[string]string
+	for _, h := range hosts {
+		list = append(list, map[string]string{"name": h, "node": h})
 	}
-	ca, err := json.Marshal(cas)
-	if err != nil {
-		return nil, err
-	}
-	host, err := json.Marshal(hosts)
-	if err != nil {
-		return nil, err
-	}
-	delegation, err := e.delegationValues(cephInCell, "volumeprovider.enableDelegation", "volumePools[0].cells", uids)
-	if err != nil {
-		return nil, err
-	}
+	b, _ := json.Marshal(list) // of strings: cannot fail
+	return string(b)
+}
+
+// cephRelease are helm's arguments for provider-ceph's release: the volumeprovider,
+// which finds the cells in central, and a volumeplugin on every host; with
+// delegation on, it serves the cells directly too.
+func cephRelease(e *Env) []string {
 	return slices.Concat([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
 		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"],
-		"--set-json", "volumePools[0].cellCAs=" + string(ca), "--set-json", "volumeplugin.hosts=" + string(host),
-		"--timeout", "5m"}, e.liveValues("ceph"), delegation), nil
+		"--set-json", "volumeplugin.hosts=" + chartHosts(AllHosts()),
+		"--timeout", "5m"}, e.liveValues("ceph"), e.delegationValues("volumeprovider.enableDelegation"))
 }
 
 // installCeph installs provider-ceph's release.
 func installCeph(ctx context.Context, e *Env) error {
-	uids, err := e.cellUIDs(ctx)
-	if err != nil {
-		return err
-	}
-	args, err := cephRelease(e, uids)
-	if err != nil {
-		return err
-	}
-	if _, err := e.Helm(ctx, args...); err != nil {
+	if _, err := e.Helm(ctx, cephRelease(e)...); err != nil {
 		return err
 	}
 	perHost, err := e.agentPerHost(ctx, CephAgent)

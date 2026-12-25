@@ -61,19 +61,6 @@ func (e *Env) hostRanges(c *Cell) []string {
 	return out
 }
 
-// cellUIDs are the UIDs of the cells' ComputeCells, by the cell's name.
-func (e *Env) cellUIDs(ctx context.Context) (map[string]string, error) {
-	uids := map[string]string{}
-	for _, c := range Cells {
-		var cc ComputeCell
-		if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
-			return nil, err
-		}
-		uids[c.Name] = cc.Metadata.UID
-	}
-	return uids, nil
-}
-
 // CreateCells registers the cells in central as an operator does: a
 // ComputeCell for each. Central's controller manager then makes each
 // cell's heartbeat Lease and its right to it.
@@ -123,7 +110,7 @@ func (e *Env) CellCertificate(ctx context.Context, c *Cell) (crt, key string, er
 // on it (core cell.PlaceableConditions), and RecoveryControllerReady:
 // the broker derives it from the cell controller manager's progress Lease,
 // and without it no lost host is recovered (cell-controllers spec §5.3).
-var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady", "RecoveryControllerReady"}
+var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady", "Trusted", "RecoveryControllerReady"}
 
 // cellNotReady is nil when every condition of cellConditions is True on
 // cc, else an error with the first one that is not and its reason and

@@ -69,8 +69,8 @@ const (
 	// HostLabel labels the hosts, and taints them (NoSchedule): only the
 	// hosts' DaemonSets, volumeplugins and computelets tolerate it.
 	HostLabel = "ectobase.dev/host"
-	// CellLabel labels each host with its cell's name: a cell's
-	// cloud-hypervisor release selects its own hosts by it.
+	// CellLabel labels each host with its cell's name: a cell's computelets
+	// and bridge agent select its own hosts by it.
 	CellLabel = "ectobase.dev/cell"
 	// ConsolePath is where e2e-console is installed on every host.
 	ConsolePath = "/opt/e2e/bin/e2e-console"

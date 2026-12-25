@@ -5,7 +5,6 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -22,8 +21,9 @@ import (
 // Core has no switch of its own (its docs/deployment.md, "Turning on
 // delegation"). On, the opt-in sets what that takes:
 //   - ceph's volumeprovider and evpn's controller offer delegation
-//     (enableDelegation) and serve every cell directly (cells), each with a
-//     client certificate of the cell's CA (providerSecrets);
+//     (enableDelegation) and serve every cell directly, which they find in
+//     central. Each has one certificate for all of them, of the providers' CA
+//     (providerSecrets);
 //   - the MachineClass DelegatedClass asks for it (manifests/delegation.yaml).
 //     Machines of MachineClass stay central's.
 //
@@ -42,78 +42,58 @@ func (e *Env) CheckDelegation() error {
 	return checkOptIn(DelegationEnv, "delegation", e.Delegation)
 }
 
-// cellProvider is a provider that serves the cells directly: its client
-// certificate in a CellPKI, the certificate's CN, the prefix of its Secrets in
-// ProvidersNamespace, and the Lease that it renews in each cell's
-// ElectionNamespace.
-type cellProvider struct{ cert, user, secret, lease string }
+// cellProvider is a provider that serves the cells directly: the CN of its
+// certificate for them, the certificate's Secret in ProvidersNamespace (the name is
+// the chart's), and the Lease that it renews in each cell's ElectionNamespace.
+type cellProvider struct{ user, secret, lease string }
 
-var (
-	cephInCell = cellProvider{"provider-ceph", "system:provider:volumepool/" + VolumePool, VolumePool, "volume-pool." + VolumePool}
-	evpnInCell = cellProvider{"provider-evpn", "system:provider:" + NetworkPlugin, "evpn", "network-plugin." + NetworkPlugin}
+var cellProviders = []cellProvider{
+	{"system:provider:volumepool/" + VolumePool, "ceph-volumeprovider-" + VolumePool + "-cells", "volume-pool." + VolumePool},
+	{"system:provider:" + NetworkPlugin, "evpn-controller-cells", "network-plugin." + NetworkPlugin},
+}
 
-	cellProviders = []cellProvider{cephInCell, evpnInCell}
-)
+// providerCASecret has the providers' CA in ProvidersNamespace, for central's
+// controller manager (core's chart, providerCA.names: [a]).
+const providerCASecret = "ectobase-provider-ca-a"
 
-// secretFor is the Secret with p's kubeconfig for cell c.
-func (p cellProvider) secretFor(c *Cell) string { return p.secret + "-" + c.Name }
-
-// providerSecrets makes, in ProvidersNamespace, each provider's kubeconfig for
-// each cell, with its certificate from the cell's PKI (CellPKI).
-func providerSecrets(ctx context.Context, e *Env, pkis map[*Cell]map[string][]byte) error {
-	for _, c := range Cells {
-		for _, p := range cellProviders {
-			if err := e.ApplySecret(ctx, ProvidersNamespace, p.secretFor(c), "Opaque", map[string][]byte{
-				"kubeconfig": CellKubeconfig(e.CellServer(c), pkis[c], p.cert),
-			}); err != nil {
-				return err
-			}
+// providerSecrets makes the providers' CA known to central, which gives it to every
+// cell, and with delegation on each provider's certificate of it. Core's release
+// made ProvidersNamespace.
+func providerSecrets(ctx context.Context, e *Env) error {
+	files, err := ProvidersPKI(time.Now())
+	if err != nil {
+		return err
+	}
+	if err := e.ApplySecret(ctx, ProvidersNamespace, providerCASecret, "Opaque", map[string][]byte{"tls.crt": files["ca.crt"]}); err != nil {
+		return err
+	}
+	if !e.Delegation {
+		return nil
+	}
+	for _, p := range cellProviders {
+		if err := e.ApplySecret(ctx, ProvidersNamespace, p.secret, "Opaque", tlsFiles(files, p.secret)); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// delegationValues are helm's extra arguments for p's release with delegation on:
-// enable, the chart's switch, and cells, its list of the cells that p serves, each
-// by the UID of its ComputeCell (uids, by the cell's name) and with the host ranges
-// of that. Off, there are none.
-func (e *Env) delegationValues(p cellProvider, enable, cells string, uids map[string]string) ([]string, error) {
+// delegationValues are helm's extra arguments for a provider's release with
+// delegation on: enable is the chart's switch. Off, there are none.
+func (e *Env) delegationValues(enable string) []string {
 	if !e.Delegation {
-		return nil, nil
+		return nil
 	}
-	var list []map[string]any
-	for _, c := range Cells {
-		uid := uids[c.Name]
-		if uid == "" {
-			return nil, fmt.Errorf("the ComputeCell %s has no UID", c.Name)
-		}
-		list = append(list, map[string]any{"name": c.Name, "uid": uid, "hostRanges": e.hostRanges(c), "kubeconfigSecret": p.secretFor(c)})
-	}
-	b, err := json.Marshal(list)
-	if err != nil {
-		return nil, err
-	}
-	return []string{"--set", enable + "=true", "--set-json", cells + "=" + string(b)}, nil
+	return []string{"--set", enable + "=true"}
 }
 
-// prepareDelegation makes DelegatedClass and the providers' Secrets, from the cells'
-// PKIs, and returns helm's extra arguments for evpn's release. The ComputeCells exist.
-func prepareDelegation(ctx context.Context, e *Env, pkis map[*Cell]map[string][]byte) ([]string, error) {
+// createDelegatedClass makes DelegatedClass.
+func createDelegatedClass(ctx context.Context, e *Env) error {
 	manifest, err := os.ReadFile(filepath.Join(e.Repo, "manifests", "delegation.yaml"))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := e.Apply(ctx, manifest); err != nil {
-		return nil, err
-	}
-	if err := providerSecrets(ctx, e, pkis); err != nil {
-		return nil, err
-	}
-	uids, err := e.cellUIDs(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return e.delegationValues(evpnInCell, "controller.enableDelegation", "controller.cells", uids)
+	return e.Apply(ctx, manifest)
 }
 
 // delegationCapability is what a VolumePool or a NetworkPlugin has that takes part

@@ -36,22 +36,17 @@ let
       hosts = lib.mapAttrsToList (name: ip: { inherit name; node = name; storageAddresses = [ ip ]; }) hosts;
     };
   };
-  # A provider's entry for the cell. setup.py writes the ComputeCell's UID.
-  cells = secret: [ {
-    name = "cell-a";
-    uid = "CELL_UID";
-    hostRanges = map (ip: "${ip}/32") (lib.attrValues hosts);
-    kubeconfigSecret = secret;
-  } ];
+  # As the charts take them that make a Deployment for each.
+  onHosts = lib.mapAttrsToList (name: _: { inherit name; node = name; }) hosts;
   ceph = json "ceph.json" {
     image.tag = "vmtest";
     volumeprovider.enableDelegation = true;
-    volumeplugin = { nodeSelector = nowhere; hosts = lib.mapAttrsToList (name: _: { inherit name; node = name; }) hosts; };
+    volumeplugin = { nodeSelector = nowhere; hosts = onHosts; };
   };
-  ch = json "ch.json" { image.tag = "vmtest"; machineruntime.nodeSelector = nowhere; };
+  ch = json "ch.json" { image.tag = "vmtest"; machineruntime = { nodeSelector = nowhere; hosts = onHosts; }; };
   evpn = json "evpn.json" {
     image.tag = "vmtest";
-    controller = { enableDelegation = true; cells = cells "evpn-cell-a"; flags.rr = [ control ]; };
+    controller = { enableDelegation = true; flags.rr = [ control ]; };
     rr.flags = { clients = [ "192.168.1.0/24" ]; originator = [ control ]; };
     node.flags.rr = [ control ];
   };
@@ -85,14 +80,12 @@ pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kube
   }
   render central ectobase ectobase-system ectobase -f $values/ectobase-central.yaml -f ${central}
   render cell ectobase ectobase-cell-a ectobase -f $values/ectobase-cell.yaml -f ${cell}
-  render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f ${ceph} \
-    --set-json 'volumePools[0].cellCAs=[{"secret":"cell-ca","uid":"$(CELL_UID)"}]' \
-    --set-json 'volumePools[0].cells=${builtins.toJSON (cells "ceph-a-cell-a")}'
+  render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f ${ceph}
   render ch ch ectobase-cell-a ch -f $values/ch.yaml -f ${ch}
   render evpn evpn ectobase-evpn-system evpn -f $values/evpn.yaml -f ${evpn}
   # What the image's entrypoint names: the bundle that install-host unpacked.
   echo 'set -- $(for a in cloud-hypervisor:bin/cloud-hypervisor firmware:FV/CLOUDHV.fd relay:bin/ectobase-ch-relay; do echo --''${a%%:*}=$(echo /opt/ectobase/*/''${a#*:}); done)' >bundle
-  sed -i '2r bundle' $out/start/ch-ch-machineruntime-machineruntime
+  sed -i '2r bundle' $out/start/ch-ch-machineruntime-*-machineruntime
   jq -c '.[] | select(.kind == "ConfigMap" and .data.kubeconfig)' cell.json | while read -r l; do
     jq -r .data.kubeconfig <<<"$l" >$out/config/$(jq -r .metadata.name <<<"$l")
   done

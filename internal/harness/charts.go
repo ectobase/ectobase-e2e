@@ -33,15 +33,16 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // which core's release makes. The Job runs once the release's objects exist
 // and the provider exits until it is registered, so the providers' releases
 // are not awaited, only their hooks (WaitReady waits for the rest). With delegation
-// on, evpn and ceph serve the cells directly too (DelegationEnv).
+// on, evpn and ceph serve the cells directly too (DelegationEnv). The Secrets are
+// filled here, as by an operator with a PKI of their own: no cert-manager runs.
 //
 // Each cell, in its namespace (Cells): its egress NetworkPolicies first
 // (cellEgressPolicy, brokerEgressPolicy), then core as a cell (cell-apiserver, a
 // computelet per host, the cell's broker, the cell scheduler and
 // the cell controller manager, each under its own certificate; cellSecrets
 // makes their Secrets, joinCell the broker's for central), and
-// on the cell's hosts cloud-hypervisor, with their migration certificates
-// only, and the bridge provider's agent. The cell releases are not awaited
+// on the cell's hosts cloud-hypervisor, one Deployment for each,
+// and the bridge provider's agent. The cell releases are not awaited
 // either: their pods become ready once the cell-apiserver answers. Last,
 // each cell gets its CellConfiguration (configureCell) once its
 // cell-apiserver is ready.
@@ -55,7 +56,7 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 		pkis[c] = files
 	}
 	clients, originators := RandomPassword(), RandomPassword()
-	if err := installCentral(ctx, e, clients, originators, pkis); err != nil {
+	if err := installCentral(ctx, e, clients, originators); err != nil {
 		return fmt.Errorf("central: %w", err)
 	}
 	for _, c := range Cells {
@@ -65,11 +66,6 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	}
 	if err := installCeph(ctx, e); err != nil {
 		return fmt.Errorf("ceph: %w", err)
-	}
-	if e.LiveMigration {
-		if err := applyMigrationTLS(ctx, e); err != nil {
-			return fmt.Errorf("the migration certificates: %w", err)
-		}
 	}
 	for _, c := range Cells {
 		if err := installCell(ctx, e, c, pkis[c]); err != nil {
@@ -84,9 +80,9 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	return nil
 }
 
-// installCentral installs core and the providers in central, but for ceph. With
-// delegation on, the providers' certificates for the cells (pkis) come first.
-func installCentral(ctx context.Context, e *Env, clients, originators string, pkis map[*Cell]map[string][]byte) error {
+// installCentral installs core and the providers in central, but for ceph. The
+// providers' CA and certificates for the cells come first (providerSecrets).
+func installCentral(ctx context.Context, e *Env, clients, originators string) error {
 	infra := e.NodeIPs[InfraNode]
 	if _, err := e.Helm(ctx, "install", "ectobase", e.chart("ectobase"), "-n", SystemNamespace, "--create-namespace",
 		"-f", e.values("ectobase-central"), "--set", "image.tag="+e.Tags["ectobase"], "--wait", "--timeout", "5m"); err != nil {
@@ -105,9 +101,11 @@ func installCentral(ctx context.Context, e *Env, clients, originators string, pk
 	if err := e.CreateCells(ctx); err != nil {
 		return err
 	}
-	var delegation []string
+	if err := providerSecrets(ctx, e); err != nil {
+		return fmt.Errorf("the providers' certificates: %w", err)
+	}
 	if e.Delegation {
-		if delegation, err = prepareDelegation(ctx, e, pkis); err != nil {
+		if err := createDelegatedClass(ctx, e); err != nil {
 			return fmt.Errorf("delegation: %w", err)
 		}
 	}
@@ -129,7 +127,7 @@ func installCentral(ctx context.Context, e *Env, clients, originators string, pk
 		"--set-json", fmt.Sprintf("rr.flags.clients=[%q]", e.Subnet),
 		"--set-json", fmt.Sprintf("rr.flags.originator=[%q]", infra),
 		"--set-json", fmt.Sprintf("node.flags.rr=[%q]", infra),
-		"--timeout", "5m"}, delegation...)...); err != nil {
+		"--timeout", "5m"}, e.delegationValues("controller.enableDelegation")...)...); err != nil {
 		return err
 	}
 	if _, err := e.Helm(ctx, "install", "bridge", e.chart("bridge"), "-n", BridgeNamespace, "--create-namespace",
@@ -193,7 +191,7 @@ func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) er
 
 // cellReleases are helm's arguments for cell c's releases: core as the
 // cell, and cloud-hypervisor and the bridge provider's agent on the cell's
-// hosts. hosts is the chart's
+// hosts. hosts is core's
 // cell.hosts as JSON (cellSecrets).
 func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 	onCell := fmt.Sprintf(`{%q:"true",%q:%q}`, HostLabel, CellLabel, c.Name)
@@ -206,7 +204,7 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 			"--set-json", "cell.hosts=" + hosts, "--set-json", "computelet.nodeSelector=" + onCell},
 		append([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],
-			"--set-json", "machineruntime.nodeSelector=" + onCell}, e.liveValues("ch")...),
+			"--set-json", "machineruntime.hosts=" + chartHosts(c.Hosts)}, e.liveValues("ch")...),
 		{"install", "bridge", e.chart("bridge"), "-n", c.Namespace, "--skip-crds",
 			"-f", e.values("bridge"), "--set", "image.tag=" + e.Tags["bridge"],
 			"--set", "controller.enabled=false", "--set-json", "node.nodeSelector=" + onCell},
@@ -228,7 +226,8 @@ func cellPKI(e *Env, c *Cell) (map[string][]byte, error) {
 // Secrets the chart's cell mode mounts: ectobase-cell-tls (serving),
 // ectobase-cell-broker, ectobase-cell-scheduler,
 // ectobase-cell-controller-manager and one ectobase-hypervisor-<host> per
-// host, each with ca.crt. The chart's names are fixed: the namespace
+// host, each with ca.crt; with live migration on, also the
+// ectobase-migration-<host> of cloud-hypervisor's. The chart's names are fixed: the namespace
 // scopes them to the cell. It writes the cell-admin's and every host's
 // kubeconfig into the state directory, and returns the chart's cell.hosts
 // as JSON: each host on its own node, with its node IP as its only storage
@@ -242,11 +241,14 @@ func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) 
 		"ectobase-cell-scheduler": "scheduler", "ectobase-cell-controller-manager": "controller-manager"}
 	for _, h := range c.Hosts {
 		secrets["ectobase-hypervisor-"+h] = "hypervisor-" + h
+		if e.LiveMigration {
+			secrets["ectobase-migration-"+h] = "migration-" + h
+		}
 	}
 	for name, who := range secrets {
-		if err := e.ApplySecret(ctx, c.Namespace, name, "Opaque", map[string][]byte{
-			"tls.crt": files[who+".crt"], "tls.key": files[who+".key"], "ca.crt": files["ca.crt"],
-		}); err != nil {
+		data := tlsFiles(files, who)
+		data["ca.crt"] = files["ca.crt"]
+		if err := e.ApplySecret(ctx, c.Namespace, name, "Opaque", data); err != nil {
 			return "", err
 		}
 	}

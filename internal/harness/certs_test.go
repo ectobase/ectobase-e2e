@@ -39,10 +39,6 @@ func TestCellPKI(t *testing.T) {
 	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins", x509.ExtKeyUsageClientAuth)
-	// The providers that serve the cell directly (core docs/deployment.md, "Turning on
-	// delegation").
-	assertSubject(t, files, "provider-ceph", "system:provider:volumepool/ceph-a", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
-	assertSubject(t, files, "provider-evpn", "system:provider:evpn.ectobase.dev", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
 	// A volume plugin's signs statements and does nothing else: not even its
 	// host's, and no server takes it for a client's (core docs/deployment.md).
 	for h := range hosts {
@@ -51,11 +47,16 @@ func TestCellPKI(t *testing.T) {
 			t.Errorf("%s is for the uses %v and names %v %v; want code signing alone, and no address", p.Subject.CommonName, p.ExtKeyUsage, p.IPAddresses, p.DNSNames)
 		}
 	}
-	// A host's certificate names exactly its storage addresses (spec §4.2).
+	// A machine runtime's is for both ends of a live migration, by the name and the
+	// group that the other end asks for.
+	m := assertSubject(t, files, "migration-ectobase-cell-a-worker", "system:migration:ectobase-cell-a-worker", "ectobase:migration", x509.ExtKeyUsageServerAuth)
+	assertSubject(t, files, "migration-ectobase-cell-a-worker", "system:migration:ectobase-cell-a-worker", "ectobase:migration", x509.ExtKeyUsageClientAuth)
+	// A host's certificate names exactly its storage addresses (spec §4.2), and its
+	// machine runtime's the address that the other host dials: the node's IP too.
 	for _, c := range []struct {
 		cert *x509.Certificate
 		want string
-	}{{w, "172.18.0.3"}, {w2, "172.18.0.4"}} {
+	}{{w, "172.18.0.3"}, {w2, "172.18.0.4"}, {m, "172.18.0.3"}} {
 		if len(c.cert.IPAddresses) != 1 || !c.cert.IPAddresses[0].Equal(net.ParseIP(c.want)) {
 			t.Errorf("%s names %v, want exactly %s", c.cert.Subject.CommonName, c.cert.IPAddresses, c.want)
 		}
@@ -104,39 +105,13 @@ func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string, us
 	return cert
 }
 
-func TestMigrationTLS(t *testing.T) {
-	hosts := map[string]string{"ectobase-e2e-worker2": "172.18.0.3", "ectobase-e2e-worker4": "172.18.0.6"}
-	files, err := MigrationTLS(hosts, time.Now())
+// The providers' CA is no cell's, and each provider has one certificate of it for
+// all cells (core docs/deployment.md, "The providers' CA").
+func TestProvidersPKI(t *testing.T) {
+	files, err := ProvidersPKI(time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 1+2*len(hosts) {
-		t.Fatalf("%d files, want ca.pem and a certificate and key per host", len(files))
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(files["ca.pem"]) {
-		t.Fatal("ca.pem holds no certificate")
-	}
-	for node, ip := range hosts {
-		pair, err := tls.X509KeyPair(files[node+".pem"], files[node+"-key.pem"])
-		if err != nil {
-			t.Fatalf("%s: %v", node, err)
-		}
-		block, _ := pem.Decode(files[node+".pem"])
-		cert, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
-			if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
-				t.Errorf("%s for usage %v: %v", node, usage, err)
-			}
-		}
-		if err := cert.VerifyHostname(ip); err != nil {
-			t.Errorf("%s: %v (the relay dials the advertise address, the node IP)", node, err)
-		}
-		if len(pair.Certificate) != 1 {
-			t.Errorf("%s: %d certificates in the pair", node, len(pair.Certificate))
-		}
-	}
+	assertSubject(t, files, "ceph-volumeprovider-ceph-a-cells", "system:provider:volumepool/ceph-a", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "evpn-controller-cells", "system:provider:evpn.ectobase.dev", "ectobase:cell-providers", x509.ExtKeyUsageClientAuth)
 }

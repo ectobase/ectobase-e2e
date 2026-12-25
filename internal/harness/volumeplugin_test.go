@@ -9,17 +9,12 @@ import (
 	"testing"
 )
 
-// Ceph's release gets each cell's CA under its ComputeCell's UID, no two cells
-// the same Secret, and a volumeplugin for every host on its own node.
+// Ceph's release gets a volumeplugin for every host on its own node.
 func TestCephRelease(t *testing.T) {
 	e := &Env{Repo: "/r", Charts: "/c", Tags: map[string]string{"ceph": "ceph1"}}
-	args, err := cephRelease(e, map[string]string{"cell-a": "uid-a", "cell-b": "uid-b"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	args := cephRelease(e)
 	for _, want := range []string{
 		"install ceph /c/ceph -n ectobase-system -f /r/values/ceph.yaml --set image.tag=ceph1",
-		`--set-json volumePools[0].cellCAs=[{"secret":"ceph-a-cell-a-ca","uid":"uid-a"},{"secret":"ceph-a-cell-b-ca","uid":"uid-b"}]`,
 		`--set-json volumeplugin.hosts=[{"name":"ectobase-e2e-worker2","node":"ectobase-e2e-worker2"},` +
 			`{"name":"ectobase-e2e-worker3","node":"ectobase-e2e-worker3"},{"name":"ectobase-e2e-worker4","node":"ectobase-e2e-worker4"}]`,
 	} {
@@ -31,11 +26,8 @@ func TestCephRelease(t *testing.T) {
 		t.Errorf("live migration is on without the opt-in: %v", args)
 	}
 	e.LiveMigration = true
-	if args, err = cephRelease(e, map[string]string{"cell-a": "uid-a", "cell-b": "uid-b"}); err != nil || !slices.Contains(args, "/r/values/live-ceph.yaml") {
-		t.Errorf("the opt-in is not in the release: %v %v", args, err)
-	}
-	if _, err := cephRelease(e, map[string]string{"cell-a": "uid-a"}); err == nil {
-		t.Error("a release for a cell without a UID: the volumeprovider would take none of its hosts' statements")
+	if args = cephRelease(e); !slices.Contains(args, "/r/values/live-ceph.yaml") {
+		t.Errorf("the opt-in is not in the release: %v", args)
 	}
 }
 

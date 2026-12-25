@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -26,69 +27,6 @@ import (
 // (E2E_KEEP=1, make e2e-up) works that long.
 const credentialLifetime = 7 * 24 * time.Hour
 
-// MigrationTLS is the hosts' live-migration PKI as provider-cloud-
-// hypervisor's chart takes it (machineruntime.migrationTLSSecret): one CA
-// (ca.pem) and per host <node>.pem and <node>-key.pem, a certificate for
-// server and client use whose SANs are the node's name and IP (the relay
-// dials --migration-advertise, $(HOST_IP):7461). hosts maps node names to
-// IPs. One CA for all cells: a cross-cell migration's relays trust each
-// other.
-func MigrationTLS(hosts map[string]string, now time.Time) (map[string][]byte, error) {
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	caTmpl := &x509.Certificate{
-		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: "ectobase-e2e migration CA"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(credentialLifetime),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
-	if err != nil {
-		return nil, err
-	}
-	ca, err := x509.ParseCertificate(caDER)
-	if err != nil {
-		return nil, err
-	}
-	files := map[string][]byte{"ca.pem": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
-	for node, ip := range hosts {
-		addr := net.ParseIP(ip)
-		if addr == nil {
-			return nil, fmt.Errorf("host %s: %q is no IP address", node, ip)
-		}
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return nil, err
-		}
-		tmpl := &x509.Certificate{
-			SerialNumber: serial(),
-			Subject:      pkix.Name{CommonName: node},
-			DNSNames:     []string{node},
-			IPAddresses:  []net.IP{addr},
-			NotBefore:    now.Add(-time.Hour),
-			NotAfter:     now.Add(credentialLifetime),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
-		if err != nil {
-			return nil, err
-		}
-		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return nil, err
-		}
-		files[node+".pem"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-		files[node+"-key.pem"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	}
-	return files, nil
-}
-
 // The cell identities (cell-apiserver spec §4.1, cell-controllers spec
 // §5.2): user = CN, groups = O. The three controller identities are each
 // CN = O (core policy.GroupCellBroker, GroupCellScheduler,
@@ -103,36 +41,29 @@ const (
 	groupCellScheduler         = "ectobase:cell-scheduler"
 	groupCellControllerManager = "ectobase:cell-controller-manager"
 	groupCellProviders         = "ectobase:cell-providers"
+	migrationPrefix            = "system:migration:"
+	groupMigration             = "ectobase:migration"
 	cellAdminUser              = "e2e-cell-admin"
 	groupCellAdmins            = "ectobase:cell-admins"
 )
 
-// CellPKI issues one cell's certificates (cell-apiserver spec §5): a CA of
-// its own (ca.crt), the cell-apiserver's serving certificate for ips
-// (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
-// controller-manager.*), a cell admin's (admin.*), one for each provider that may
-// serve the cell directly (cellProviders), and two certificates per host. hypervisor-<host>.* is the host's own: hosts maps
-// each host to its storage addresses, which it names as IP SANs, the only
-// addresses the cell lets the host report on its Host (spec §4.2).
-// volumeplugin-<host>.* is its volume plugin's, which signs what the host says
-// as it lets go of a volume (core docs/deployment.md, "Release statements"): it
-// is for code signing alone, and a statement under any other certificate does
-// not count. A host name must be a DNS-1123 label, the validation the cell
-// applies to Hosts and hypervisor certificates (validation.IsDNS1123Label,
-// which core's runtime.ValidateHostName is). Keys are PKCS#8.
-func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string][]byte, error) {
-	for _, h := range slices.Sorted(maps.Keys(hosts)) {
-		if errs := validation.IsDNS1123Label(h); len(errs) > 0 {
-			return nil, fmt.Errorf("host %q: %s", h, strings.Join(errs, "; "))
-		}
-	}
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// pki is a CA of its own and what it issued, as files: ca.crt, and a <name>.crt and
+// <name>.key for each certificate. Keys are PKCS#8.
+type pki struct {
+	ca    *x509.Certificate
+	key   *ecdsa.PrivateKey
+	now   time.Time
+	files map[string][]byte
+}
+
+func newPKI(name string, now time.Time) (*pki, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	caTmpl := &x509.Certificate{
+	tmpl := &x509.Certificate{
 		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: "ectobase-e2e cell CA"},
+		Subject:               pkix.Name{CommonName: name},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(credentialLifetime),
 		IsCA:                  true,
@@ -140,74 +71,115 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 		MaxPathLenZero:        true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return nil, err
 	}
-	ca, err := x509.ParseCertificate(caDER)
+	ca, err := x509.ParseCertificate(der)
 	if err != nil {
 		return nil, err
 	}
-	files := map[string][]byte{"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})}
-	issue := func(name string, subject pkix.Name, usage x509.ExtKeyUsage, addrs []string) error {
-		var sans []net.IP
-		for _, a := range addrs {
-			ip := net.ParseIP(a)
-			if ip == nil {
-				return fmt.Errorf("%s: %q is no IP address", name, a)
-			}
-			sans = append(sans, ip)
+	return &pki{ca: ca, key: key, now: now, files: map[string][]byte{"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}}, nil
+}
+
+// issue makes the certificate called name for user cn in group (none if empty),
+// with addrs as its IP SANs.
+func (p *pki) issue(name, cn, group string, addrs []string, usages ...x509.ExtKeyUsage) error {
+	var sans []net.IP
+	for _, a := range addrs {
+		ip := net.ParseIP(a)
+		if ip == nil {
+			return fmt.Errorf("%s: %q is no IP address", name, a)
 		}
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return err
-		}
-		tmpl := &x509.Certificate{
-			SerialNumber: serial(),
-			Subject:      subject,
-			IPAddresses:  sans,
-			NotBefore:    now.Add(-time.Hour),
-			NotAfter:     now.Add(credentialLifetime),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:  []x509.ExtKeyUsage{usage},
-		}
-		der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
-		if err != nil {
-			return err
-		}
-		keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-		if err != nil {
-			return err
-		}
-		files[name+".crt"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-		files[name+".key"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-		return nil
+		sans = append(sans, ip)
 	}
-	if err := issue("serving", pkix.Name{CommonName: "ectobase-cell-apiserver"}, x509.ExtKeyUsageServerAuth, ips); err != nil {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: cn},
+		IPAddresses:  sans,
+		NotBefore:    p.now.Add(-time.Hour),
+		NotAfter:     p.now.Add(credentialLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  usages,
+	}
+	if group != "" {
+		tmpl.Subject.Organization = []string{group}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.ca, &key.PublicKey, p.key)
+	if err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	p.files[name+".crt"] = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	p.files[name+".key"] = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	return nil
+}
+
+// CellPKI issues one cell's certificates (cell-apiserver spec §5): a CA of
+// its own (ca.crt), the cell-apiserver's serving certificate for ips
+// (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
+// controller-manager.*), a cell admin's (admin.*), and three certificates per
+// host. hypervisor-<host>.* is the host's own: hosts maps
+// each host to its storage addresses, which it names as IP SANs, the only
+// addresses the cell lets the host report on its Host (spec §4.2).
+// volumeplugin-<host>.* is its volume plugin's, which signs what the host says
+// as it lets go of a volume (core docs/deployment.md, "Release statements"): it
+// is for code signing alone, and a statement under any other certificate does
+// not count. migration-<host>.* is its machine runtime's for live migration, as
+// the server and as the client, at the same addresses. A host name must be a
+// DNS-1123 label, the validation the cell
+// applies to Hosts and hypervisor certificates (validation.IsDNS1123Label,
+// which core's runtime.ValidateHostName is).
+func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string][]byte, error) {
+	for _, h := range slices.Sorted(maps.Keys(hosts)) {
+		if errs := validation.IsDNS1123Label(h); len(errs) > 0 {
+			return nil, fmt.Errorf("host %q: %s", h, strings.Join(errs, "; "))
+		}
+	}
+	p, err := newPKI("ectobase-e2e cell CA", now)
+	if err != nil {
 		return nil, err
+	}
+	errs := []error{
+		p.issue("serving", "ectobase-cell-apiserver", "", ips, x509.ExtKeyUsageServerAuth),
+		p.issue("admin", cellAdminUser, groupCellAdmins, nil, x509.ExtKeyUsageClientAuth),
 	}
 	for name, group := range map[string]string{"broker": groupCellBroker, "scheduler": groupCellScheduler, "controller-manager": groupCellControllerManager} {
-		if err := issue(name, pkix.Name{CommonName: group, Organization: []string{group}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
-			return nil, err
-		}
+		errs = append(errs, p.issue(name, group, group, nil, x509.ExtKeyUsageClientAuth))
 	}
-	if err := issue("admin", pkix.Name{CommonName: cellAdminUser, Organization: []string{groupCellAdmins}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
+	for h, addrs := range hosts {
+		errs = append(errs,
+			p.issue("hypervisor-"+h, hypervisorPrefix+h, groupHypervisors, addrs, x509.ExtKeyUsageClientAuth),
+			p.issue("volumeplugin-"+h, volumePluginPrefix+h, groupVolumePlugins, nil, x509.ExtKeyUsageCodeSigning),
+			p.issue("migration-"+h, migrationPrefix+h, groupMigration, addrs, x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth))
+	}
+	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	for _, p := range cellProviders {
-		if err := issue(p.cert, pkix.Name{CommonName: p.user, Organization: []string{groupCellProviders}}, x509.ExtKeyUsageClientAuth, nil); err != nil {
+	return p.files, nil
+}
+
+// ProvidersPKI is the providers' CA (ca.crt), which every cell admits providers
+// from and gets through central, and the certificate of each of cellProviders,
+// one for all cells, under the name of its Secret.
+func ProvidersPKI(now time.Time) (map[string][]byte, error) {
+	p, err := newPKI("ectobase-e2e providers CA", now)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cellProviders {
+		if err := p.issue(c.secret, c.user, groupCellProviders, nil, x509.ExtKeyUsageClientAuth); err != nil {
 			return nil, err
 		}
 	}
-	for h, storage := range hosts {
-		if err := issue("hypervisor-"+h, pkix.Name{CommonName: hypervisorPrefix + h, Organization: []string{groupHypervisors}}, x509.ExtKeyUsageClientAuth, storage); err != nil {
-			return nil, err
-		}
-		if err := issue("volumeplugin-"+h, pkix.Name{CommonName: volumePluginPrefix + h, Organization: []string{groupVolumePlugins}}, x509.ExtKeyUsageCodeSigning, nil); err != nil {
-			return nil, err
-		}
-	}
-	return files, nil
+	return p.files, nil
 }
 
 func serial() *big.Int {

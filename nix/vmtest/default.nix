@@ -61,8 +61,9 @@ let
         };
       };
       inCell = certificate: { "/etc/ectobase/cell" = "${pki}/cell/mount/${certificate}"; };
-      # The Secret with a provider's kubeconfig of the cell.
-      servesCell = provider: { "/etc/ectobase/cells/cell-a" = "${pki}/cell/mount/${provider}"; };
+      # The Secret with a provider's certificate for the cells. The ConfigMap of those
+      # that it knows is empty: a new provider finds them in central, which stays up.
+      servesCells = provider: { "/etc/ectobase/cell-certificate" = "${pki}/providers/mount/${provider}"; };
     in
     {
       imports = [ common ];
@@ -72,6 +73,7 @@ let
       environment.variables.KUBECONFIG = "${kube}/admin.kubeconfig";
       systemd.tmpfiles.rules = [
         "d /srv/sa 0700" "d /run/ectobase 0755" "d /var/lib/ectobase-ceph 0700" "d /var/lib/registry 0755"
+        "d /etc/ectobase/known-cells 0755" "d /etc/ectobase/central-trust 0755"
         "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
       ];
       environment.etc."vmtest".source = chart;
@@ -130,8 +132,8 @@ let
         evpn-rr = pod "evpn-evpn-rr-rr" { environment.HOST_IP = control; };
         evpn-register = pod "evpn-evpn-register-register" { sa = "evpn-register"; once = true; };
         ceph-register = pod "ceph-ceph-register-ceph-a-register" { sa = "ceph-register"; once = true; };
-        evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; mounts = servesCell "evpn"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
-        ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; mounts = servesCell "ceph"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
+        evpn-controller = pod "evpn-evpn-controller-controller" { sa = "evpn-controller"; mounts = servesCells "evpn"; environment = { HOST_IP = control; POD_NAME = "evpn-controller"; }; };
+        ceph-volumeprovider = pod "ceph-ceph-volumeprovider-ceph-a-volumeprovider" { sa = "ceph-volumeprovider-ceph-a"; mounts = servesCells "ceph"; path = with pkgs; [ qemu-utils util-linux ]; environment.TMPDIR = "/tmp"; };
 
         etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
@@ -176,9 +178,9 @@ let
           serviceConfig = { ExecStart = start "ceph-ceph-volumeplugin-${name}-volumeplugin"; KillMode = "process"; };
         };
         machineruntime = daemon {
-          environment = { HOST_IP = hosts.${name}; NODE_NAME = name; };
+          environment.HOST_IP = hosts.${name};
           path = with pkgs; [ dosfstools mtools ];
-          serviceConfig = { ExecStartPre = start "ch-ch-machineruntime-install-host"; ExecStart = start "ch-ch-machineruntime-machineruntime"; KillMode = "process"; };
+          serviceConfig = { ExecStartPre = start "ch-ch-machineruntime-${name}-install-host"; ExecStart = start "ch-ch-machineruntime-${name}-machineruntime"; KillMode = "process"; };
         };
         computelet = daemon {
           serviceConfig = { ExecStartPre = start "cell-ectobase-computelet-${name}-journal-init"; ExecStart = start "cell-ectobase-computelet-${name}-computelet"; };

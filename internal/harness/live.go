@@ -19,8 +19,10 @@ import (
 //
 // On, it sets what each component needs (values/live-*.yaml):
 //   - cloud-hypervisor: disable-live-migration false, with each host's
-//     migration certificate (MigrationTLS). It then advertises live
-//     migration, durable cancellation and paused receive;
+//     migration certificate from its cell's CA (CellPKI, cellSecrets). The CAs of
+//     all cells, which the two ends check each other with, come from central
+//     through the cell's broker. It then advertises live migration, durable
+//     cancellation and paused receive;
 //   - ceph: --experimental-volume-writer-handoff;
 //   - core and evpn have no switch of their own: the MachineClass, the
 //     VolumeClass and the NetworkAttachmentClass evpn allow live migration
@@ -68,41 +70,6 @@ func onOff(on bool) string {
 	return "off"
 }
 
-// migrationSecret holds the migration certificates of a cell's hosts, in
-// the cell's namespace (values/live-ch.yaml names it).
-const migrationSecret = "ectobase-migration-tls"
-
-// applyMigrationTLS issues every host's migration certificate from one CA
-// and gives each cell those of its own hosts.
-func applyMigrationTLS(ctx context.Context, e *Env) error {
-	ips := map[string]string{}
-	for _, h := range AllHosts() {
-		ips[h] = e.NodeIPs[h]
-	}
-	files, err := MigrationTLS(ips, time.Now())
-	if err != nil {
-		return err
-	}
-	for _, c := range Cells {
-		if err := e.EnsureNamespace(ctx, c.Namespace); err != nil {
-			return err
-		}
-		if err := e.ApplySecret(ctx, c.Namespace, migrationSecret, "Opaque", migrationFiles(files, c)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// migrationFiles are the CA and the certificates and keys of c's hosts.
-func migrationFiles(files map[string][]byte, c *Cell) map[string][]byte {
-	out := map[string][]byte{"ca.pem": files["ca.pem"]}
-	for _, h := range c.Hosts {
-		out[h+".pem"], out[h+"-key.pem"] = files[h+".pem"], files[h+"-key.pem"]
-	}
-	return out
-}
-
 // Core's Host labels and the VolumePool capability that say a provider
 // takes part in live migration (core docs/deployment.md, "Live migration
 // capabilities").
@@ -115,9 +82,11 @@ const (
 // waitLiveMigration waits until every component reports that it migrates
 // live. A component that does not support it fails Up here, with its name:
 // core would otherwise move an Auto request offline without an error. The
-// network provider answers per grant, so the scenario checks it.
+// network provider answers per grant, so the scenario checks it. A host says so
+// only once it has the CAs that its cell counts on, and the kubelet takes up to a
+// minute and a half to show it new ones.
 func (e *Env) waitLiveMigration(ctx context.Context) error {
-	err := Wait(ctx, 2*time.Minute, 3*time.Second, "every component to support live migration", func(ctx context.Context) (bool, error) {
+	err := Wait(ctx, 5*time.Minute, 3*time.Second, "every component to support live migration", func(ctx context.Context) (bool, error) {
 		var pool ProviderObject
 		if err := e.Get(ctx, &pool, ResVolumePool, VolumePool); err != nil {
 			return false, err
@@ -152,7 +121,7 @@ func liveMigrationMissing(pool ProviderObject, hosts []Host) error {
 	groups := map[string]bool{}
 	for _, h := range hosts {
 		if h.Metadata.Labels[liveMigrationLabel] != "true" {
-			errs = append(errs, fmt.Errorf("the Host %s is not labelled %s=true: its MachineRuntime lacks live migration, durable cancellation or paused receive", h.Metadata.Name, liveMigrationLabel))
+			errs = append(errs, fmt.Errorf("the Host %s is not labelled %s=true: its MachineRuntime lacks live migration, durable cancellation or paused receive, or the newest CAs of its cell", h.Metadata.Name, liveMigrationLabel))
 		}
 		groups[h.Metadata.Labels[migrationGroupLabel]] = true
 	}

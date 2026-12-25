@@ -22,12 +22,13 @@ import (
 // here, not in the first scenario), and every central provider is
 // registered and Ready (waitCentralProviders). Each cell: the
 // cell-apiserver answers its authenticated
-// /readyz (cell-admin client), the Deployments of its namespace are
-// Available, its DaemonSets (cloud-hypervisor, the bridge agent) rolled out, every host's
+// /readyz (cell-admin client), the Deployments of its namespace (each host's
+// computelet and cloud-hypervisor among them) are
+// Available, its DaemonSet (the bridge agent) rolled out, every host's
 // Host is Ready (read through the cell; its computelet reaches the machine
 // runtime), has every plugin and is reported Ready by every provider
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,
-// HealthReported, SchedulingReady and RecoveryControllerReady, the cell's
+// HealthReported, SchedulingReady, Trusted and RecoveryControllerReady, the cell's
 // three processes are elected (by distinct holders) with both progress
 // Leases fresh (cellProcessesNotReady), its broker recorded its execution
 // authority (CellAuthority), and central's ComputeCell reports

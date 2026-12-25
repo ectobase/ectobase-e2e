@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # provider-cloud-hypervisor, one release per cell in the cell's namespace,
-# on that cell's hosts only: the harness adds ectobase.dev/cell=<cell> to
-# the nodeSelector. Live migration stays off (the provider's default,
+# with a Deployment for each of that cell's hosts: the harness adds
+# machineruntime.hosts. Live migration stays off (the provider's default,
 # flags.disable-live-migration true, until it is qualified), so no
 # migration certificates: every move is offline. Kind nodes have no D-Bus
 # broker, so the daemon uses systemd's private socket.
