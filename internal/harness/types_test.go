@@ -71,3 +71,28 @@ func TestMachineDecodes(t *testing.T) {
 		t.Errorf("decoded %+v", m)
 	}
 }
+
+// The numbers are those of a live migration between cells on 2026-12-25: the target's run
+// was the Machine's epoch 1004, and its volume was at epoch 1003.
+func TestVolumePromoted(t *testing.T) {
+	for _, c := range []struct {
+		grant string
+		want  bool
+	}{
+		{`{"metadata":{"name":"vm-l.e1004.root"},"spec":{"epoch":1003},"status":{"phase":"Ready","promotedEpoch":1003}}`, true},
+		{`{"metadata":{"name":"vm-l.e1004.root"},"spec":{"epoch":1003},"status":{"phase":"Ready"}}`, false},
+		{`{"metadata":{"name":"vm-l.e1004.root"},"spec":{"epoch":1003},"status":{"phase":"Ready","promotedEpoch":1004}}`, false},
+		{`{"metadata":{"name":"vm-l.e1004.root"},"status":{}}`, false},
+	} {
+		var g struct {
+			Spec   struct{ Epoch int64 }
+			Status struct{ PromotedEpoch int64 }
+		}
+		if err := json.Unmarshal([]byte(c.grant), &g); err != nil {
+			t.Fatal(err)
+		}
+		if got := VolumePromoted(g.Spec.Epoch, g.Status.PromotedEpoch); got != c.want {
+			t.Errorf("%s: %v, want %v", c.grant, got, c.want)
+		}
+	}
+}

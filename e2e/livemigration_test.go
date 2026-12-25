@@ -697,7 +697,7 @@ func (r *moveRecord) checkAttempt(t *testing.T, before, after harness.Machine, s
 		case e.Kind == "NetworkAttachment" && e.Epoch == r.TargetRun:
 			promotedNet = promotedNet || e.PromotedEpoch == r.TargetRun
 		case e.Kind == "VolumeAttachment" && e.Epoch == r.TargetRun:
-			promotedVol = promotedVol || e.PromotedEpoch == r.TargetRun
+			promotedVol = promotedVol || harness.VolumePromoted(e.GrantEpoch, e.PromotedEpoch)
 			released = released || (e.Handover != nil && *e.Handover == volumeHandover{Source: "Released", Complete: true})
 		}
 	}
@@ -807,6 +807,7 @@ type moveObject struct {
 	Metadata harness.Meta `json:"metadata"`
 	Spec     struct {
 		Role          string                 `json:"role"`
+		Epoch         int64                  `json:"epoch"`
 		AssignmentRef *harness.AssignmentRef `json:"assignmentRef"`
 	} `json:"spec"`
 	Status struct {
@@ -913,7 +914,8 @@ type moveEvent struct {
 	Scope         string
 	Kind, Name    string
 	CentralUID    string
-	Epoch         int64                `json:",omitempty"`
+	Epoch         int64                `json:",omitempty"` // the Machine's
+	GrantEpoch    int64                `json:",omitempty"` // a grant's own: a volume counts its own epochs
 	State         string               `json:",omitempty"`
 	Host          string               `json:",omitempty"`
 	PromotedEpoch int64                `json:",omitempty"`
@@ -1061,6 +1063,9 @@ func (w *moveWatch) see(scope, srcUID string, o moveObject) {
 		e.CentralUID = uid
 	}
 	e.Epoch, _ = strconv.ParseInt(l["runtime.ectobase.dev/epoch"], 10, 64)
+	if strings.HasSuffix(o.Kind, "Attachment") {
+		e.GrantEpoch = o.Spec.Epoch
+	}
 	if x := o.Status.Execution; x != nil {
 		e.CellHandover = x.Handover
 		e.Execution = &cellExecution{Epoch: x.Epoch}

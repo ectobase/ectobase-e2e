@@ -127,10 +127,11 @@ class Run:
         self.objects = f"{name}.e{self.epoch}"
         self.image = f"ectobase/{get(f'-n {NS} volumes.storage.ectobase.dev {name}-root')['metadata']['uid']}/disk"
         # The ids that the providers and the host have for the grants: the UID of
-        # central's grant and the run's epoch (core's BackendAttachmentID).
+        # central's grant and the epoch of the run's own, which for a volume counts the
+        # volume's epochs (core's BackendAttachmentID).
         def grant(kind, child):
             g = get(f"-n {NS} {kind}.runtime.ectobase.dev {self.objects}.{child}", cell=True)
-            return f"{g['spec']['assignmentRef']['grantUID']}.{self.epoch}"
+            return f"{g['spec']['assignmentRef']['grantUID']}.{g['spec']['epoch']}"
         self.disk, self.nic = grant("volumeattachments", "root"), grant("networkattachments", "net0")
         user = [u for u in users() if u["entity"].startswith(f"client.ecto-{self.disk}.")]
         assert len(user) == 1, f"{name} has the users {user}"

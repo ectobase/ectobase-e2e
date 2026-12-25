@@ -23,8 +23,9 @@ const (
 	dmUUIDPrefix = "ectobase-krbd-"
 )
 
-// attachmentID is an attachment's id, a Kubernetes UID.
-var attachmentID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+// attachmentID is an attachment's id (core's BackendAttachmentID): the UID of central's
+// grant and, for what a cell runs by itself, a dot and the epoch of the cell's grant.
+var attachmentID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\.[1-9][0-9]*)?$`)
 
 // DMDevice is one of the provider's device-mapper devices.
 type DMDevice struct {

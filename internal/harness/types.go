@@ -155,6 +155,12 @@ type AssignmentRef struct {
 	GrantUID string `json:"grantUID,omitempty"`
 }
 
+// VolumePromoted reports whether a VolumeAttachment with these spec.epoch and
+// status.promotedEpoch was promoted, as a live migration's target is. A volume counts
+// epochs of its own, which are not those of the Machine: they differ after a move to another
+// cell, for example.
+func VolumePromoted(epoch, promoted int64) bool { return epoch > 0 && promoted == epoch }
+
 // Instance is runtime.ectobase.dev/v1alpha1 MachineInstance, as far as a run of it is
 // found by it.
 type Instance struct {

@@ -642,7 +642,8 @@ func runGrant(t *testing.T, vol string, g harness.Guest) grant {
 
 // attachmentOf waits until g's grant of Volume vol is Ready, and returns its attachment
 // id, which its cephx users are named by (userOf): the UID of central's grant and the
-// run's epoch (core's BackendAttachmentID).
+// epoch of the run's own, which counts the volume's epochs, not the Machine's (core's
+// BackendAttachmentID).
 func attachmentOf(t *testing.T, vol string, g harness.Guest) string {
 	t.Helper()
 	a := runGrant(t, vol, g)
