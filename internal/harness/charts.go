@@ -260,7 +260,6 @@ const (
 	CellConfigurationName = "local"
 	cellHostGracePeriod   = 2 * time.Minute
 	cellMaxClockSkew      = 2 * time.Second
-	cellActivationMargin  = 10 * time.Second
 )
 
 // cellConfigurationManifest is the CellConfiguration configureCell applies.
@@ -272,8 +271,7 @@ metadata:
 spec:
   hostGracePeriod: %s
   maxClockSkew: %s
-  activationMargin: %s
-`, CellConfigurationName, cellHostGracePeriod, cellMaxClockSkew, cellActivationMargin)
+`, CellConfigurationName, cellHostGracePeriod, cellMaxClockSkew)
 }
 
 // configureCell creates cell c's CellConfiguration through its

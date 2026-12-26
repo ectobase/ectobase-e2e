@@ -129,7 +129,7 @@ def install_cell():
         control.succeed(f"printf %s {shlex.quote(content)} >/etc/ectobase/central-trust/{name}")
     # The suite's CellConfiguration (internal/harness/charts.go).
     apply({"apiVersion": "runtime.ectobase.dev/v1alpha1", "kind": "CellConfiguration", "metadata": {"name": "local"},
-           "spec": {"hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s", "activationMargin": "10s"}}, cell=True)
+           "spec": {"hostGracePeriod": f"{GRACE}s", "maxClockSkew": "2s"}}, cell=True)
 
 
 def install_hosts():

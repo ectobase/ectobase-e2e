@@ -10,11 +10,9 @@ import (
 // A cell's loss (core docs/operations.md, "A Lost cell").
 const (
 	// CellLostMarker is central's loss marker on a cell's heartbeat Lease
-	// (CellLease, in CellNamespace): the loss ID, a UUID. CellReadmitted is
-	// the loss ID central readmitted the cell from, written as it removes
-	// the marker.
+	// (CellLease, in CellNamespace): the loss ID, a UUID. Its readmission
+	// removes the marker.
 	CellLostMarker = "compute.ectobase.dev/lost"
-	CellReadmitted = "compute.ectobase.dev/readmitted"
 	// ExclusionConfirmed and Readmit are the operator's two annotations on
 	// a Lost ComputeCell, each naming the loss ID: nothing of the cell
 	// executes any more (recover), and readmit the cell.

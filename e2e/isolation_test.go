@@ -35,8 +35,10 @@ import (
 //     change the other cell's ComputeCell nor delete or create
 //     instances.
 //   - The assignment: vm-a's grants in central do not exist for cell-b,
-//     which can neither patch nor bind them; cell-a moves neither its instance nor a
-//     grant to cell-b, and writes cell-b's heartbeat Lease no more than cell-b's objects.
+//     which cannot patch them. No cell writes the status of a grant in central, not
+//     even of its own: which host has what stays in the cell. cell-a moves neither its
+//     instance nor a grant to cell-b, and writes cell-b's heartbeat Lease no more than
+//     cell-b's objects.
 func testCellIsolation(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, o := range harness.Cells {
@@ -117,14 +119,15 @@ func testCellIsolation(t *testing.T) {
 	hostBinding := fmt.Sprintf(`"hostBinding":{"revision":99,"hostRef":{"name":%q,"uid":%q},"instanceUID":%q,"machineEpoch":%d}`,
 		harness.CellB.Hosts[0], breach, breach, a.Status.Epoch)
 	for _, g := range grants {
+		// What the cell of a run records on its own grants.
 		status := hostBinding
 		if strings.HasPrefix(g, harness.ResNetworkAttachment+"/") {
 			status += `,"binding":{"data":"YnJlYWNo","epoch":1}`
 		}
-		_, err := asCell(t, harness.CellB, "-n", ns, "patch", g, "--subresource=status", "--type=merge", "-p", `{"status":{`+status+`}}`)
-		// kubectl reads the status before it patches it; the authorizer may
-		// refuse that read (Forbidden) before the boundary answers NotFound.
-		refusedAny(t, err, "cell-b's principal binding cell-a's grant "+g, "NotFound", "Forbidden")
+		for _, c := range harness.Cells {
+			_, err := asCell(t, c, "-n", ns, "patch", g, "--subresource=status", "--type=merge", "-p", `{"status":{`+status+`}}`)
+			refused(t, err, "Forbidden", c.Name+"'s principal binding cell-a's grant "+g+" in central")
+		}
 	}
 	if out, err := asCell(t, harness.CellB, "-n", ns, "get", harness.ResVolumeAttachment, "-l", "runtime.ectobase.dev/cell="+harness.CellB.Name, "-o", "name"); err != nil {
 		t.Fatalf("cell-b's principal listing its own cell's VolumeAttachments: %v\n%s", err, out)

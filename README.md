@@ -74,9 +74,9 @@ The scenarios run in order on one environment (`TestE2E` in
 3. CellIsolation: a cell-apiserver authenticates only its own cell's
    certificates, and in central each cell's principal, with the very
    certificate its broker uses (read from the broker's Secret), reads and writes nothing of the other cell's or central's
-   but its own cell's objects: not the other cell's grants or the
-   volume credentials in them, and no cell changes a committed
-   assignment;
+   but its own cell's objects: not the other cell's grants.
+   No cell changes a committed assignment, or says in central which host has a
+   volume or an interface;
 4. DrainOffline: vm-a moves offline next to vm-b, then a host is drained and its
    cell moves the Machine there offline, without central. Neither leaves a Fence or
    an entry on Ceph's blocklist, as no planned move, crash of a VM or deletion does;

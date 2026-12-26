@@ -244,8 +244,7 @@ func testCellDisconnect(t *testing.T) {
 	eventually(t, 3*time.Minute, "cell-b's readmission", func() (bool, string, error) {
 		cc := computeCell(t, harness.CellB)
 		l := cellHeartbeat(t, harness.CellB)
-		return !harness.IsTrue(cc.Status.Conditions, "Lost") && l.Metadata.Annotations[harness.CellLostMarker] == "" &&
-				l.Metadata.Annotations[harness.CellReadmitted] == loss,
+		return !harness.IsTrue(cc.Status.Conditions, "Lost") && l.Metadata.Annotations[harness.CellLostMarker] == "",
 			fmt.Sprintf("conditions %+v, Lease annotations %v", cc.Status.Conditions, l.Metadata.Annotations), nil
 	})
 	rec.ReadmittedSeconds = time.Since(partitioned).Seconds()
