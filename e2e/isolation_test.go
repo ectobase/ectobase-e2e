@@ -27,10 +27,10 @@ import (
 //     cell-apiserver (trusting its serving certificate), are Unauthorized,
 //     and the other way round.
 //   - In central, each cell's principal (with the certificate its broker
-//     uses, read from the broker's Secret) reads its own ComputeCell and the instance
-//     copies of its own cell, and nothing else: the other cell's
-//     ComputeCell and heartbeat Lease, the tenant's Machines, Volumes and
-//     Fences, central's Secrets and the other cell's instances are
+//     uses, read from the broker's Secret) reads its own ComputeCell, and the instance
+//     copies and Fences of its own cell's assignments, and nothing else: the other cell's
+//     ComputeCell and heartbeat Lease, the tenant's Machines and Volumes, any other
+//     Fence, central's Secrets and the other cell's instances are
 //     denied; vm-a's assignment does not exist for cell-b. It can neither
 //     change the other cell's ComputeCell nor delete or create
 //     instances.
@@ -69,13 +69,17 @@ func testCellIsolation(t *testing.T) {
 		if out, err := asCell(t, c, "-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/cell="+c.Name); err != nil {
 			t.Fatalf("%s's principal listing its own cell's instances: %v\n%s", c.Name, err, out)
 		}
+		if out, err := asCell(t, c, "-n", ns, "get", harness.ResFence, "-l", "cell.runtime.ectobase.dev/"+c.Name); err != nil {
+			t.Fatalf("%s's principal listing the Fences of its own cell's assignments: %v\n%s", c.Name, err, out)
+		}
 		for what, args := range map[string][]string{
 			"the other ComputeCell " + o.Name:         {"get", harness.ResComputeCell, o.Name},
 			"every ComputeCell":                       {"get", harness.ResComputeCell},
 			"the other cell's heartbeat Lease":        {"-n", harness.CellNamespace, "get", harness.ResLease, harness.CellLease(o.Name)},
 			"the tenant's Machines":                   {"-n", ns, "get", harness.ResMachine},
 			"the tenant's Volumes":                    {"-n", ns, "get", harness.ResVolume},
-			"the tenant's Fences":                     {"-n", ns, "get", harness.ResFence},
+			"every Fence, unselected":                 {"-n", ns, "get", harness.ResFence},
+			"the Fences of the other cell":            {"-n", ns, "get", harness.ResFence, "-l", "cell.runtime.ectobase.dev/" + o.Name},
 			"central's Secrets":                       {"-n", harness.SystemNamespace, "get", "secrets"},
 			"every instance, unselected":              {"-n", ns, "get", harness.ResMachineInstance},
 			"the other cell's instances":              {"-n", ns, "get", harness.ResMachineInstance, "-l", "runtime.ectobase.dev/cell=" + o.Name},

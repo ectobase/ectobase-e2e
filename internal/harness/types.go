@@ -6,7 +6,10 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 )
 
 // The resources the suite reads, fully qualified (Kubernetes has its own
@@ -315,11 +318,55 @@ type Fence struct {
 	} `json:"status"`
 }
 
-// EnforcerStatus is one enforcer's report on a Fence.
+// EnforcerStatus is one enforcer's report on a Fence. Block is what still stands at its
+// backend: Stands, EndsByItself or Lifted.
 type EnforcerStatus struct {
 	Name    string `json:"name"`
 	Phase   string `json:"phase"`
+	Block   string `json:"block"`
 	Message string `json:"message"`
+}
+
+// FenceName is the name of the Fence of a Machine's instance, "<machine>.e<epoch>", which
+// ends in the beginning of the Machine's UID (core's runtimev1alpha1.FenceName).
+func FenceName(instance, machineUID string) string {
+	return instance + "." + strings.Trim(machineUID[:min(len(machineUID), 8)], "-.")
+}
+
+// OnlyWaitsFor is nil if nobody has anything to do about f any more, and only what
+// enforcer's backend ends by itself keeps it: f is Complete, its host let go of
+// everything, and nothing stands at the backend of any other enforcer. Else it says what
+// is different.
+func (f Fence) OnlyWaitsFor(enforcer string) error {
+	var errs []error
+	for _, want := range []Condition{
+		{Type: "Complete", Status: "True", Reason: "Enforced"},
+		{Type: "HostHealthy", Status: "True", Reason: "HostLetGo"},
+		{Type: "Lifted", Status: "False", Reason: "EndsByItself"},
+	} {
+		c := ConditionOf(f.Status.Conditions, want.Type)
+		if c == nil || c.Status != want.Status || c.Reason != want.Reason {
+			errs = append(errs, fmt.Errorf("%s is %+v, want %s/%s", want.Type, c, want.Status, want.Reason))
+		}
+	}
+	if !slices.Contains(f.Spec.Enforcers, enforcer) {
+		errs = append(errs, fmt.Errorf("%s is none of its enforcers %v", enforcer, f.Spec.Enforcers))
+	}
+	for _, name := range f.Spec.Enforcers {
+		want, got := "Lifted", ""
+		if name == enforcer {
+			want = "EndsByItself"
+		}
+		for _, s := range f.Status.Enforcers {
+			if s.Name == name {
+				got = s.Block
+			}
+		}
+		if got != want {
+			errs = append(errs, fmt.Errorf("at %s it is %q, want %q", name, got, want))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Enforced reports whether every enforcer the Fence names reported

@@ -39,6 +39,9 @@ type cellDisconnectRecord struct {
 	ConnectedSeconds float64 `json:"connectedSeconds"`
 	FencedSeconds    float64 `json:"fencedSeconds"`
 	RecoveredSeconds float64 `json:"recoveredSeconds"`
+	// Fence is central's, and FenceWaitsFor what it says once cell-b let go.
+	Fence         string `json:"fence"`
+	FenceWaitsFor string `json:"fenceWaitsFor"`
 	// Obligations are the storage provider's fence obligations of vm-a's old
 	// attachment that are left once cell-b let go of it.
 	Obligations       []harness.FenceObligation `json:"obligations"`
@@ -47,15 +50,15 @@ type cellDisconnectRecord struct {
 }
 
 // testCellDisconnect (M2 plan §5): vm-a moves offline to cell-b (the same
-// disk and address, a new assignment there, no Fence of the old one and nothing
-// put on Ceph's blocklist). Then cell-b is partitioned from central
-// (harness.PartitionCell: its egress policy loses central's endpoint) for
+// disk and address, a new assignment there, no new Fence and nothing put on Ceph's
+// blocklist; the Fence that HostLoss left in cell-a goes). Then cell-b is partitioned from
+// central (harness.PartitionCell: its egress policy loses central's endpoint) for
 // longer than its Lease and the cell grace:
 //   - vm-a keeps running there: its boot id and units, a disk write, pings
 //     from vm-b;
 //   - central marks the ComputeCell cell-b Lost with a loss ID, on the
 //     condition and on the heartbeat Lease;
-//   - nothing fences or recovers: no Fence appears, vm-a's epochs stay,
+//   - nothing fences or recovers: no new Fence appears, vm-a's epochs stay,
 //     its Recovery is False/AwaitingExclusion;
 //   - vm-d, a new Machine that selects cell-b only, is not placed: its
 //     central instance is Scheduled=False and counts a lost cell.
@@ -65,7 +68,8 @@ type cellDisconnectRecord struct {
 // central's own word ends that. A confirmation that names another loss does nothing; one
 // naming the current loss fences every epoch that the cell had of vm-a (CellLost, one
 // Fence in central; at Ceph its disk's clients, not the host) and recovers it into cell-a
-// with its IP and data. cell-b's assignment and run go; the operator readmits cell-b:
+// with its IP and data. cell-b's assignment and run go, which cell-b says on that Fence, so
+// that nobody has anything to do about it any more. The operator readmits cell-b:
 // Lost clears, and vm-d is placed on cell-b and runs there, with nothing released at
 // Ceph.
 func testCellDisconnect(t *testing.T) {
@@ -77,12 +81,13 @@ func testCellDisconnect(t *testing.T) {
 	target := cellHosts(t, harness.CellB.Name)[0]
 	before := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
-	osdMap := osdMapNow(t)
+	start := fencedNow(t)
 	requestMigration(t, vmA, a.Status.Epoch, "Offline", harness.CellB.Name)
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
 	oneMove(t, a, m)
 	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
-	nothingFenced(t, osdMap, vmA, "vm-a's offline move to cell-b")
+	nothingFenced(t, start, vmA, "vm-a's offline move to cell-b")
+	fencesGoWithAssignment(t, harness.CellA, vmA) // HostLoss left one
 	old := guest(t, vmA)
 	if ip, mac := address(t, old); ip != s.ipA || mac != s.macA {
 		t.Errorf("on cell-b vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
@@ -102,7 +107,7 @@ func testCellDisconnect(t *testing.T) {
 	apply(t, volumeYAML(vmD))
 	waitVolume(t, vmD+"-root")
 	oldAtt := attachmentOf(t, vmA+"-root", old)
-	osdMap = osdMapNow(t)
+	osdMap := osdMapNow(t)
 
 	// The partition.
 	healed := false
@@ -173,8 +178,8 @@ func testCellDisconnect(t *testing.T) {
 	sleepUntil(t, lost.Add(holdAfterLost), "cell-b to stay Lost a while")
 	nothingRecovered := func(when string) {
 		t.Helper()
-		if got := allFences(t); !slices.Equal(got, fences) {
-			t.Errorf("the Fences went from %v to %v %s", fences, got, when)
+		if got := newFences(t, fences); len(got) != 0 {
+			t.Errorf("there are the new Fences %v %s", got, when)
 		}
 		if now := machine(t, vmA).Status; now.Epoch != m.Status.Epoch || now.ExecutionEpoch != m.Status.ExecutionEpoch {
 			t.Errorf("vm-a went from epoch %d, running at %d, to %d and %d %s", m.Status.Epoch, m.Status.ExecutionEpoch, now.Epoch, now.ExecutionEpoch, when)
@@ -207,9 +212,9 @@ func testCellDisconnect(t *testing.T) {
 	waitMachine(t, vmA, time.Minute, "vm-a to await the exclusion still", awaitingExclusion(m.Status.Epoch))
 
 	// The current loss's confirmation fences and recovers vm-a into cell-a.
-	confirmed := watchFences(t, central)
+	rec.Fence = harness.FenceName(fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), m.Metadata.UID)
 	annotateCell(t, harness.CellB, harness.ExclusionConfirmed, loss)
-	confirmed.wait(t, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch), "CellLost", env.NodeIPs[target])
+	fenceEnforced(t, central, rec.Fence, "CellLost", env.NodeIPs[target])
 	rec.FencedSeconds = time.Since(partitioned).Seconds()
 	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost cell's vm-a")
 	waitMachine(t, vmA, 15*time.Minute, "vm-a to recover in cell-a", func(now harness.Machine) (bool, error) {
@@ -229,6 +234,15 @@ func testCellDisconnect(t *testing.T) {
 	// cell-b lets go of what it had of vm-a while it is still Lost.
 	copiesGone(t, harness.CellB, vmA)
 	isDelegatedTo(t, vmA, harness.CellA)
+	// It says so on central's Fence, which has nothing left to wait for but Ceph. cell-a has
+	// no part in that Fence.
+	rec.FenceWaitsFor = fenceEndsByItself(t, central, rec.Fence)
+	onlyNewFence(t, fences, central, rec.Fence)
+	if out, err := asCell(t, harness.CellB, "-n", ns, "get", harness.ResFence, rec.Fence); err != nil {
+		t.Errorf("cell-b's principal reading the Fence of its own assignment: %v\n%s", err, out)
+	}
+	_, err := asCell(t, harness.CellA, "-n", ns, "get", harness.ResFence, rec.Fence)
+	refused(t, err, "NotFound", "cell-a's principal reading the Fence of cell-b's assignment")
 	if cc := computeCell(t, harness.CellB); harness.LossID(cc) != loss {
 		t.Fatalf("cell-b's Lost went before its readmission: %+v", cc.Status.Conditions)
 	}

@@ -94,8 +94,8 @@ def write_from(host, user, key, client, run):
 
 
 def kept_without_access(run, now):
-    """A KNOWN GAP. It goes with provider-ceph's planned rule, which ends a block
-    without anybody's word and deletes the user first; then neither may be left.
+    """A KNOWN GAP for some hours: then provider-ceph ends the block without anybody's
+    word, and deletes the user first. No test waits for that.
 
     Two things of a run whose host was lost stay at Ceph: its block, and its cephx
     user. The host's word would end the user, but has no way to the provider once the
@@ -182,10 +182,21 @@ def host_holds(host, runs):
     return True
 
 
+def waits_for_ceph(fence):
+    """Nobody has anything to do about the Fence: the host let go, evpn has nothing left,
+    and Ceph ends its block by itself, hours later. No test waits for that."""
+    says = {c: (condition(fence, c)["status"], condition(fence, c)["reason"]) for c in ("Complete", "HostHealthy", "Lifted")}
+    blocks = {e["name"]: e.get("block") for e in fence["status"].get("enforcers", [])}
+    return (says == {"Complete": ("True", "Enforced"), "HostHealthy": ("True", "HostLetGo"), "Lifted": ("False", "EndsByItself")}
+            and blocks == {"evpn.ectobase.dev": "Lifted", "volumepool/ceph-a": "EndsByItself"})
+
+
 def nothing_left(host, ended, fenced=()):
-    """No record of an ended run is on the host, in the APIs or at Ceph, and nobody has
-    a Fence: a cell deletes that of a run once the next one is there. Ceph keeps the
-    user of a run whose host was lost, fenced (kept_without_access, a known gap).
+    """No record of an ended run is on the host, in the APIs or at Ceph, and no Fence is
+    left. The runs fenced are those whose host was lost, of a VM that is still there: of
+    these the cell keeps the Fence, for Ceph alone (waits_for_ceph), and Ceph the user
+    (kept_without_access, a known gap). A run whose host restarted and said so has no such
+    Fence: Ceph blocks its client for that word, and not for the Fence.
 
     By design a provider notes the ids that it must never start again: the Ceph
     plugin and evpn until the host's next boot, cloud-hypervisor for good. That is
@@ -203,8 +214,9 @@ def nothing_left(host, ended, fenced=()):
     for cell in (False, True):
         left = [n for n in (o["metadata"]["name"] for o in items(f"-A {kinds}", cell))
                 if any(n == r.objects or n.startswith(r.objects + ".") for r in ended)]
-        fences = [o["metadata"]["name"] for o in items("-A fences.runtime.ectobase.dev", cell)]
-        assert not left and not fences, f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}"
+        fences = items("-A fences.runtime.ectobase.dev", cell)
+        stay = [r.objects for r in fenced if cell and any(f["metadata"]["name"].startswith(r.objects + ".") and waits_for_ceph(f) for f in fences)]
+        assert not left and len(fences) == len(stay) == (len(fenced) if cell else 0), f"{'the cell' if cell else 'central'} has {left} and the Fences {fences}"
         # Nor of an epoch that the cell gave back, as no host took it.
         name = ended[-1].name
         if m := machine(name):

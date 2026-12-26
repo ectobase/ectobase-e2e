@@ -5,6 +5,7 @@ package harness
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestConditions(t *testing.T) {
 func TestFenceEnforced(t *testing.T) {
 	var f Fence
 	if err := json.Unmarshal([]byte(`{
-	  "metadata": {"name": "vm-a.e3", "namespace": "e2e", "uid": "u"},
+	  "metadata": {"name": "vm-a.e3.1d8e2a40", "namespace": "e2e", "uid": "u"},
 	  "spec": {"epoch": 3, "reason": "HostLost", "enforcers": ["evpn.ectobase.dev", "volumepool/ceph-a"], "hostAddresses": ["172.18.0.3"]},
 	  "status": {"enforcers": [{"name": "evpn.ectobase.dev", "phase": "Enforced"}], "conditions": [{"type": "Complete", "status": "False"}]}
 	}`), &f); err != nil {
@@ -39,6 +40,58 @@ func TestFenceEnforced(t *testing.T) {
 	f.Status.Enforcers = append(f.Status.Enforcers, EnforcerStatus{Name: "volumepool/ceph-a", Phase: "Enforced"})
 	if !f.Enforced() {
 		t.Error("not Enforced with both enforcers Enforced")
+	}
+}
+
+// The names are those of core's TestFenceName.
+func TestFenceName(t *testing.T) {
+	for _, c := range []struct{ instance, uid, want string }{
+		{"web.e12", "0b7c9d1e-1111-4222-8333-444455556666", "web.e12.0b7c9d1e"},
+		{"web.e1", "machine-1", "web.e1.machine"},
+		{"web.e1", "mu", "web.e1.mu"},
+	} {
+		if got := FenceName(c.instance, c.uid); got != c.want {
+			t.Errorf("FenceName(%q, %q) = %q, want %q", c.instance, c.uid, got, c.want)
+		}
+		if got := (Guest{Run: c.instance, MachineID: c.uid}).Fence(); got != c.want {
+			t.Errorf("the Fence of the run %s is %q, want %q", c.instance, got, c.want)
+		}
+	}
+}
+
+func TestFenceOnlyWaitsFor(t *testing.T) {
+	const ceph = "volumepool/ceph-a"
+	fence := func(healthy, lifted, evpnBlock, cephBlock string) (f Fence) {
+		t.Helper()
+		if err := json.Unmarshal(fmt.Appendf(nil, `{
+		  "spec": {"enforcers": ["evpn.ectobase.dev", %q]},
+		  "status": {
+		    "enforcers": [{"name": "evpn.ectobase.dev", "phase": "Enforced", "block": %q}, {"name": %q, "phase": "Enforced", "block": %q}],
+		    "conditions": [{"type": "Complete", "status": "True", "reason": "Enforced"}, %s, %s]}
+		}`, ceph, evpnBlock, ceph, cephBlock, healthy, lifted), &f); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	const (
+		letGo  = `{"type": "HostHealthy", "status": "True", "reason": "HostLetGo"}`
+		lost   = `{"type": "HostHealthy", "status": "False", "reason": "HostStillLost"}`
+		itself = `{"type": "Lifted", "status": "False", "reason": "EndsByItself"}`
+		stands = `{"type": "Lifted", "status": "False", "reason": "Stands"}`
+	)
+	if err := fence(letGo, itself, "Lifted", "EndsByItself").OnlyWaitsFor(ceph); err != nil {
+		t.Errorf("a Fence that only Ceph's block keeps: %v", err)
+	}
+	for what, f := range map[string]Fence{
+		"the host is lost":                fence(lost, itself, "Lifted", "EndsByItself"),
+		"a block stands":                  fence(letGo, stands, "Lifted", "Stands"),
+		"evpn did not say":                fence(letGo, stands, "", "EndsByItself"),
+		"another backend's block is left": fence(letGo, itself, "EndsByItself", "EndsByItself"),
+		"nothing is said yet":             {},
+	} {
+		if f.OnlyWaitsFor(ceph) == nil {
+			t.Errorf("%s, and the Fence counts as one that only waits for Ceph", what)
+		}
 	}
 }
 

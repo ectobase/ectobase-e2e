@@ -23,8 +23,8 @@ import (
 // API (the partition is verified to cut it and only it) while its VM, krbd
 // and VXLAN traffic go on. The hostwatch marks the Host Lost; the cell's own
 // HostLost Fence is enforced by evpn and ceph; vm-a recovers on vm-b's host at
-// the cell's next epoch with its IP and disk. Central makes no Fence and no new
-// assignment. The leftover VM on the lost host still runs
+// the cell's next epoch with its IP and disk. That Fence says that the host is not healthy.
+// Central makes no Fence and no new assignment. The leftover VM on the lost host still runs
 // (spec §4.4, §7 D13/D20):
 //   - It reaches nobody: vm-b receives none of its echo requests, although it
 //     has a static ARP entry for vm-b. A failed round trip would not show that
@@ -36,8 +36,9 @@ import (
 //     recovered side.
 //
 // Once the partition heals, the host comes back by itself (hostReturns): its
-// computelet removes the leftover, and nothing else. The Fence is gone by then. At Ceph
-// the lost run's entry and its user, which reaches no data, may stay for hours: the
+// computelet removes the leftover, and nothing else. Then the Fence has HostHealthy=True,
+// and nobody has anything to do about it (fenceEndsByItself). It stays all the same, as at
+// Ceph the lost run's entry and its user, which reaches no data, stay for hours: the
 // cell did not wait for the host's word, so that reaches nobody.
 // artifacts/record/host-loss.json records what the leftover could still do.
 func testHostLoss(t *testing.T) {
@@ -51,18 +52,15 @@ func testHostLoss(t *testing.T) {
 	gB := guest(t, vmB)
 	s.dataHash = writeData(t, old)
 	generation := hostGeneration(t, lost)
-	osdMap := osdMapNow(t)
+	before := fencedNow(t)
 
-	fences := watchFences(t, harness.CellA)
 	heal := partition(t, lost)
 	partitionCutsOnlyTheCell(t, lost)
 	hostLost(t, lost)
-	fences.wait(t, old.Run, "HostLost", env.NodeIPs[lost])
-	onlyBlocked(t, osdMap, oldMap, "the Fence of the lost host's vm-a")
+	fenceEnforced(t, harness.CellA, old.Fence(), "HostLost", env.NodeIPs[lost])
+	onlyBlocked(t, before.osdMap, oldMap, "the Fence of the lost host's vm-a")
 	waitNextRun(t, a, peer)
-	if fs := fenceNames(t, central); len(fs) != 0 {
-		t.Errorf("central has the Fences %v: the lost host is its cell's matter", fs)
-	}
+	onlyNewFence(t, before.fences, harness.CellA, old.Fence()) // the lost host is its cell's matter, not central's
 	g := guest(t, vmA)
 	if ip, mac := address(t, g); ip != s.ipA || mac != s.macA {
 		t.Errorf("after the recovery vm-a has %s and %s, want %s and %s", ip, mac, s.ipA, s.macA)
@@ -74,11 +72,12 @@ func testHostLoss(t *testing.T) {
 
 	// The leftover: alive, unable to reach vm-b and to write the disk. The
 	// record is written however the checks end.
-	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: old.Run, BlockEntry: oldMap.BlockEntry(), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
+	rec := &hostLossRecord{Lost: lost, Peer: peer, Fence: old.Fence(), BlockEntry: oldMap.BlockEntry(), LeftoverPingRC: -1, LeftoverEchosReachedPeer: -1}
 	t.Cleanup(func() { record(t, "host-loss.json", rec) })
 	run(t, old, "echo alive", time.Minute)
 	leftoverIsCutOff(t, old, g, gB, lost, rec)
 	leftoverWrite(t, old, g, lost, rec)
+	fenceHostLost(t, harness.CellA, old.Fence())
 
 	heal()
 	eventually(t, time.Minute, lost+" to reach its cell-apiserver again", func() (bool, string, error) {
@@ -89,10 +88,7 @@ func testHostLoss(t *testing.T) {
 	instanceGone(t, lost, old.ID, 5*time.Minute)
 	waitMappings(t, 2)
 	noMappingsOf(t, lost)
-	eventually(t, 10*time.Minute, "the Fence of vm-a's lost run to go", func() (bool, string, error) {
-		fs := fencesOf(t, vmA)
-		return len(fs) == 0, fmt.Sprint(fs), nil
-	})
+	rec.FenceWaitsFor = fenceEndsByItself(t, harness.CellA, old.Fence())
 	rec.Obligations = obligationsLeft(t, oldAtt)
 }
 
@@ -105,6 +101,18 @@ func hostLost(t *testing.T, host string) {
 			return false, "", err
 		}
 		return harness.IsTrue(h.Status.Conditions, "Lost"), fmt.Sprintf("%+v", h.Status.Conditions), nil
+	})
+}
+
+// fenceHostLost waits until the Fence name in cell c says that its host is lost: nothing may
+// count as let go while the host is away.
+func fenceHostLost(t *testing.T, c *harness.Cell, name string) {
+	t.Helper()
+	waitFence(t, c, name, time.Minute, "to say that its host is lost", func(f harness.Fence) error {
+		if h := harness.ConditionOf(f.Status.Conditions, "HostHealthy"); h == nil || h.Status != "False" || h.Reason != "HostStillLost" {
+			return fmt.Errorf("its HostHealthy is %+v", h)
+		}
+		return nil
 	})
 }
 
@@ -295,37 +303,6 @@ func (w *stateWatch[T]) states() []T {
 	return slices.Clone(w.seen)
 }
 
-// fenceWatch keeps the states of the Fences in one API. A cell deletes its own Fence as
-// soon as the next run is there.
-type fenceWatch struct{ *stateWatch[harness.Fence] }
-
-// watchFences watches the Fences in cell c, or in central when c is nil, until the test
-// ends.
-func watchFences(t *testing.T, c *harness.Cell) fenceWatch {
-	t.Helper()
-	return fenceWatch{watchStates[harness.Fence](t, c, harness.ResFence)}
-}
-
-// wait waits until w saw the Fence name with reason and with ip among its host
-// addresses, naming both providers as enforcers (the network plugin evpn.ectobase.dev
-// and the VolumePool's volumeprovider), and Complete with both Enforced.
-func (w fenceWatch) wait(t *testing.T, name, reason, ip string) {
-	t.Helper()
-	eventually(t, 10*time.Minute, fmt.Sprintf("the Fence %s in %s (%s, %s) to be enforced", name, w.where, reason, ip), func() (bool, string, error) {
-		seen := w.states()
-		ok := slices.ContainsFunc(seen, func(f harness.Fence) bool {
-			return f.Metadata.Name == name && f.Spec.Reason == reason && slices.Contains(f.Spec.HostAddresses, ip) &&
-				slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) && slices.Contains(f.Spec.Enforcers, "volumepool/"+harness.VolumePool) &&
-				f.Enforced() && harness.IsTrue(f.Status.Conditions, "Complete")
-		})
-		var last harness.Fence
-		if len(seen) > 0 {
-			last = seen[len(seen)-1]
-		}
-		return ok, fmt.Sprintf("%d states, the last one of %s: spec %+v status %+v", len(seen), last.Metadata.Name, last.Spec, last.Status), nil
-	})
-}
-
 // hostLossRecord is artifacts/record/host-loss.json: what the fenced
 // leftover could still do. -1 is a value not measured (a check ended
 // before it).
@@ -333,6 +310,8 @@ type hostLossRecord struct {
 	Lost  string `json:"lost"`
 	Peer  string `json:"peer"`
 	Fence string `json:"fence"`
+	// FenceWaitsFor is what the Fence says once the host is back and let go.
+	FenceWaitsFor string `json:"fenceWaitsFor"`
 	// BlockEntry is the leftover's address on Ceph's blocklist.
 	BlockEntry string `json:"blockEntry"`
 	// PeerMAC is the MAC of vm-b's static ARP entry on the leftover.

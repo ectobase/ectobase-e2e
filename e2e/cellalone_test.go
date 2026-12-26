@@ -36,10 +36,12 @@ type cellAloneRecord struct {
 // vm-b's host loses its cell's API, as in HostLoss. The cell declares the host Lost,
 // makes the Fence of vm-b's run, which both providers enforce in the cell, and runs vm-b
 // on cell-a's other host at the next epoch, with its address and data; vm-a and vm-b
-// reach each other. The Fence goes, and the lost host comes back and lets go of the old
-// run. All of that happens before central is back. Then central takes over what the cell says:
-// the same assignment, one epoch further, no Fence of its own, the same guest. Last, vm-b
-// moves back to its host, so that vm-a and vm-b are apart again.
+// reach each other. The lost host comes back and lets go of the old run, and then nobody
+// has anything to do about the Fence, which stays for Ceph (fenceEndsByItself). All of
+// that happens before central is back. Then central takes over what the cell says: the same
+// assignment, one epoch further, the same guest, and it makes no Fence. Last, vm-b moves back
+// to its host, so that vm-a and vm-b are apart again. That ends the assignment, and the
+// Fence goes with it.
 func testCellRecoversAlone(t *testing.T) {
 	a, b := machine(t, vmA), machine(t, vmB)
 	lost, peer := b.Status.Host, a.Status.Host
@@ -50,8 +52,8 @@ func testCellRecoversAlone(t *testing.T) {
 	hash := writeData(t, old)
 	oldMap := onlyMapping(t, volumeUID(t, vmB+"-root"))
 	generation := hostGeneration(t, lost)
-	osdMap := osdMapNow(t)
-	rec := &cellAloneRecord{Lost: lost, Peer: peer, Fence: old.Run, HostLostSeconds: -1, FencedSeconds: -1, RecoveredSeconds: -1}
+	before := fencedNow(t)
+	rec := &cellAloneRecord{Lost: lost, Peer: peer, Fence: old.Fence(), HostLostSeconds: -1, FencedSeconds: -1, RecoveredSeconds: -1}
 	t.Cleanup(func() { record(t, "cell-recovers-alone.json", rec) })
 
 	restored := false
@@ -61,14 +63,13 @@ func testCellRecoversAlone(t *testing.T) {
 		}
 	})
 	stopCentral(t)
-	fences := watchFences(t, harness.CellA)
 	heal := partition(t, lost)
 	start := time.Now()
 	hostLost(t, lost)
 	rec.HostLostSeconds = time.Since(start).Seconds()
-	fences.wait(t, old.Run, "HostLost", env.NodeIPs[lost])
+	fenceEnforced(t, harness.CellA, old.Fence(), "HostLost", env.NodeIPs[lost])
 	rec.FencedSeconds = time.Since(start).Seconds()
-	onlyBlocked(t, osdMap, oldMap, "the cell's Fence of vm-b")
+	onlyBlocked(t, before.osdMap, oldMap, "the cell's Fence of vm-b")
 
 	// Central cannot say where vm-b runs: the cell does.
 	var g harness.Guest
@@ -92,15 +93,13 @@ func testCellRecoversAlone(t *testing.T) {
 	ping(t, gA, s.ipB)
 	ping(t, g, s.ipA)
 	boot := bootID(t, g)
+	fenceHostLost(t, harness.CellA, old.Fence())
 
 	heal()
 	hostReturns(t, lost, generation)
 	instanceGone(t, lost, old.ID, 5*time.Minute)
 	noMappingsOf(t, lost)
-	eventually(t, 10*time.Minute, "the Fence "+old.Run+" to go", func() (bool, string, error) {
-		fs := fenceNames(t, harness.CellA)
-		return len(fs) == 0, fmt.Sprint(fs), nil
-	})
+	fenceEndsByItself(t, harness.CellA, old.Fence())
 	if out, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name"); err == nil {
 		t.Fatalf("central's ectobase API answers already: %s", out)
 	}
@@ -114,11 +113,10 @@ func testCellRecoversAlone(t *testing.T) {
 	if id := bootID(t, g); id != boot {
 		t.Errorf("vm-b's boot id went from %s to %s when central came back", boot, id)
 	}
-	if fs := allFences(t); len(fs) != 0 {
-		t.Errorf("the Fences %v: the cell's own is gone, and central has none to make", fs)
-	}
+	onlyNewFence(t, before.fences, harness.CellA, old.Fence()) // central has none to make
 
 	moveWithin(t, vmB)
+	fencesGoWithAssignment(t, harness.CellA, vmB)
 	back := guest(t, vmB)
 	if ip, _ := address(t, back); ip != s.ipB {
 		t.Errorf("back on %s vm-b has %s, want %s", lost, ip, s.ipB)

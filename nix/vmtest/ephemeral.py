@@ -87,6 +87,10 @@ def holds(host, runs):
     wait(f"{host} to hold {runs or 'nothing'}", 120, check)
 
 
+def fences():
+    return items("-A fences.runtime.ectobase.dev") + items("-A fences.runtime.ectobase.dev", cell=True)
+
+
 def started(name, on, after=0, planned=False):
     """The VM runs on the host on, later than epoch after, with a new disk."""
     asked = time.monotonic()
@@ -241,10 +245,16 @@ with subtest("6. hostb is lost with vm-e's disk, which runs on hosta with a new 
     print(f"RESULT vm-e ran again {time.monotonic() - crashed:.0f} s after hostb crashed", flush=True)
     assert condition(host_object("hostb"), "Lost")["status"] == "True" and e.disk != old.disk, f"it was {old}, and is {e}; hostb: {condition(host_object('hostb'), 'Lost')}"
     write_marks("vm-e", "vm-e")
+    # No provider blocks anything here, so the Fence stays only for the host's word.
+    fence = wait("the Fence of vm-e's lost run to say that it waits for hostb", 60, lambda: next(
+        (f for f in fences() if condition(f, "HostHealthy")["reason"] == "HostStillLost" and condition(f, "Lifted")["status"] == "True"), None))
+    assert fence["metadata"]["name"].startswith(f"vm-e.e{old.epoch}.") and len(fences()) == 1, f"the Fences are {fences()}"
+    print(f"RESULT the Fence while hostb is away: {condition(fence, 'Lifted')['message']}", flush=True)
 
 with subtest("6. hostb is back: its plugin begins with empty records and deletes the disk"):
     turn_on("hostb", generation, "step 6")
     holds("hostb", [])
+    wait("the Fence to go, now that hostb let go", 120, lambda: not fences())
     # The disk was there at the boot, and it is the plugin that deleted it.
     said = hostb.succeed("journalctl -b -u local-ephemeral-volumeplugin -o cat")
     assert any("that is over" in line and old.disk in line for line in said.splitlines()), f"hostb's plugin does not say that it deleted the disk {old.disk}: {said}"

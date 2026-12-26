@@ -6,9 +6,11 @@
 package e2e
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/bench"
 	"github.com/ectobase/ectobase-e2e/internal/harness"
@@ -18,7 +20,9 @@ import (
 // had (core docs/operations.md, "A Machine that waits for its last host to let
 // go"). So an offline move, a drain, a VM that died and a deletion leave no
 // Fence, and nobody's client on Ceph's blocklist, not even for a moment. Only a
-// lost host is fenced, by its cell, and a lost cell, by central.
+// lost host is fenced, by its cell, and a lost cell, by central. Such a Fence stays for
+// hours, until Ceph has ended its block by itself (core docs/operations.md, "A Fence that
+// stays"). So a scenario looks for new Fences only: those that were not there before.
 
 // fenceNames are the names of the Fences in cell c, sorted, or in central when c is
 // nil.
@@ -54,6 +58,80 @@ func fencesOf(t *testing.T, name string) []string {
 	return slices.DeleteFunc(allFences(t), func(f string) bool { return !strings.Contains(f, " "+name+".e") })
 }
 
+// newFences are those of allFences that are not among before. One that went since then is
+// no matter: each Fence ends by itself.
+func newFences(t *testing.T, before []string) []string {
+	t.Helper()
+	return slices.DeleteFunc(allFences(t), func(f string) bool { return slices.Contains(before, f) })
+}
+
+// onlyNewFence fails unless the Fence name in cell c, or in central when c is nil, is the
+// only one anywhere that is new since before.
+func onlyNewFence(t *testing.T, before []string, c *harness.Cell, name string) {
+	t.Helper()
+	if got, want := newFences(t, before), []string{c.String() + " " + name}; !slices.Equal(got, want) {
+		t.Errorf("the new Fences are %v, want %v", got, want)
+	}
+}
+
+// waitFence waits until the Fence name in cell c, or in central when c is nil, meets ok,
+// and returns it.
+func waitFence(t *testing.T, c *harness.Cell, name string, timeout time.Duration, what string, ok func(harness.Fence) error) harness.Fence {
+	t.Helper()
+	var f harness.Fence
+	eventually(t, timeout, fmt.Sprintf("the Fence %s in %s %s", name, c, what), func() (bool, string, error) {
+		var now harness.Fence
+		if err := env.RuntimeGet(ctx, c, &now, "-n", ns, harness.ResFence, name); err != nil {
+			return false, "", err
+		}
+		f = now
+		err := ok(f)
+		return err == nil, fmt.Sprintf("%v; spec %+v status %+v", err, f.Spec, f.Status), nil
+	})
+	return f
+}
+
+// fenceEnforced waits until the Fence name is Complete, with reason and with ip among its
+// host addresses, and with both providers as its enforcers, each of which Enforced it: the
+// network plugin evpn.ectobase.dev and the VolumePool's volumeprovider.
+func fenceEnforced(t *testing.T, c *harness.Cell, name, reason, ip string) {
+	t.Helper()
+	waitFence(t, c, name, 10*time.Minute, fmt.Sprintf("(%s, %s) to be enforced", reason, ip), func(f harness.Fence) error {
+		if f.Spec.Reason != reason || !slices.Contains(f.Spec.HostAddresses, ip) || !slices.Contains(f.Spec.Enforcers, harness.NetworkPlugin) || !slices.Contains(f.Spec.Enforcers, cephEnforcer) {
+			return fmt.Errorf("it is not about %s, or not for both providers", ip)
+		}
+		if !f.Enforced() || !harness.IsTrue(f.Status.Conditions, "Complete") {
+			return fmt.Errorf("it is not Complete")
+		}
+		return nil
+	})
+}
+
+// cephEnforcer is provider-ceph's name on a Fence.
+const cephEnforcer = "volumepool/" + harness.VolumePool
+
+// fenceEndsByItself waits until nobody has anything to do any more about the Fence name:
+// the host is healthy again and let go of the old run, evpn has nothing left, and Ceph ends
+// its block by itself, hours later (provider-ceph docs/operations.md, "When an entry
+// goes"). No scenario waits for that. It returns what the Fence says that it waits for.
+func fenceEndsByItself(t *testing.T, c *harness.Cell, name string) string {
+	t.Helper()
+	f := waitFence(t, c, name, 5*time.Minute, "to wait only for what Ceph ends by itself", func(f harness.Fence) error { return f.OnlyWaitsFor(cephEnforcer) })
+	why := harness.ConditionOf(f.Status.Conditions, "Lifted").Message
+	t.Logf("the Fence %s in %s stays, and nobody has anything to do: %s", name, c, why)
+	return why
+}
+
+// fencesGoWithAssignment waits until cell c has no Fence of Machine name, once the assignment
+// that they are about has left the cell: what Ceph ends by itself keeps none any longer.
+func fencesGoWithAssignment(t *testing.T, c *harness.Cell, name string) {
+	t.Helper()
+	eventually(t, 5*time.Minute, fmt.Sprintf("%s's Fences of %s to go with its assignment", c, name), func() (bool, string, error) {
+		fs := slices.DeleteFunc(fenceNames(t, c), func(f string) bool { return !strings.HasPrefix(f, name+".e") })
+		return len(fs) == 0, fmt.Sprint(fs), nil
+	})
+}
+
 // osdMapNow is Ceph's latest OSD map: the start for blocklistedSince.
 func osdMapNow(t *testing.T) harness.OSDMap {
 	t.Helper()
@@ -76,16 +154,27 @@ func blocklistedSince(t *testing.T, since harness.OSDMap) []bench.BlocklistedCli
 	return harness.HostClients(harness.Blocklisted(maps), env.CephIP)
 }
 
-// nothingFenced fails if Machine name has a Fence anywhere, or if anything of a host
-// was put on Ceph's blocklist since the OSD map since. what names the operation that
-// ended the epoch. A cell deletes the Fence of a lost
-// host's run itself, once the next run is there.
-func nothingFenced(t *testing.T, since harness.OSDMap, name, what string) {
+// fenced is what was cut off before an operation: the start for nothingFenced.
+type fenced struct {
+	fences []string
+	osdMap harness.OSDMap
+}
+
+func fencedNow(t *testing.T) fenced {
 	t.Helper()
-	if fs := fencesOf(t, name); len(fs) != 0 {
+	return fenced{fences: allFences(t), osdMap: osdMapNow(t)}
+}
+
+// nothingFenced fails if there is a new Fence of Machine name anywhere since before, or if
+// anything of a host was put on Ceph's blocklist since then. what names the operation that
+// ended the epoch.
+func nothingFenced(t *testing.T, before fenced, name, what string) {
+	t.Helper()
+	fs := slices.DeleteFunc(fencesOf(t, name), func(f string) bool { return slices.Contains(before.fences, f) })
+	if len(fs) != 0 {
 		t.Errorf("%s left the Fences %v: its host is alive and lets go itself", what, fs)
 	}
-	if found := blocklistedSince(t, since); len(found) != 0 {
+	if found := blocklistedSince(t, before.osdMap); len(found) != 0 {
 		t.Errorf("%s put clients on Ceph's blocklist: %+v", what, found)
 	}
 }

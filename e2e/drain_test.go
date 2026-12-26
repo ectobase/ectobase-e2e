@@ -39,7 +39,7 @@ const machineUIDLabel = "runtime.ectobase.dev/machine-uid"
 // together on one host. From vm-a's move to vm-c's deletion no client is put on Ceph's
 // blocklist.
 func testDrainOffline(t *testing.T) {
-	before, moved := osdMapNow(t), machine(t, vmA)
+	before, moved := fencedNow(t), machine(t, vmA)
 	colocate(t)
 	a, b := machine(t, vmA), machine(t, vmB)
 	shared := a.Status.Host

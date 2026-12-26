@@ -44,7 +44,7 @@ func testOfflineMigration(t *testing.T) {
 	to := otherCellAHost(t, from)
 	old := guest(t, vmA)
 	before := disks(t, old)
-	osdMap := osdMapNow(t)
+	start := fencedNow(t)
 
 	apply(t, dataVolumeYAML(dataVolume))
 	waitVolume(t, dataVolume)
@@ -87,7 +87,7 @@ func testOfflineMigration(t *testing.T) {
 	waitMappingsOn(t, to, 2)
 	waitMappingsOn(t, from, 1)
 	waitMappings(t, 3)
-	nothingFenced(t, osdMap, vmA, "vm-a's offline migration")
+	nothingFenced(t, start, vmA, "vm-a's offline migration")
 
 	att := attachmentOf(t, dataVolume, g)
 	waitUser(t, att, true)
@@ -115,7 +115,7 @@ func testOfflineMigration(t *testing.T) {
 		t.Errorf("after the hot-unplug vm-a's data area hashes to %s, want %s", got, s.dataHash)
 	}
 	deleteVolume(t, dataVolume)
-	nothingFenced(t, osdMap, vmA, "the hot-unplug")
+	nothingFenced(t, start, vmA, "the hot-unplug")
 }
 
 // rescheduled asks for a new place for vm-a without naming one (core
@@ -127,7 +127,7 @@ func testOfflineMigration(t *testing.T) {
 // is in use first.
 func rescheduled(t *testing.T) {
 	t.Helper()
-	before, osdMap := machine(t, vmA), osdMapNow(t)
+	before, start := machine(t, vmA), fencedNow(t)
 	hosts := slices.DeleteFunc(harness.AllHosts(), func(h string) bool { return h == before.Status.Host })
 	arrived := func(m harness.Machine, from harness.Machine, old harness.Guest) {
 		t.Helper()
@@ -141,7 +141,7 @@ func rescheduled(t *testing.T) {
 		}
 		ping(t, guest(t, vmB), s.ipA)
 		instanceGone(t, from.Status.Host, old.ID, 5*time.Minute)
-		nothingFenced(t, osdMap, vmA, "vm-a's move to "+m.Status.Host)
+		nothingFenced(t, start, vmA, "vm-a's move to "+m.Status.Host)
 	}
 
 	old := guest(t, vmA)

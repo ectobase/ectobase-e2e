@@ -95,7 +95,7 @@ func testSameHostRecovery(t *testing.T) {
 	})
 	t.Cleanup(finish) // before the record's cleanup
 
-	before := osdMapNow(t)
+	before := fencedNow(t)
 	rec.KilledAt = time.Now()
 	killVMM(t, old)
 	if left := onlyMapping(t, vol.Metadata.UID); left != oldMap {

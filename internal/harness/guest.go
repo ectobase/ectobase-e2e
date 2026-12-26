@@ -20,13 +20,16 @@ type Guest struct {
 	// Cell is the host's cell. The run is its object, not central's.
 	Cell *Cell
 	// Run is the run's name in the cell, "<machine>.e<epoch>", which its grants' names
-	// and a Fence of it start with, and ID its UID.
+	// and that of a Fence of it (Fence) start with, and ID its UID.
 	Run, ID string
 	// MachineID is the Machine's UID.
 	MachineID string
 	// Epoch is the run's epoch, the Machine's status.executionEpoch.
 	Epoch int64
 }
+
+// Fence is the name of the cell's Fence of g's run, if it makes one.
+func (g Guest) Fence() string { return FenceName(g.Run, g.MachineID) }
 
 // Machine reads Machine ns/name in central.
 func (e *Env) Machine(ctx context.Context, ns, name string) (Machine, error) {

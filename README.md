@@ -108,16 +108,18 @@ The scenarios run in order on one environment (`TestE2E` in
    cell is Lost, nothing moved, and a power cycle completes;
 10. CellRecoversAlone: the ectobase central is away again (its external endpoint,
     apiserver and controllers), and a host of cell-a is lost. The cell cuts its VM off
-    and runs it on the other host with its address and data, the host comes back, and
-    all of that is over before central is. The Kubernetes cluster under central stays
+    and runs it on the other host with its address and data, the host comes back and lets
+    go, and all of that is over before central is back. Then nobody has anything to do
+    about the cell's Fence (see below). The Kubernetes cluster under central stays
     up: evpn's controller keeps its state there, and no cell can cut a network
     interface off without it;
 11. HostLoss by partition (the host loses its cell-apiserver's endpoint and
     nothing else): the cell's own Fence and recovery, and a leftover VM that is cut off:
     nothing it sends reaches its peer, and it writes nothing. Ceph blocks its
     disk's clients and not the host. The host comes back by itself, lets go of
-    the VM that was recovered elsewhere, and takes Machines again; which
-    fence obligations are left at Ceph then is in `artifacts/record/host-loss.json`;
+    the VM that was recovered elsewhere, and takes Machines again. The Fence says that the
+    host is lost, and later that it is healthy; what is left at Ceph then is in
+    `artifacts/record/host-loss.json`;
 12. CellDisconnect: an offline move across cells to cell-b, after which
     the moved instance and its grants are cell-b's alone and the obsolete
     ones, once central retired them, are gone for cell-a too; then cell-b
@@ -127,9 +129,19 @@ The scenarios run in order on one environment (`TestE2E` in
     the cell still runs its VM, also through a power cycle, and stays Lost until
     the operator acts: a confirmation naming another loss does nothing,
     the current loss's confirmation fences and recovers the VM into cell-a,
+    cell-b says on central's Fence that it has nothing left of the VM,
     and once cell-b is readmitted the pinned Machine runs there;
 13. Cleanup: no leaked holders, in central, the cells' allocation records,
-    evpn's records, Ceph and the hosts.
+    evpn's records, Ceph and the hosts. The Fences go with their Machines, though Ceph
+    still blocks.
+
+A Fence ends by itself (core `docs/operations.md`, *A Fence that stays*). Of a lost host's
+run Ceph blocks the old client until every OSD shows that it can write no more, 3 to 4 hours
+later, and so long the Fence stays while the VM is on that assignment. No scenario waits for
+that. They check that nobody else has anything to do (`HostHealthy` is `True`, and `Lifted`
+is `False` with the reason `EndsByItself`), that a cell's Fence goes once the assignment has
+left the cell, and that central's goes with the Machine. So a scenario that must not fence
+anything looks for new Fences, not for none.
 
 The observations a run records (ping losses, timings, what failed while
 central was down) are written to `artifacts/record/`.
@@ -151,10 +163,10 @@ gave the Machine back. `status.responsible` names the cell.
 
 | What happens | Who acts | What changes |
 |---|---|---|
-| a VM ends, or its host is lost or drained | the cell | the next execution epoch; a Fence in the cell if the host was lost, until the next run is there |
+| a VM ends, or its host is lost or drained | the cell | the next execution epoch; a Fence in the cell if the host was lost, until Ceph has ended its block or the Machine leaves the cell |
 | a VM is to start, and no healthy host of the cell takes it | the cell gives it back, central places it | a new assignment, in another cell if one fits; no Fence |
 | `migrate` or `reschedule` | central | a new assignment, in another cell or in the same one |
-| a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, and a new assignment |
+| a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, until Ceph has ended its block or the Machine is deleted, and a new assignment |
 
 What the environment sets for it: the host ranges of each cell, and one certificate for
 ceph and one for evpn, from the providers' CA, with which they serve every cell directly

@@ -49,15 +49,16 @@ After every crash:
 - *What is left.* On the host no mapping, device, tap, process or record of the old
   run; at Ceph no user, watcher or lock of it; in the APIs no object of it, and no Fence.
   The blocklist has one entry per ended run and nobody else's.
-- *A lost host's run: a known gap of case 2.* Its cephx user stays until the volume is
-  deleted, as the cell gives the run's grant up once the host is cut off, and the host's word has
+- *A lost host's run: a known gap of case 2.* Its cephx user stays for hours, as
+  the cell gives the run's grant up once the host is cut off, and the host's word has
   no other way to the provider. The test
   accepts this one user only, with the caps that provider-ceph names, and tries a
   write with its key from the returned host. Ceph has to refuse it, and to take the
-  same write from a user with a live run's caps. The run's block stays too. Once
-  provider-ceph ends blocks without anybody's word, this exception goes.
+  same write from a user with a live run's caps. The run's block stays too, and for that
+  the run's Fence in the cell. Nobody has anything to do about it: the host let go, and evpn
+  has nothing left. provider-ceph ends the block and the user by itself, 3 to 4 hours later.
 - *The end.* Once the tenants deleted their VMs, only the blocklist entries are left.
-  evpn's records go too.
+  The Fences and evpn's records go too.
 - *The network.* The VM keeps its address, and a VM that never stopped reaches it.
 
 The `RESULT` lines have the times: crash, host back, VM back, and when a host
@@ -71,7 +72,8 @@ time between the two losses, 5 minutes at most.
 
 - **A write that is still on its way inside Ceph** when the host dies. The test has
   no means to hold one there.
-- **That the blocklist entries go away.** They last until 2106 today.
+- **That the blocklist entries go away.** provider-ceph ends them by itself, 3 to 4 hours
+  later. The test does not run that long.
 - **A host without any trace.** Each provider notes the ids of ended runs, so that it
   never starts them again. The Ceph plugin and evpn drop these marks at the next boot,
   and the test checks that. Cloud-hypervisor keeps them for good (its README says
@@ -105,7 +107,8 @@ VM. The developer's own file systems do not matter.
 5. The host is drained. `vm-e` moves offline, and has a new disk on the other host.
 6. That host crashes and stays away until it is lost. `vm-e` runs on the first one with a new
    disk. Then the lost host comes back. Its plugin begins with empty records, deletes the
-   disk that it finds, and keeps the image.
+   disk that it finds, and keeps the image. The Fence stays until that host is back, and then
+   goes while `vm-e` runs on: no block stands at any backend here.
 7. The VMs are deleted. The hosts have no disk, only the image, and the APIs and the
    provider no record.
 

@@ -105,8 +105,8 @@ type centralLossRecord struct {
 // After the restoration, reconciliation is proven fresh by a round trip
 // through the restarted broker (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
-// units, epochs, instance and grant UIDs in central and in the cells, no Fence before
-// or after, vm-a's write reads back. No operator acts. No cell is Lost once
+// units, epochs, instance and grant UIDs in central and in the cells, no new
+// Fence, vm-a's write reads back. No operator acts. No cell is Lost once
 // central's Frozen window has passed: after it starts, the controller manager
 // declares nothing Lost until a whole Lease duration plus cell-grace has passed (core
 // internal/controllers/cell: a cell is Lost when its heartbeat Lease
@@ -144,9 +144,7 @@ func testCentralLoss(t *testing.T) {
 			t.Fatalf("no live %s before the outage: %v", key, ids)
 		}
 	}
-	if fences := allFences(t); len(fences) != 0 {
-		t.Fatalf("the Fences %v before the outage: no host or cell was lost yet, and nothing else is fenced", fences)
-	}
+	fences := allFences(t)
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, cellLeaseRenewTime(t))
 
 	leader := evpnLeader(t)
@@ -301,8 +299,8 @@ func testCentralLoss(t *testing.T) {
 	if got := identities(t); !maps.Equal(got, ids) {
 		t.Errorf("the instances' and grants' identities changed across the reconciliation:\nbefore %v\nafter  %v", ids, got)
 	}
-	if got := allFences(t); len(got) != 0 {
-		t.Errorf("the Fences %v across the outage: no host and no cell was lost", got)
+	if got := newFences(t, fences); len(got) != 0 {
+		t.Errorf("the new Fences %v across the outage: no host and no cell was lost", got)
 	}
 	for name, was := range map[string]harness.Machine{vmA: a, vmB: b} {
 		if now := machine(t, name).Status; now.Epoch != was.Status.Epoch || now.ExecutionEpoch != was.Status.ExecutionEpoch {
@@ -330,8 +328,8 @@ func testCentralLoss(t *testing.T) {
 		}
 	}
 	noHostLost(t)
-	if got := allFences(t); len(got) != 0 {
-		t.Errorf("the Fences %v after central's Frozen window: no host and no cell was lost", got)
+	if got := newFences(t, fences); len(got) != 0 {
+		t.Errorf("the new Fences %v after central's Frozen window: no host and no cell was lost", got)
 	}
 	sameRun("after central's Frozen window")
 

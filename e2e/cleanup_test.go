@@ -18,8 +18,9 @@ import (
 // testCleanup (spec §4.6, §8.3): no leaked holders. Deleting every Machine,
 // the boot Volumes and the Network releases everything on every backend:
 //   - no Machine, MachineInstance, grant or Fence is left, in central or a cell,
-//     and no HostAllocation of a cell holds an entry
-//     (a Fence is its Machine's: it goes with it);
+//     and no HostAllocation of a cell holds an entry. A Fence that waits for
+//     Ceph alone, as central's of the lost cell's vm-a, goes with its Machine, though
+//     Ceph ends that block hours later: no deletion waits for it;
 //   - no Volume, Network or NetworkLease is left;
 //   - no krbd mapping of the suite's pool is left;
 //   - no VM unit or tap is left on any host;
@@ -40,6 +41,7 @@ func cleanup(t *testing.T, machines ...string) {
 	del := func(res string, names ...string) {
 		kubectl(t, append(append([]string{"-n", ns, "delete", res}, names...), "--ignore-not-found", "--wait=false")...)
 	}
+	t.Logf("the Fences before the Machines are deleted: %v", allFences(t))
 	del(harness.ResMachine, machines...)
 	gone(t, central, harness.ResMachine, 10*time.Minute)
 	for _, c := range harness.RuntimeScopes() {
