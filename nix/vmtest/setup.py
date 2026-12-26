@@ -142,7 +142,9 @@ def install_hosts():
         files = control.succeed(f"tar -c -C /srv/pki/host/{name} cell volumeplugin -C /etc/ectobase evpn/clients | base64 -w0")
         h.succeed(f"mkdir -p /etc/ectobase && echo {files} | base64 -d | tar -x -C /etc/ectobase")
         h.copy_from_host(os.environ["ECTOBASE_VMTEST_BIN"] + "/e2e-console", "/usr/local/bin/e2e-console")
-        h.succeed("touch /etc/ectobase/ready && sync && systemctl start evpn-node volumeplugin local-ephemeral-volumeplugin machineruntime computelet")
+        h.succeed("touch /etc/ectobase/ready && sync && systemctl start evpn-node volumeplugin local-ephemeral-volumeplugin computelet")
+        # It fails and is started again until the plugin has made the directory of its disks.
+        h.succeed("systemctl start --no-block machineruntime")
     wait("the cell to be ready", 300, lambda: all(condition(get("computecells cell-a"), c)["status"] == "True"
          for c in ["Registered", "Connected", "HealthReported", "SchedulingReady", "Trusted", "RecoveryControllerReady"]))
     for name in hosts:

@@ -6,6 +6,8 @@
 # is left on a host that is alive. No VM is lost twice, or core would wait longer each time.
 DISKS = "/var/lib/ectobase/local-ephemeral"
 MARKED = [100, 300]  # MiB: one where the image has zeros, and one behind the image
+# The counter-check (README.md): cloud-hypervisor's daemon does not see the disks.
+UNSEEN = os.environ.get("ECTOBASE_VMTEST_UNSEEN") == "1"
 
 
 # --- What the guest has on its disk.
@@ -26,6 +28,20 @@ def check_new(name):
     assert set(other) <= set(range(1, 63)) and len(other) <= 4, f"{name}'s new disk is not the image's in the MiB {other}"
     assert behind == "0", f"{name}'s new disk has {behind} bytes behind the image that are not zero"
     print(f"RESULT {name}'s new disk is the image, but for what the firmware wrote in the MiB {other}, and zeros behind it", flush=True)
+
+
+def check_blocks(name, host):
+    """The daemon sees of the plugin's files what its chart mounts, the disks. So it knows
+    that they are files, and the guest's disk has the image's blocks."""
+    assert daemon_sees(host, DISKS) == ["disks"], f"{host}'s daemon sees {daemon_sees(host, DISKS)}"
+    size = guest(name, "cat /sys/block/vda/queue/logical_block_size")
+    assert size == "512", f"{name}'s disk has logical blocks of {size} bytes, and its image is partitioned for 512"
+    print(f"RESULT {name}'s disk has logical blocks of {size} bytes", flush=True)
+
+
+def daemon_sees(host, directory):
+    pid = hosts[host].succeed("systemctl show -p MainPID --value machineruntime").strip()
+    return hosts[host].succeed(f"nsenter -t {pid} -m ls {directory}").split()
 
 
 def write_marks(name, text):
@@ -77,6 +93,7 @@ def started(name, on, after=0, planned=False):
     running(name, on, after, planned=planned)
     r = Run(name)
     print(f"RESULT {r} ran after {time.monotonic() - asked:.0f} s", flush=True)
+    check_blocks(name, on)
     check_new(name)
     return r
 
@@ -119,10 +136,41 @@ def ceph_frozen():
     ceph("mon stat")
 
 
+def counter_check():
+    """Without the chart's mounts the daemon takes the disk for a block device. Then the
+    guest's disk has other blocks than its image, or it does not boot at all."""
+    drain("hostb", True)
+    drained("hostb", True)
+    tenant("vm-e", disk="local-ephemeral", size="512Mi")
+    running("vm-e", "hosta")
+    assert daemon_sees("hosta", os.path.dirname(DISKS)) == [], "hosta's daemon sees the plugin's files"
+    uid = run_of("vm-e")[1]["metadata"]["uid"]
+    info = json.loads(hosta.succeed(f"curl -sS --fail --unix-socket /var/lib/ectobase-ch/vm/{uid}/api.sock http://localhost/api/v1/vm.info"))
+    disk = next(d for d in info["config"]["disks"] if d["id"] == "vol-root")
+    assert disk.get("direct"), f"the VMM has the disk {disk}, want it opened as a block device"
+    try:
+        size = wait("vm-e's guest", 180, lambda: guest("vm-e", "cat /sys/block/vda/queue/logical_block_size", timeout=5))
+    except Exception as e:
+        print(f"RESULT counter-check: vm-e does not boot: {e}", flush=True)
+        return
+    assert size != "512", "without the mounts the disk has blocks of 512 bytes too, so check_blocks shows nothing"
+    print(f"RESULT counter-check: vm-e boots, and its disk has logical blocks of {size} bytes", flush=True)
+
+
+if UNSEEN:
+    for h in hosts.values():
+        h.start()
+        h.succeed("mkdir -p /run/systemd/system/machineruntime.service.d && "
+                  "printf '[Service]\nBindReadOnlyPaths=\n' >/run/systemd/system/machineruntime.service.d/unseen.conf && systemctl daemon-reload")
 install()
 apply({"apiVersion": "evpn.ectobase.dev/v1alpha1", "kind": "Network", "metadata": {"namespace": NS, "name": "net"}, "spec": {"cidr": "10.20.0.0/24"}})
 IMAGE = control.succeed(sums("/etc/vmtest-guest/disk.raw", "$(($(stat -Lc %s /etc/vmtest-guest/disk.raw) >> 20))")).split()
 others = []  # the runs besides vm-e's
+
+if UNSEEN:
+    with subtest("Counter-check: cloud-hypervisor's daemon does not see the disks"):
+        counter_check()
+    raise SystemExit(0)
 
 with subtest("1. vm-e boots from an image of the registry"):
     drain("hostb", True)

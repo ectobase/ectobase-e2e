@@ -112,12 +112,21 @@ VM. The developer's own file systems do not matter.
 - *A new disk* means that the guest read all of it: it has the image's content, and zeros
   behind that. The firmware may write its variables to the image's boot partition, so up to
   four MiB of that may differ. The `RESULT` lines name them.
+- *The blocks.* cloud-hypervisor's daemon has to see that a disk is a file. If it does not,
+  the disk may have logical blocks of 4096 bytes, and an image partitioned for 512 does not
+  boot. In a pod it sees only what its chart mounts. So its unit has the chart's mounts and
+  nothing else below `/var/lib/ectobase`, and each new disk must have blocks of 512 bytes.
 - *No disk is left* means that a host has exactly the disks and the VMs of the runs that are
   there, after every step.
 
+`ECTOBASE_VMTEST_UNSEEN=1 make test-vm-ephemeral` is the counter-check, to run by hand: the
+daemon's unit has none of these mounts. It starts one VM only, and passes if that does
+not boot or its disk has other blocks. That shows that the check above can fail.
+
 ### What it does not show
 
-- **The container images of the provider, and what its pods mount.** The containers' command
+- **The container images of the provider, and what its pods mount.** Of all mounts only
+  those of cloud-hypervisor's daemon for these disks are the chart's. The containers' command
   lines run as systemd units here. `make test-kind-ephemeral` shows the volumeplugin's. It
   needs a machine whose Docker storage is on btrfs or XFS, and stages one disk, without
   ectobase. The volumeprovider's image and pod are in no test.

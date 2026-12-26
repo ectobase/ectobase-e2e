@@ -175,6 +175,9 @@ let
         "d /var/lib/ectobase/computelet/journal 0700"
         "L+ /etc/ectobase/cell-kubeconfig/kubeconfig - - - - ${chart}/config/ectobase-cell-kubeconfig"
       ];
+      systemd.packages = [
+        (pkgs.linkFarm "machineruntime-mounts-${name}" { "lib/systemd/system/machineruntime.service.d/mounts.conf" = "${chart}/mounts/${name}.conf"; })
+      ];
       systemd.services = {
         evpn-node = daemon {
           environment.HOST_IP = hosts.${name};
@@ -192,7 +195,14 @@ let
         machineruntime = daemon {
           environment.HOST_IP = hosts.${name};
           path = with pkgs; [ dosfstools mtools ];
-          serviceConfig = { ExecStartPre = start "ch-ch-machineruntime-${name}-install-host"; ExecStart = start "ch-ch-machineruntime-${name}-machineruntime"; KillMode = "process"; };
+          serviceConfig = {
+            ExecStartPre = start "ch-ch-machineruntime-${name}-install-host";
+            ExecStart = start "ch-ch-machineruntime-${name}-machineruntime";
+            KillMode = "process";
+            # Of what the plugins keep it sees what its pod would mount (systemd.packages),
+            # and like the pod it does not start while such a directory is missing.
+            TemporaryFileSystem = "${dirOf ephemeralDisks}:ro";
+          };
         };
         computelet = daemon {
           serviceConfig = { ExecStartPre = start "cell-ectobase-computelet-${name}-journal-init"; ExecStart = start "cell-ectobase-computelet-${name}-computelet"; };

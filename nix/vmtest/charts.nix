@@ -6,6 +6,8 @@
 # (ports, addresses, no etcd of their own), taken apart into
 #   start/<release>-<workload>-<container>   a script that runs the container's
 #       command line, for a systemd unit; $(NAME) reads the unit's environment
+#   mounts/<host>.conf   what the pod of cloud-hypervisor's daemon mounts of the host below
+#       ephemeralDisks' parent, for that unit
 #   objects/<release>.yaml   everything else for central's API, without Secrets
 #   config/<ConfigMap>       the cell's kubeconfig
 #   secret/<Secret>/<key>    the certificates that the charts issue
@@ -54,7 +56,7 @@ let
 in
 pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kubernetes-helm yq-go jq ]; } ''
   export HOME=$TMPDIR
-  mkdir -p $out/{start,objects,config,secret}
+  mkdir -p $out/{start,mounts,objects,config,secret}
   values=${../../values}
   render() { # RELEASE CHART NAMESPACE NAME ARGS...
     name=$1 chart=$2 ns=$3 release=$4; shift 4
@@ -88,6 +90,14 @@ pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kube
   # What the image's entrypoint names: the bundle that install-host unpacked.
   echo 'set -- $(for a in cloud-hypervisor:bin/cloud-hypervisor firmware:FV/CLOUDHV.fd relay:bin/ectobase-ch-relay; do echo --''${a%%:*}=$(echo /opt/ectobase/*/''${a#*:}); done)' >bundle
   sed -i '2r bundle' $out/start/ch-ch-machineruntime-*-machineruntime
+  for h in ${lib.concatStringsSep " " (lib.attrNames hosts)}; do
+    jq -r --arg pod "ch-machineruntime-$h" --arg below "${dirOf ephemeralDisks}/" '"[Service]",
+      (.[] | select(.kind == "Deployment" and .metadata.name == $pod) | .spec.template.spec
+        | (.volumes | map(select(.hostPath) | {key: .name, value: .hostPath.path}) | from_entries) as $host
+        | .containers[] | select(.name == "machineruntime") | .volumeMounts[]
+        | select($host[.name] and (.mountPath | startswith($below)))
+        | "\(if .readOnly then "BindReadOnlyPaths" else "BindPaths" end)=\($host[.name]):\(.mountPath)")' ch.json >$out/mounts/$h.conf
+  done
   jq -c '.[] | select(.kind == "ConfigMap" and .data.kubeconfig)' cell.json | while read -r l; do
     jq -r .data.kubeconfig <<<"$l" >$out/config/$(jq -r .metadata.name <<<"$l")
   done
