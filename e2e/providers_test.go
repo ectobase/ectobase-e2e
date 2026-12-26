@@ -178,7 +178,8 @@ func testProviderIndependence(t *testing.T) {
 	inB := watchStates[moveObject](t, harness.CellB, harness.ResMachineInstance)
 	apply(t, machineManifest(noFit, harness.CellB.Name))
 	waitMachine(t, evpnOut.ceph, 5*time.Minute, evpnOut.ceph+" to run without evpn", running(cellHosts(t, "cell-a")...))
-	rec.Blocked[evpnOut.both] = []string{waitUnplaced(t, evpnOut.both, harness.NetworkPlugin)}
+	// evpn is the only network of the hosts, so without its agents a cell reports none.
+	rec.Blocked[evpnOut.both] = []string{waitUnplaced(t, evpnOut.both, "it reports no network profile")}
 	rec.Blocked[noFit] = waitGivenBack(t, noFit, inB, harness.VolumeDriver)
 	time.Sleep(staysBlocked)
 	notPlaced(t, evpnOut.both, noFit)
