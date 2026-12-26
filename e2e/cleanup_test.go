@@ -24,7 +24,8 @@ import (
 //   - no krbd mapping of the suite's pool is left;
 //   - no VM unit or tap is left on any host;
 //   - Ceph holds no volume namespace and no client.ecto* user (attachment
-//     or import), including the data volumes' of Tasks 17 and 17a;
+//     or import), including the data volumes' of Tasks 17 and 17a.
+//     The user of a client that was cut off goes with its volume;
 //   - evpn's controller holds no FabricSubject. It deletes those of gone Machines
 //     by itself, at an interval (--collect-interval, a minute by default).
 //

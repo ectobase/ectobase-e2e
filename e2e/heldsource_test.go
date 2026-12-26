@@ -35,8 +35,14 @@ import (
 //     testLiveMigration), and the guest goes on with its memory if the source's
 //     runtime reports durable writes, and else is started anew from the disk
 //     (core: the guest's memory may not match its volumes);
-//   - once the device is closed the source's host lets go after all, and on its
-//     word the entry goes, with nobody releasing it by hand.
+//   - the cell gives the source's grant up while the device is still held, and once
+//     it is closed the host lets go after all: the instance, the mapping and the
+//     grant go;
+//   - of all that the provider owes only the block of this client is new, and it
+//     stays. The host was cut off already, so nobody waits for its word any more,
+//     and nobody passes it on. Block and cephx user end by themselves, about 3 to
+//     4 h later, which no run waits for: provider-ceph's VM test shows that (make
+//     test-vm-block-ends).
 //
 // Everything seen is in artifacts/record/live-migration-held-source.json.
 func testHeldSource(t *testing.T) {
@@ -51,6 +57,11 @@ func testHeldSource(t *testing.T) {
 	ip, mac := address(t, src)
 	boot, hash := bootID(t, src), writeData(t, src)
 	oldAtt, oldMap := attachmentOf(t, vmL+"-root", src), onlyMapping(t, vol.Metadata.UID)
+	oldGrant := runGrant(t, vmL+"-root", src).Metadata.Name
+	owedBefore, err := fenceObligations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	startJournal(t, src)
 
 	rec := &heldSourceRecord{moveRecord: moveRecord{From: from, To: to, IP: ip, MAC: mac, BootID: boot, SourceEpoch: m.Status.Epoch, SourceRun: src.Epoch, SourceAttachment: oldAtt, SourceMapping: oldMap}}
@@ -79,7 +90,13 @@ func testHeldSource(t *testing.T) {
 		}
 		return rec.Handover != nil, fmt.Sprintf("%d grants", len(l.Items)), nil
 	})
-	// Still held: the source's host had no part in the switch. Else the scenario
+	// Only then may the host speak: a word that comes before the provider released the
+	// grant would still end the block.
+	eventually(t, 2*time.Minute, "the volumeprovider to release the source's grant without its host", func() (bool, string, error) {
+		left, err := grantFinalizers(src.Cell, oldGrant)
+		return err == nil && !strings.Contains(left, "storage.ectobase.dev/volumeprovider"), left, err
+	})
+	// Still held: the source's host had no part in all this. Else the scenario
 	// proves nothing.
 	if ms, err := mappingsOf(vol.Metadata.UID); err != nil || !slices.ContainsFunc(ms, func(m harness.RBDMapping) bool { return m.ClientID == oldMap.ClientID }) {
 		t.Fatalf("the source's mapping is gone though its device is held open: %+v (%v)", ms, err)
@@ -92,8 +109,8 @@ func testHeldSource(t *testing.T) {
 	if rec.DurableWrites {
 		waitNextRun(t, m, to)
 	} else {
-		// The guest never ran at that epoch, which ends once the source let go. The cell
-		// starts it anew at the next.
+		// The guest never ran at that epoch, which ends without the source's host. The
+		// cell starts it anew at the next.
 		wantRun++
 		waitMachine(t, vmL, 15*time.Minute, vmL+" to start anew in cell-a", func(now harness.Machine) (bool, error) {
 			ok, _ := running(cellHosts(t, harness.CellA.Name)...)(now)
@@ -107,25 +124,34 @@ func testHeldSource(t *testing.T) {
 		ms, err := mappingsOf(vol.Metadata.UID)
 		return err == nil && len(ms) == 1 && ms[0].ClientID != oldMap.ClientID, fmt.Sprintf("%+v", ms), err
 	})
-	eventually(t, 5*time.Minute, "the source's fence to end on its host's word", func() (bool, string, error) {
-		left, err := handoverFences(oldAtt)
-		return err == nil && len(left) == 0, fmt.Sprintf("%+v", left), err
+	eventually(t, 5*time.Minute, "the source's grant to go", func() (bool, string, error) {
+		left, err := grantFinalizers(src.Cell, oldGrant)
+		return err == nil && left == "", left, err
 	})
-	waitUser(t, oldAtt, false)
-	var entry bench.BlocklistedClient
-	eventually(t, time.Minute, "the source's client to leave Ceph's blocklist", func() (bool, string, error) {
-		rec.Blocklisted = blocklistedSince(t, before)
-		i := slices.IndexFunc(rec.Blocklisted, func(c bench.BlocklistedClient) bool { return c.Addr == oldMap.BlockEntry() })
-		if i < 0 {
-			return false, "", fmt.Errorf("no OSD map since the request blocklists %s: %+v", oldMap.BlockEntry(), rec.Blocklisted)
-		}
-		entry = rec.Blocklisted[i]
-		return !entry.Removed.IsZero(), fmt.Sprintf("%+v", entry), nil
+
+	// The block stays, and nothing else.
+	owed, err := fenceObligations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Obligations = slices.DeleteFunc(owed, func(o harness.FenceObligation) bool {
+		return slices.ContainsFunc(owedBefore, func(b harness.FenceObligation) bool { return b.ID == o.ID })
 	})
-	for _, c := range rec.Blocklisted {
-		if c.Addr != oldMap.BlockEntry() {
-			t.Errorf("the move blocklisted %+v; want the source's clients only, %s", c, oldMap.BlockEntry())
-		}
+	want := harness.FenceObligation{Volume: vol.Metadata.UID, Holder: "attachment/" + oldAtt, Reason: "LiveHandover", Entry: "addr " + oldMap.BlockEntry()}
+	if len(rec.Obligations) == 1 {
+		want.ID = rec.Obligations[0].ID
+	}
+	if !slices.Equal(rec.Obligations, []harness.FenceObligation{want}) {
+		t.Errorf("the move left the fence obligations %+v; want the source's only, %+v", rec.Obligations, want)
+	}
+	rec.Blocklisted = blocklistedSince(t, before)
+	i := slices.IndexFunc(rec.Blocklisted, func(c bench.BlocklistedClient) bool { return c.Addr == oldMap.BlockEntry() })
+	if i < 0 {
+		t.Fatalf("no OSD map since the request blocklists %s: %+v", oldMap.BlockEntry(), rec.Blocklisted)
+	}
+	entry := rec.Blocklisted[i]
+	if len(rec.Blocklisted) != 1 || !entry.Removed.IsZero() {
+		t.Errorf("the move blocklisted %+v; want the source's clients only, %s, and still", rec.Blocklisted, oldMap.BlockEntry())
 	}
 	w.finish(&rec.moveRecord)
 	rec.checkCutOff(t, entry.From)
@@ -166,7 +192,7 @@ func testHeldSource(t *testing.T) {
 // heldSourceRecord is artifacts/record/live-migration-held-source.json.
 type heldSourceRecord struct {
 	moveRecord
-	// Obligations are the volumeprovider's fence obligations of the source.
+	// Obligations are the volumeprovider's fence obligations that the move left.
 	Obligations    []harness.FenceObligation
 	DeviceClosedAt time.Time
 	// Handover is what the target's grant says of the source; DurableWrites
@@ -210,6 +236,14 @@ func (r *heldSourceRecord) checkCutOff(t *testing.T, cutOff time.Time) {
 	if !moved {
 		t.Errorf("no client but the source's %s was ever seen to own the lock: %+v", old, r.LockOwners.States)
 	}
+}
+
+// grantFinalizers are the name and the finalizers of VolumeAttachment name in cell c, ""
+// once it is gone. The volumeprovider's goes as it releases the grant, the computelet's as
+// the host lets go.
+func grantFinalizers(c *harness.Cell, name string) (string, error) {
+	out, err := env.RuntimeKubectl(ctx, c, "-n", ns, "get", harness.ResVolumeAttachment, name, "--ignore-not-found", "-o", "jsonpath={.metadata.name} {.metadata.finalizers}")
+	return strings.TrimSpace(out), err
 }
 
 // durableWrites reports whether the runtime of the source instance uid said that

@@ -270,7 +270,10 @@ downtime, network outage and evidence are in
 Then the same VM migrates while a process holds the source's volume device open
 (`e2e/heldsource_test.go`), so that the source cannot let go within the
 volumeprovider's deadline and is cut off. There the source's client must be on
-the blocklist before the target writes, and leave it once the device is closed.
+the blocklist before the target writes. The cell gives the source's grant up
+without waiting for its host, and once the device is closed the host lets go. The block
+is all that is left. It ends by itself, 3 to 4 hours later: no run waits for that,
+and provider-ceph's `make test-vm-block-ends` shows it.
 The guest writes the same hash chain all the while.
 The guest keeps its memory if cloud-hypervisor's provider reports durable writes,
 and else starts anew from its disk; `durableWrites` in

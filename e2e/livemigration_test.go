@@ -416,16 +416,21 @@ func supportsLive(t *testing.T, name string, epoch int64) {
 	})
 }
 
+// fenceObligations are all of the volumeprovider's fence obligations.
+func fenceObligations() ([]harness.FenceObligation, error) {
+	out, err := env.FenceCLI(ctx, "list")
+	if err != nil {
+		return nil, err
+	}
+	return harness.ParseFenceList(out)
+}
+
 // handoverFences are the volumeprovider's fence obligations of attachment att, a
 // live migration's source: from the Fence of a source that did not let go
 // (LiveHandover), or, of a provider before release statements, from every
 // handoff (WriterHandoff). The benchmark reads both.
 func handoverFences(att string) ([]harness.FenceObligation, error) {
-	out, err := env.FenceCLI(ctx, "list")
-	if err != nil {
-		return nil, err
-	}
-	all, err := harness.ParseFenceList(out)
+	all, err := fenceObligations()
 	return slices.DeleteFunc(all, func(o harness.FenceObligation) bool {
 		return o.Holder != "attachment/"+att || (o.Reason != "LiveHandover" && o.Reason != "WriterHandoff")
 	}), err
