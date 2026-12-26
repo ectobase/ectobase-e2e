@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 )
 
@@ -17,12 +16,9 @@ import (
 // ends"; core docs/deployment.md, "Release statements"): on each host a
 // certificate that signs the statement. The volumeprovider checks the signature
 // with the cell's CA, which it finds in central.
-//
-// An older chart runs the plugin as one DaemonSet, signs nothing and ignores
-// these values. The downtime benchmark installs both with this harness.
 
-// pluginDaemonSet is the volumeplugin of a chart that knows no hosts.
-const pluginDaemonSet = "ceph-volumeplugin"
+// volumePlugin is the name of the volumeplugin's Deployments, without the host.
+const volumePlugin = "ceph-volumeplugin"
 
 // pluginSecret holds the certificate of host's volumeplugin, in the release's
 // namespace. The chart's name.
@@ -72,7 +68,7 @@ func installCeph(ctx context.Context, e *Env) error {
 	}
 	perHost, err := e.agentPerHost(ctx, CephAgent)
 	if err == nil && !perHost {
-		log.Printf("ceph: the volumeplugin is the DaemonSet %s of an older chart: it signs no release", pluginDaemonSet)
+		err = fmt.Errorf("%s is not a Deployment for each host: no host could sign that it let go of a volume", volumePlugin)
 	}
 	return err
 }

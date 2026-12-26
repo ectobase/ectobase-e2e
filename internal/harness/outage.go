@@ -102,7 +102,7 @@ var (
 	EvpnAgent = HostAgent{EvpnNamespace, "evpn-node", "app.kubernetes.io/instance=evpn,app.kubernetes.io/component=node"}
 	// CephAgent is provider-ceph's volumeplugin: every host's volume plugin
 	// of VolumeDriver.
-	CephAgent = HostAgent{SystemNamespace, pluginDaemonSet, "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeplugin"}
+	CephAgent = HostAgent{SystemNamespace, volumePlugin, "app.kubernetes.io/instance=ceph,app.kubernetes.io/component=volumeplugin"}
 )
 
 // withoutHosts is the merge patch that keeps a DaemonSet's pods off hosts;

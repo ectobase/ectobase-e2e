@@ -31,8 +31,7 @@ ends only when every provider reports every host ready.
 
 Each host's ceph volumeplugin is a Deployment of its own with a certificate
 from its cell's CA, with which it signs that it let go of a volume.
-Cloud-hypervisor is a Deployment for each host too. An older
-ceph chart's DaemonSet installs as before, for the benchmark's comparison.
+Cloud-hypervisor is a Deployment for each host too.
 
 The harness issues all certificates itself, like an operator with a PKI of their own; no
 cert-manager runs. Each cell has a CA. The providers have another one, in the Secret
