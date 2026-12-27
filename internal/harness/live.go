@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"slices"
 	"time"
 )
@@ -33,25 +32,27 @@ import (
 const LiveMigrationEnv = "E2E_LIVE_MIGRATION"
 
 // LiveMigrationWanted reads LiveMigrationEnv: 1 (on) or 0 (off, the default).
-func LiveMigrationWanted() (bool, error) {
-	switch v := os.Getenv(LiveMigrationEnv); v {
-	case "", "0":
-		return false, nil
-	case "1":
-		return true, nil
-	default:
-		return false, fmt.Errorf("%s=%q: want 1 (on) or 0 (off)", LiveMigrationEnv, v)
-	}
-}
+func LiveMigrationWanted() (bool, error) { return optIn(LiveMigrationEnv) }
 
-// CheckLiveMigration fails when e was made with another LiveMigrationEnv
-// than the caller's: a reused environment keeps the one it was made with.
-func (e *Env) CheckLiveMigration() error {
-	want, err := LiveMigrationWanted()
-	if err == nil && want != e.LiveMigration {
-		err = fmt.Errorf("the environment was made with live migration %s, but %s asks for %s", onOff(e.LiveMigration), LiveMigrationEnv, onOff(want))
+// CheckOptIns fails when e was made with another LiveMigrationEnv or
+// LocalEphemeralEnv than the caller's: a reused environment keeps those it was made
+// with.
+func (e *Env) CheckOptIns() error {
+	var errs []error
+	for _, o := range []struct {
+		env, what string
+		has       bool
+	}{
+		{LiveMigrationEnv, "live migration", e.LiveMigration},
+		{LocalEphemeralEnv, "the local ephemeral disks", e.LocalEphemeral},
+	} {
+		want, err := optIn(o.env)
+		if err == nil && want != o.has {
+			err = fmt.Errorf("the environment was made with %s %s, but %s asks for %s", o.what, onOff(o.has), o.env, onOff(want))
+		}
+		errs = append(errs, err)
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 func onOff(on bool) string {

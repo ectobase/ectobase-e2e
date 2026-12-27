@@ -86,11 +86,11 @@ func (r HostProviderStatus) NotReady() error {
 }
 
 // providersNotReady is nil when host h can take any Machine of the suite:
-// it lists every network plugin and a plugin of VolumeDriver, each Ready,
+// it lists every network plugin and a plugin of each volume driver, each Ready,
 // and every central provider and its machine runtime report it Ready. Else
 // the error names the first that is not.
-func providersNotReady(h Host, reports []HostProviderStatus) error {
-	for _, p := range CentralProviders {
+func (e *Env) providersNotReady(h Host, reports []HostProviderStatus) error {
+	for _, p := range e.centralProviders() {
 		if p.Kind != KindNetworkPlugin {
 			continue
 		}
@@ -98,11 +98,13 @@ func providersNotReady(h Host, reports []HostProviderStatus) error {
 			return fmt.Errorf("the Host %s has no Ready network plugin %s: %+v", h.Metadata.Name, p.Name, h.Status.NetworkPlugins)
 		}
 	}
-	if !h.ServesVolumes(VolumeDriver) {
-		return fmt.Errorf("the Host %s has no Ready volume plugin of driver %s: %+v", h.Metadata.Name, VolumeDriver, h.Status.VolumePlugins)
+	for _, d := range e.volumeDrivers() {
+		if !h.ServesVolumes(d) {
+			return fmt.Errorf("the Host %s has no Ready volume plugin of driver %s: %+v", h.Metadata.Name, d, h.Status.VolumePlugins)
+		}
 	}
 	// The machine runtime's report is the host's own, whatever its name.
-	for _, p := range append(slices.Clone(CentralProviders), CentralProvider{Kind: KindMachineRuntime}) {
+	for _, p := range append(slices.Clone(e.centralProviders()), CentralProvider{Kind: KindMachineRuntime}) {
 		i := slices.IndexFunc(reports, func(r HostProviderStatus) bool {
 			return r.Spec.HostRef.UID == h.Metadata.UID && r.Spec.ProviderRef.Kind == p.Kind && (p.Name == "" || r.Spec.ProviderRef.Name == p.Name)
 		})
@@ -130,7 +132,7 @@ func (e *Env) WaitHostProviders(ctx context.Context, c *Cell, timeout time.Durat
 			if err := e.CellGet(ctx, c, &h, ResHost, name); err != nil {
 				return false, err
 			}
-			if err := providersNotReady(h, reports.Items); err != nil {
+			if err := e.providersNotReady(h, reports.Items); err != nil {
 				return false, err
 			}
 		}
@@ -141,7 +143,7 @@ func (e *Env) WaitHostProviders(ctx context.Context, c *Cell, timeout time.Durat
 // waitCentralProviders waits until every central provider is registered
 // (its release's hook made its object) and Ready.
 func (e *Env) waitCentralProviders(ctx context.Context) error {
-	for _, p := range CentralProviders {
+	for _, p := range e.centralProviders() {
 		if err := Wait(ctx, 5*time.Minute, 3*time.Second, "the "+p.Kind+" "+p.Name+" Ready", func(ctx context.Context) (bool, error) {
 			var o ProviderObject
 			if err := e.Get(ctx, &o, p.Resource, p.Name); err != nil {

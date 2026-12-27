@@ -55,6 +55,7 @@
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
+          inherit (localEphemeral) image-ectobase-local-ephemeral-volumeprovider image-ectobase-local-ephemeral-volumeplugin;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe
           # it into docker load).
           inherit (ceph) ceph-test-image;

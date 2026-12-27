@@ -20,14 +20,15 @@ const (
 type Image struct {
 	// Attr is the flake output (a docker-archive, gzipped).
 	Attr string
-	// Repo is its repository's key in Env.Tags: ectobase, ceph, ch, evpn
-	// or e2e (this repository's).
+	// Repo is its repository's key in Env.Tags: ectobase, ceph, ch, evpn,
+	// local-ephemeral or e2e (this repository's).
 	Repo string
 	// Where is where it runs.
 	Where Placement
 }
 
-// Images are every image the cluster runs, with where it runs it: the
+// Images are every image the cluster runs (Env.images: and those of the local ephemeral
+// disks, if it has them), with where it runs it: the
 // infra worker runs the Deployments and StatefulSets (the control plane
 // and the hosts are tainted), the hosts their DaemonSets and the
 // computelets. The hostkit is the cell egress probe's (CheckCellEgress).

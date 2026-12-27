@@ -36,14 +36,14 @@ const providerCASecret = "ectobase-provider-ca-a"
 // cell, and gives each provider its certificate of it. Core's release made
 // ProvidersNamespace.
 func providerSecrets(ctx context.Context, e *Env) error {
-	files, err := ProvidersPKI(time.Now())
+	files, err := ProvidersPKI(e.cellProviders(), time.Now())
 	if err != nil {
 		return err
 	}
 	if err := e.ApplySecret(ctx, ProvidersNamespace, providerCASecret, "Opaque", map[string][]byte{"tls.crt": files["ca.crt"]}); err != nil {
 		return err
 	}
-	for _, p := range cellProviders {
+	for _, p := range e.cellProviders() {
 		if err := e.ApplySecret(ctx, ProvidersNamespace, p.secret, "Opaque", tlsFiles(files, p.secret)); err != nil {
 			return err
 		}
@@ -62,7 +62,7 @@ func (e *Env) waitServing(ctx context.Context) error {
 			if err := e.Get(ctx, &cc, ResComputeCell, c.Name); err != nil {
 				return false, err
 			}
-			errs = append(errs, notServing(cc))
+			errs = append(errs, notServing(e.cellProviders(), cc))
 		}
 		err := errors.Join(errs...)
 		return err == nil, err
@@ -73,10 +73,10 @@ func (e *Env) waitServing(ctx context.Context) error {
 	return nil
 }
 
-// notServing names the providers that cc does not list as serving it, nil for none.
-func notServing(cc ComputeCell) error {
+// notServing names those of providers that cc does not list as serving it, nil for none.
+func notServing(providers []cellProvider, cc ComputeCell) error {
 	var errs []error
-	for _, p := range cellProviders {
+	for _, p := range providers {
 		if !slices.Contains(cc.Status.ServingProviders, ServingProvider{Kind: p.kind, Name: p.name}) {
 			errs = append(errs, fmt.Errorf("the %s %s does not serve %s, by its ComputeCell: %+v", p.kind, p.name, cc.Metadata.Name, cc.Status.ServingProviders))
 		}

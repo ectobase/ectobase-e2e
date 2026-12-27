@@ -6,7 +6,8 @@
 #   outside /nix/store, so that the host's store can be mounted over the
 #   image's (the NixOS module tree links into it). The harness runs it
 #   privileged to load modules, to force-unmap krbd mappings and, after a
-#   run with live migration, to remove device-mapper devices (dmsetup).
+#   run with live migration, to remove device-mapper devices (dmsetup). With the
+#   local ephemeral disks it makes each host's file system for them (mkfs.xfs).
 # - registry: CNCF distribution's registry, configured by the harness
 #   (/etc/registry/config.yml, mounted).
 { pkgs, rev }:
@@ -25,10 +26,12 @@ in
       for a in sh cat echo ls ip test sleep grep; do ln -s busybox opt/e2e/bin/$a; done
       cp ${kmod}/bin/kmod opt/e2e/bin/kmod
       ln -s kmod opt/e2e/bin/modprobe
+      mkdir opt/e2e/etc
+      cp ${pkgs.xfsprogs}/share/xfsprogs/mkfs/lts_5.10.conf opt/e2e/etc/xfs.conf
     '';
     config = {
       Entrypoint = [ "/opt/e2e/bin/sh" ];
-      Env = [ "PATH=/opt/e2e/bin:${pkgs.lib.getBin pkgs.lvm2}/bin" ];
+      Env = [ "PATH=/opt/e2e/bin:${pkgs.lib.getBin pkgs.lvm2}/bin:${pkgs.lib.getBin pkgs.xfsprogs}/bin" ];
     };
   };
 

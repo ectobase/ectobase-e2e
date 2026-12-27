@@ -32,8 +32,8 @@ func TestProvidersNotReady(t *testing.T) {
 		}
 		return h, reports
 	}
-	if h, rs := ok(); providersNotReady(h, rs) != nil {
-		t.Errorf("a host with every provider: %v", providersNotReady(h, rs))
+	if h, rs := ok(); (&Env{}).providersNotReady(h, rs) != nil {
+		t.Errorf("a host with every provider: %v", (&Env{}).providersNotReady(h, rs))
 	}
 	for name, c := range map[string]struct {
 		change func(*Host, []HostProviderStatus) []HostProviderStatus
@@ -69,7 +69,7 @@ func TestProvidersNotReady(t *testing.T) {
 	} {
 		h, rs := ok()
 		rs = c.change(&h, rs)
-		if err := providersNotReady(h, rs); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := (&Env{}).providersNotReady(h, rs); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v; want an error with %q", name, err, c.want)
 		}
 	}

@@ -1,0 +1,9 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Only with E2E_LOCAL_EPHEMERAL=1, over ch.yaml: the VMs may write the local ephemeral
+# disks, which are files on the host. The daemon's pod waits until
+# provider-local-ephemeral's volumeplugin has made the directory.
+machineruntime:
+  flags:
+    vm-writable-paths: /var/lib/ectobase/local-ephemeral/disks

@@ -17,10 +17,10 @@ func TestLiveMigrationIsOptIn(t *testing.T) {
 		if got, err := LiveMigrationWanted(); err != nil || got != want {
 			t.Errorf("%s=%q: %v, %v; want %v", LiveMigrationEnv, v, got, err, want)
 		}
-		if err := (&Env{LiveMigration: want}).CheckLiveMigration(); err != nil {
+		if err := (&Env{LiveMigration: want}).CheckOptIns(); err != nil {
 			t.Errorf("%s=%q on such an environment: %v", LiveMigrationEnv, v, err)
 		}
-		if err := (&Env{LiveMigration: !want}).CheckLiveMigration(); err == nil {
+		if err := (&Env{LiveMigration: !want}).CheckOptIns(); err == nil {
 			t.Errorf("%s=%q passes on an environment made with the opposite", LiveMigrationEnv, v)
 		}
 	}

@@ -50,10 +50,13 @@ func TestGuestReference(t *testing.T) {
 }
 
 func TestRegistryConfig(t *testing.T) {
-	c := registryConfig("0123abcd")
+	c := registryConfig("0123abcd", false)
 	for _, want := range []string{"\nhttp:\n  addr: 0.0.0.0:5000\n  secret: 0123abcd\n", "    path: /etc/registry/htpasswd\n"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("registryConfig lacks %q:\n%s", want, c)
 		}
+	}
+	if c := registryConfig("0123abcd", true); strings.Contains(c, "auth") || !strings.HasSuffix(c, "secret: 0123abcd\n") {
+		t.Errorf("an open registry's configuration:\n%s", c)
 	}
 }

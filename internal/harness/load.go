@@ -29,8 +29,8 @@ const (
 // kind load image-archive, from its Nix-built archive (decompressed into
 // a temporary file when gzipped). The images never enter Docker: nothing
 // to remove afterwards, no second copy in /var/lib/docker.
-func LoadImages(ctx context.Context, _ *Env, n *Nix) error {
-	return loadImages(ctx, n, Images)
+func LoadImages(ctx context.Context, e *Env, n *Nix) error {
+	return loadImages(ctx, n, e.images())
 }
 
 // loadImages loads images into the nodes that run them (LoadImages).

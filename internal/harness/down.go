@@ -282,7 +282,7 @@ func containerRunning(ctx context.Context, name string) bool {
 
 // VerifyClean checks that nothing of the suite is left: no cluster of the
 // suite, no labelled container, no krbd mapping of the suite's pool, no
-// device-mapper device of provider-ceph, no
+// device-mapper device of provider-ceph, no loop device of a host's local disks, no
 // evpn-named device in the host's network namespace, none of images.
 func VerifyClean(ctx context.Context, images []string) error {
 	var p []string
@@ -309,6 +309,11 @@ func VerifyClean(ctx context.Context, images []string) error {
 		p = append(p, fmt.Sprintf("device-mapper devices: %v", err))
 	} else if len(devs) > 0 {
 		p = append(p, fmt.Sprintf("device-mapper devices of provider-ceph: %+v", devs))
+	}
+	if loops, err := ListLocalDiskLoops("/sys"); err != nil {
+		p = append(p, fmt.Sprintf("loop devices: %v", err))
+	} else if len(loops) > 0 {
+		p = append(p, "loop devices of the hosts' local disks: "+strings.Join(loops, ", "))
 	}
 	if links, err := HostLinks("/sys"); err != nil {
 		p = append(p, fmt.Sprintf("network devices: %v", err))

@@ -35,6 +35,7 @@ var UpSteps = []Step{
 	{"modules", LoadModules},
 	{"cluster", CreateCluster},
 	{"network", InstallNetwork},
+	{"local disks", MakeLocalDisks},
 	{"central endpoint", StartCentralEndpoint},
 	{"ceph", StartCeph},
 	{"registry", StartRegistry},
@@ -55,6 +56,10 @@ func Up(ctx context.Context, repo string) (*Env, error) {
 	if err != nil {
 		return nil, preflightError{err}
 	}
+	local, err := LocalEphemeralWanted()
+	if err != nil {
+		return nil, preflightError{err}
+	}
 	e, err := NewEnv(repo)
 	if err != nil {
 		return nil, err
@@ -63,6 +68,7 @@ func Up(ctx context.Context, repo string) (*Env, error) {
 		log.Printf("up: %s=1: EXPERIMENTAL live migration on", LiveMigrationEnv)
 		e.LiveMigration = true
 	}
+	e.LocalEphemeral = local
 	if err := e.Save(); err != nil {
 		return e, err
 	}

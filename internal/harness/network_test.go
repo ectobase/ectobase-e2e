@@ -54,11 +54,11 @@ func TestNetworkStep(t *testing.T) {
 		if !slices.Equal(img.Targets(), Nodes()) {
 			t.Errorf("%s goes to %v, want every node %v", img.Attr, img.Targets(), Nodes())
 		}
-		if !slices.Contains(buildAttrs(), img.Attr) {
+		if !slices.Contains(buildAttrs(Images), img.Attr) {
 			t.Errorf("BuildAll does not build %s", img.Attr)
 		}
 	}
-	if !slices.Contains(buildAttrs(), NetworkManifest) {
+	if !slices.Contains(buildAttrs(Images), NetworkManifest) {
 		t.Errorf("BuildAll does not build %s", NetworkManifest)
 	}
 }

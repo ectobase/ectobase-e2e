@@ -108,7 +108,7 @@ func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string, us
 // The providers' CA is no cell's, and each provider has one certificate of it for
 // all cells (core docs/deployment.md, "The providers' CA").
 func TestProvidersPKI(t *testing.T) {
-	files, err := ProvidersPKI(time.Now())
+	files, err := ProvidersPKI(cellProviders, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

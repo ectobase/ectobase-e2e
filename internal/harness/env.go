@@ -22,10 +22,10 @@ type Env struct {
 	// Repo is the repository's root.
 	Repo string `json:"-"`
 	// Tags are the image tags per repository: ectobase, ceph, ch, evpn
-	// (each input's revision) and e2e (this repository's).
+	// and local-ephemeral (each input's revision), and e2e (this repository's).
 	Tags map[string]string `json:"tags,omitempty"`
 	// Charts holds the charts (flake output charts): ectobase, ceph,
-	// ch and evpn.
+	// ch, evpn and local-ephemeral.
 	Charts string `json:"charts,omitempty"`
 	// Guest holds the guest's disk.raw (flake output guest).
 	Guest string `json:"guest,omitempty"`
@@ -44,6 +44,8 @@ type Env struct {
 	// LiveMigration: Up turned the experimental live migration on
 	// (LiveMigrationEnv).
 	LiveMigration bool `json:"liveMigration,omitempty"`
+	// LocalEphemeral: Up installed the local ephemeral disks (LocalEphemeralEnv).
+	LocalEphemeral bool `json:"localEphemeral,omitempty"`
 	// LoadedImages are the Docker images this run loaded; Down removes them.
 	LoadedImages []string `json:"loadedImages,omitempty"`
 }

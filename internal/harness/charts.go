@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -26,7 +27,8 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // ectobase-evpn-system: core (and the operator's objects, the cells'
 // ComputeCells), evpn (its controller and reflector on the infra worker, its
 // agent on every host), and, once the cells' certificates are issued, ceph (its
-// volumeprovider, and its volumeplugin on every host; installCeph). A provider's
+// volumeprovider, and its volumeplugin on every host; installCeph), and the same of
+// local-ephemeral if the environment has it (LocalEphemeralEnv). A provider's
 // release registers its own identity: a hook Job makes the NetworkPlugin or
 // VolumePool, naming the provider's ServiceAccount in ProvidersNamespace,
 // which core's release makes. The Job runs once the release's objects exist
@@ -64,6 +66,9 @@ func InstallCharts(ctx context.Context, e *Env, _ *Nix) error {
 	}
 	if err := installCeph(ctx, e); err != nil {
 		return fmt.Errorf("ceph: %w", err)
+	}
+	if err := installLocalEphemeral(ctx, e); err != nil {
+		return fmt.Errorf("local-ephemeral: %w", err)
 	}
 	for _, c := range Cells {
 		if err := installCell(ctx, e, c, pkis[c]); err != nil {
@@ -190,9 +195,9 @@ func cellReleases(e *Env, c *Cell, hosts string) [][]string {
 			"--set", "cell.service.nodePort=" + strconv.Itoa(c.NodePort),
 			"--set", "cell.server=" + e.CellServer(c),
 			"--set-json", "cell.hosts=" + hosts, "--set-json", "computelet.nodeSelector=" + onCell},
-		append([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
+		slices.Concat([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],
-			"--set-json", "machineruntime.hosts=" + chartHosts(c.Hosts)}, e.liveValues("ch")...),
+			"--set-json", "machineruntime.hosts=" + chartHosts(c.Hosts)}, e.liveValues("ch"), e.localEphemeralValues()),
 	}
 }
 

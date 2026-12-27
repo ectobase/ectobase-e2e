@@ -21,7 +21,7 @@ func TestNotServing(t *testing.T) {
 	} {
 		var cc ComputeCell
 		cc.Metadata.Name, cc.Status.ServingProviders = "cell-b", c.serving
-		err := notServing(cc)
+		err := notServing(cellProviders, cc)
 		if (err == nil) != (len(c.want) == 0) {
 			t.Errorf("%s: %v; want %q", name, err, c.want)
 			continue

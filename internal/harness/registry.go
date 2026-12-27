@@ -38,11 +38,11 @@ func RegistryRef(tag string) string { return "localhost/ectobase-e2e/registry:" 
 func GuestReference() string { return RegistryAlias + ":5000/" + GuestRepo + ":" + GuestTag }
 
 // registryConfig is distribution's configuration: filesystem storage in
-// the container (it goes with it), basic auth from htpasswd, and secret
-// as http.secret (without one, distribution generates one at start and
-// warns about it).
-func registryConfig(secret string) string {
-	return `version: 0.1
+// the container (it goes with it), and secret as http.secret (without one,
+// distribution generates one at start and warns about it). Unless it is open to
+// everybody, it asks for a login (basic auth from htpasswd).
+func registryConfig(secret string, open bool) string {
+	c := `version: 0.1
 log:
   level: info
 storage:
@@ -52,8 +52,11 @@ storage:
     enabled: true
 http:
   addr: 0.0.0.0:5000
-  secret: ` + secret + `
-auth:
+  secret: ` + secret + "\n"
+	if open {
+		return c
+	}
+	return c + `auth:
   htpasswd:
     realm: ectobase-e2e
     path: /etc/registry/htpasswd
@@ -88,7 +91,8 @@ func randomHex(n int) string {
 
 // StartRegistry runs the registry on the kind network as registry.e2e
 // (basic auth, a random password), published on 127.0.0.1 for the host,
-// and pushes the guest disk to it as an ectobase disk artifact (raw).
+// and pushes the guest disk to it as an ectobase disk artifact (raw). With the local
+// ephemeral disks it asks for no login (LocalEphemeralEnv).
 func StartRegistry(ctx context.Context, e *Env, n *Nix) error {
 	ref := RegistryRef(e.Tags["e2e"])
 	if err := ensureDockerImage(ctx, e, ref, true, func() error {
@@ -115,7 +119,7 @@ func StartRegistry(ctx context.Context, e *Env, n *Nix) error {
 	}
 	// Mounted read-only into the container, whose root reads them; the
 	// htpasswd holds a bcrypt hash, not the password.
-	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(registryConfig(randomHex(16))), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(registryConfig(randomHex(16), e.LocalEphemeral)), 0o644); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "htpasswd"), []byte(hp), 0o644); err != nil {
@@ -134,13 +138,17 @@ func StartRegistry(ctx context.Context, e *Env, n *Nix) error {
 	if err := e.Save(); err != nil {
 		return err
 	}
+	want := http.StatusUnauthorized
+	if e.LocalEphemeral {
+		want = http.StatusOK
+	}
 	// A registry that stopped (a bad config) will not answer: stop waiting.
 	if err := Wait(ctx, 30*time.Second, 500*time.Millisecond, "the registry", func(ctx context.Context) (bool, error) {
 		if err := checkRunning(ctx, RegistryContainer); err != nil {
 			return false, err
 		}
 		status, err := httpStatus(ctx, "http://"+e.RegistryHostPort+"/v2/")
-		return status == http.StatusUnauthorized, err
+		return status == want, err
 	}); err != nil {
 		return withContainerLog(ctx, RegistryContainer, err)
 	}

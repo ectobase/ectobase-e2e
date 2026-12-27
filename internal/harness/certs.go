@@ -167,14 +167,14 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 }
 
 // ProvidersPKI is the providers' CA (ca.crt), which every cell admits providers
-// from and gets through central, and the certificate of each of cellProviders,
+// from and gets through central, and the certificate of each of providers,
 // one for all cells, under the name of its Secret.
-func ProvidersPKI(now time.Time) (map[string][]byte, error) {
+func ProvidersPKI(providers []cellProvider, now time.Time) (map[string][]byte, error) {
 	p, err := newPKI("ectobase-e2e providers CA", now)
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range cellProviders {
+	for _, c := range providers {
 		if err := p.issue(c.secret, c.user, groupCellProviders, nil, x509.ExtKeyUsageClientAuth); err != nil {
 			return nil, err
 		}

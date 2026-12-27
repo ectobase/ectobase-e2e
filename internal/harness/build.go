@@ -15,10 +15,10 @@ import (
 // and the suite's own images, and with Go the static e2e-console; it
 // records the image tags (each input's revision) and the store paths.
 func BuildAll(ctx context.Context, e *Env, n *Nix) error {
-	if err := n.Build(ctx, buildAttrs()...); err != nil {
+	if err := n.Build(ctx, buildAttrs(e.images())...); err != nil {
 		return err
 	}
-	for _, img := range Images {
+	for _, img := range e.images() {
 		if e.Tags[img.Repo] != "" {
 			continue
 		}
@@ -45,10 +45,10 @@ func BuildAll(ctx context.Context, e *Env, n *Nix) error {
 	return e.Save()
 }
 
-// buildAttrs are the flake outputs BuildAll builds.
-func buildAttrs() []string {
-	attrs := []string{"charts", "guest", "image-e2e-registry", NetworkManifest} // and the hostkit, among Images
-	for _, img := range append(slices.Clone(NetworkImages), Images...) {
+// buildAttrs are the flake outputs BuildAll builds, images among them.
+func buildAttrs(images []Image) []string {
+	attrs := []string{"charts", "guest", "image-e2e-registry", NetworkManifest} // and the hostkit, among images
+	for _, img := range append(slices.Clone(NetworkImages), images...) {
 		attrs = append(attrs, img.Attr)
 	}
 	return attrs

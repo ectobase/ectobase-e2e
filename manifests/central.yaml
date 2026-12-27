@@ -58,8 +58,10 @@ metadata:
 spec:
   provisioner: ceph.ectobase.dev
   liveMigration: true
+  allowExpansion: true
 ---
-# Disks on the VM's own host, which are gone when the VM leaves it.
+# Disks on the VM's own host, which are gone when the VM leaves it. Nothing serves them
+# unless the environment was made with E2E_LOCAL_EPHEMERAL=1.
 apiVersion: storage.ectobase.dev/v1alpha1
 kind: VolumeClass
 metadata:
