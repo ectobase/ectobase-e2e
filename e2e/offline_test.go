@@ -35,12 +35,12 @@ const dataVolume = vmA + "-data"
 //
 // Afterwards vm-a and vm-b are on different hosts again.
 func testOfflineMigration(t *testing.T) {
-	rescheduled(t)
 	a, b := machine(t, vmA), machine(t, vmB)
 	from := a.Status.Host
 	if b.Status.Host != from {
 		t.Fatalf("vm-a runs on %s and vm-b on %s; colocate put them together", from, b.Status.Host)
 	}
+	rescheduled(t)
 	to := otherCellAHost(t, from)
 	old := guest(t, vmA)
 	before := disks(t, old)
