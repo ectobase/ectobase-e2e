@@ -1,0 +1,101 @@
+// Renovate: the Mend Renovate App opens the pull requests, each Monday morning.
+// https://ectobase.dev/contribute/dependencies/ describes the groups and what works beside it:
+// update-flake.yml updates nixpkgs in flake.lock, from which Go, the linters and the other tools come, and
+// bump-inputs.yml moves core and the providers.
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
+  enabledManagers: ['gomod', 'github-actions'],
+  timezone: 'Europe/Berlin',
+  schedule: ['before 6am on monday'],
+  prHourlyLimit: 0,
+  labels: ['dependencies'],
+  semanticCommits: 'enabled',
+  semanticCommitType: 'deps',
+  semanticCommitScope: null,
+  // Branches do not have to be up to date with main, so only a conflict needs a rebase.
+  rebaseWhen: 'conflicted',
+  postUpdateOptions: ['gomodTidy'],
+  // A fix of a known vulnerability comes at once, with a pull request of its own.
+  vulnerabilityAlerts: {
+    addLabels: ['security'],
+    schedule: ['at any time'],
+    minimumReleaseAge: null,
+  },
+  osvVulnerabilityAlerts: true,
+  automergeType: 'pr',
+  platformAutomerge: true,
+  automergeStrategy: 'squash',
+  packageRules: [
+    {
+      // Instead of fix and chore from config:recommended. A new release waits for seven days, so
+      // that a compromised one can be found.
+      matchPackageNames: ['*'],
+      semanticCommitType: 'deps',
+      minimumReleaseAge: '7 days',
+    },
+    {
+      // The workflow bump-inputs moves core's module eri.
+      matchManagers: ['gomod'],
+      matchPackageNames: ['github.com/ectobase/**'],
+      enabled: false,
+    },
+    {
+      // Go comes from nixpkgs. A higher go directive than its version would stop the build.
+      matchManagers: ['gomod'],
+      matchDepTypes: ['golang', 'toolchain'],
+      enabled: false,
+    },
+    {
+      // The Kubernetes modules belong together, and have one release for each minor version.
+      matchManagers: ['gomod'],
+      matchPackageNames: ['k8s.io/**', 'sigs.k8s.io/**'],
+      groupName: 'the Kubernetes modules',
+      groupSlug: 'go-kubernetes',
+    },
+    {
+      matchManagers: ['gomod'],
+      matchPackageNames: ['!k8s.io/**', '!sigs.k8s.io/**'],
+      matchUpdateTypes: ['minor', 'patch', 'digest'],
+      groupName: 'the Go modules',
+      groupSlug: 'go-modules',
+    },
+    {
+      // A major release usually needs changes in the code: it waits on the Dependency Dashboard.
+      matchManagers: ['gomod'],
+      matchUpdateTypes: ['major'],
+      dependencyDashboardApproval: true,
+    },
+    {
+      matchManagers: ['github-actions'],
+      semanticCommitType: 'ci',
+      semanticCommitScope: 'deps',
+    },
+    {
+      // Merged by itself once CI has passed. A major release is merged by hand.
+      matchManagers: ['github-actions'],
+      matchUpdateTypes: ['minor', 'patch', 'digest', 'pin', 'pinDigest'],
+      groupName: 'the GitHub Actions',
+      groupSlug: 'github-actions',
+      automerge: true,
+    },
+    {
+      // The actions in jobs that get a token of GitHub to sign (id-token: write) or that hold
+      // the key of the release GitHub App. A maintainer reads the diff and merges it. Add every
+      // action that such a job starts to use.
+      matchManagers: ['github-actions'],
+      matchDepNames: [
+        'cachix/install-nix-action',
+        'actions/checkout',
+        'actions/upload-artifact',
+        'actions/create-github-app-token',
+        'ossf/scorecard-action',
+        'github/codeql-action',
+      ],
+      matchUpdateTypes: ['minor', 'patch', 'digest', 'pin', 'pinDigest'],
+      groupName: "the privileged jobs' actions",
+      groupSlug: 'github-actions-privileged',
+      automerge: false,
+    },
+  ],
+}

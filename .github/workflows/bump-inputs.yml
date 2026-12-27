@@ -1,0 +1,85 @@
+# Opens a pull request each Monday that moves core and the providers to the newest commits of their
+# main: the five inputs of flake.lock, and core's ERI module in go.mod. Its text says which commits it
+# moves. It has the label e2e, so the end-to-end tests run with the new commits. Renovate and
+# update-flake.yml leave these alone.
+#
+# The commit and the pull request are made with the token of the release GitHub App, so that CI runs
+# on them. While the App's secrets are missing, it only says what would move.
+name: bump-inputs
+
+on:
+  schedule:
+    # Monday, 05:00 UTC.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: List the commits without opening a pull request
+        type: boolean
+        default: false
+
+concurrency:
+  group: bump-inputs
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  bump:
+    if: github.repository_owner == 'ectobase' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          # The download server refuses connections at times.
+          extra_nix_config: download-attempts = 10
+      - name: Move the inputs
+        id: bump
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          nix develop --command hack/bump-inputs.sh >"$RUNNER_TEMP/moved.md"
+          if [ ! -s "$RUNNER_TEMP/moved.md" ]; then
+            echo "core and the providers are at their main already" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "Moves core and the providers to their \`main\`. Made by the workflow bump-inputs with \`make bump-inputs\`."
+            echo
+            cat "$RUNNER_TEMP/moved.md"
+            echo
+            echo "The label \`e2e\` runs the end-to-end tests with these commits. If they are red, [Follow core and the providers](https://e2e.ectobase.dev/contribute/#follow) says how to find the repository."
+          } | tee "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+          if [ "$DRY_RUN" = true ]; then exit 0; fi
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice title=No pull request::the secrets RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY are not set; run make bump-inputs and open it by hand"
+          fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        if: steps.bump.outputs.changed == 'true'
+        id: app
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open or update the pull request
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          title="deps: move core and the providers to their main"
+          .github/scripts/app-identity.sh "$SLUG"
+          git commit -s -am "$title"
+          .github/scripts/open-pull-request.sh bot/bump-inputs "$GITHUB_SHA" "$title" "$RUNNER_TEMP/body.md" dependencies e2e

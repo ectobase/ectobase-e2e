@@ -1,0 +1,38 @@
+# Checks what a pull request says about itself. It is apart from ci.yml, so that an edit of the
+# title or the description does not run the tests again. Its one job is required by branch
+# protection, like the job result of ci.yml.
+name: pr
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  pull-request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # A squash merge makes the title the subject of the commit on main.
+      - name: The title is a Conventional Commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: .github/scripts/pr-title.sh "$TITLE"
+      - name: Every commit is signed off by its author
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/dco.sh "$BASE" "$HEAD"

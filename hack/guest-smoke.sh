@@ -12,6 +12,7 @@ guest=${1:?usage: hack/guest-smoke.sh GUEST_DIR}
 firmware=${E2E_CH_FIRMWARE:?run inside nix develop}
 tmp=$(mktemp -d)
 pid=
+# shellcheck disable=SC2329 # trap calls it
 cleanup() {
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   rm -rf "$tmp"

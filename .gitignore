@@ -4,3 +4,10 @@
 /artifacts/
 /bin/
 /result*
+# A workspace of your own, over the repositories beside this one.
+go.work
+go.work.sum
+# The documentation site, as docs-serve and a local build leave it.
+/site/
+/.cache/
+/ectobase-theme
