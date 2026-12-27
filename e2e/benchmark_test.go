@@ -62,7 +62,7 @@ func benchCases(machine string, volumes int) []benchCase {
 }
 
 // TestLiveMigrationBenchmark measures the downtime of live migrations
-// (README, "The downtime benchmark"), inside a cell: round after round, one
+// (https://e2e.ectobase.dev/tests/benchmark/), inside a cell: round after round, one
 // migration per case, the case's Machine moving to and fro between cell-a's two
 // hosts. A drain of its host starts each one, and that moves every Machine there, so
 // the Machines are measured one after the other, each alone in cell-a. A

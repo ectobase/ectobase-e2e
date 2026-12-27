@@ -96,19 +96,19 @@ e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keep
 e2e-down: ## Remove the environment and check that the host is clean
 	$(E2E_ENV_BUILD) && exec bin/e2e-env down
 
-# The demo is the same environment with everything on, for docs/guide.md: the EXPERIMENTAL
+# The demo is the same environment with everything on, for the pages of docs/try: the EXPERIMENTAL
 # live migration, and the local ephemeral disks.
 DEMO = E2E_LIVE_MIGRATION=1 E2E_LOCAL_EPHEMERAL=1
 
 .PHONY: demo-up demo-down demo-test
-demo-up: ## Make the environment of docs/guide.md: two cells, every provider, live migration on
+demo-up: ## Make the environment to try ectobase in: two cells, every provider, live migration on
 	$(GO) build -o bin/demo ./cmd/demo
 	$(MAKE) e2e-up $(DEMO)
-	@echo 'Next: . hack/demo-env.sh, then docs/guide.md'
+	@echo 'Next: . hack/demo-env.sh, then https://e2e.ectobase.dev/try/first-vm/'
 
 demo-down: e2e-down ## Remove it and check that the host is clean
 
-demo-test: ## Run every command of docs/guide.md in an environment of its own; E2E_REUSE=1 takes that of make demo-up
+demo-test: ## Run every command of the pages of docs/try in an environment of its own; E2E_REUSE=1 takes that of make demo-up
 	$(GO) build -o bin/demo ./cmd/demo
 	$(MAKE) e2e $(DEMO) E2E_RUN='^TestGuide$$$$'
 
@@ -155,7 +155,7 @@ e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 ke
 e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1
 
-# The downtime benchmark (README): E2E_BENCH_ROUNDS rounds of one migration
+# The downtime benchmark (https://e2e.ectobase.dev/tests/benchmark/): E2E_BENCH_ROUNDS rounds of one migration
 # per case, none started later than E2E_BENCH_BUDGET after the first; the Machine
 # with one volume and the one with two get half of the budget each. The
 # results go to E2E_BENCH_DIR (default: artifacts/bench/<time>); a directory
@@ -211,8 +211,19 @@ e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts
 	$(E2E_ENV_BUILD) && exec bin/e2e-env logs
 
 .PHONY: bump-inputs
-bump-inputs: ## Move the repositories' pins to their main branches' heads
-	nix flake update ectobase provider-ceph provider-ch provider-evpn provider-local-ephemeral
+bump-inputs: ## Move the pins of core and the providers to their main branches, and go.mod with them
+	hack/bump-inputs.sh
+
+.PHONY: generated
+generated: docs-reference tidy ## Bring every generated file up to date (CI checks it)
+
+.PHONY: docs-reference
+docs-reference: ## Write the help of the commands and the targets of make to docs/reference
+	hack/docs-reference.sh
+
+.PHONY: ci
+ci: ## Run a group of CI, GROUP=NAME, or list the groups
+	hack/ci.sh $(if $(GROUP),run $(GROUP),list)
 
 .PHONY: help
 help: ## List the targets

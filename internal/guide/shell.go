@@ -57,8 +57,8 @@ func (s *Shell) Close() error {
 	return s.cmd.Wait()
 }
 
-// Run runs b and compares what it prints with the guide. A command that fails ends it, but
-// for the ones that the guide shows failing. After an error of a block that is not one of
+// Run runs b and compares what it prints with the page. A command that fails ends it, but
+// for the ones that the page shows failing. After an error of a block that is not one of
 // those the shell is over.
 func (s *Shell) Run(ctx context.Context, b Block) (string, error) {
 	deadline := time.Now().Add(s.Patience)
@@ -69,7 +69,7 @@ func (s *Shell) Run(ctx context.Context, b Block) (string, error) {
 		}
 		switch {
 		case b.Fails() && failed == 0:
-			err = fmt.Errorf("the guide shows an error, and there was none")
+			err = fmt.Errorf("the page shows an error, and there was none")
 		case !b.Fails() && failed != 0:
 			err = fmt.Errorf("exit status %d", failed)
 		default:

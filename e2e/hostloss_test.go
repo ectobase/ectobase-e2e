@@ -437,8 +437,8 @@ func hostGeneration(t *testing.T, host string) string {
 }
 
 // hostReturns waits until the Lost host is back in service, which it does by
-// itself once it reaches its cell (core docs/deployment.md, "A host that comes
-// back"): the hostwatch takes Lost off the Host and the marker off its Lease. The host
+// itself once it reaches its cell
+// (https://ectobase.dev/operate/cell/#when-a-host-is-lost-and-when-it-is-back): the hostwatch takes Lost off the Host and the marker off its Lease. The host
 // did not restart, so it works on under its generation. Nobody restarts or clears
 // anything. It takes Machines again once it let go of those that were recovered
 // elsewhere.

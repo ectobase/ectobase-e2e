@@ -1,7 +1,7 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The machines of the tests in VMs (README.md), and the test name with its script: hosts
+# The machines of the tests in VMs (https://e2e.ectobase.dev/tests/vms/), and the test name with its script: hosts
 # that crash and boot again, and have disks of their own, which kind's containers cannot
 # do. "control" runs Ceph, central (a kube-apiserver with core's apiserver, its
 # controllers and the providers' central parts) and the control plane of one cell; "hosta"

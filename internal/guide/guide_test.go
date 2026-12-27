@@ -13,39 +13,38 @@ import (
 	"testing"
 )
 
-const small = "# Title\n\n```mermaid\nx\n```\n\n## Part 1: one\n\n```sh\nA=1\necho $A\n```\n\nYou see:\n\n```text\n1\n```\n\n```sh not-tested\nmake x\n```\n\n## Part 2: two\n\n```sh\ntrue\n```\n"
+const small = "---\ntitle: x\n---\n\n# Title\n\n```mermaid\nx\n```\n\n```sh\nA=1\necho $A\n```\n\nYou see:\n\n```text\n1\n```\n\n``` { .sh .not-tested }\nmake x\n```\n"
 
 func TestParse(t *testing.T) {
-	parts, err := Parse(small)
+	blocks, err := Parse(small)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(parts) != 2 || parts[0].Title != "Part 1: one" || len(parts[0].Blocks) != 2 || len(parts[1].Blocks) != 1 {
-		t.Fatalf("got %+v", parts)
+	if len(blocks) != 2 {
+		t.Fatalf("got %+v", blocks)
 	}
-	if b := parts[0].Blocks[0]; b != (Block{Line: 10, Code: "A=1\necho $A", Want: "1"}) {
+	if b := blocks[0]; b != (Block{Line: 12, Code: "A=1\necho $A", Want: "1"}) {
 		t.Errorf("the first block is %+v", b)
 	}
-	if b := parts[0].Blocks[1]; !b.NotTested || b.Want != "" {
+	if b := blocks[1]; !b.NotTested || b.Want != "" {
 		t.Errorf("the second block is %+v", b)
 	}
 }
 
 func TestParseRefuses(t *testing.T) {
 	for name, md := range map[string]string{
-		"an unknown block":         "## Part 1\n```yaml\na: 1\n```\n",
-		"a block without a kind":   "## Part 1\n```\na\n```\n",
-		"a block before a part":    "```sh\ntrue\n```\n",
-		"a block without an end":   "## Part 1\n```sh\ntrue\n",
-		"a block inside another":   "## Part 1\n```sh\ntrue\n```text\n```\n",
-		"an empty block":           "## Part 1\n```sh\n```\n",
-		"an indented block":        "## Part 1\n- a\n  ```sh\n  true\n  ```\n",
-		"output of nothing":        "## Part 1\n```text\na\n```\n",
-		"output of another part":   "## Part 1\n```sh\ntrue\n```\n## Part 2\n```text\na\n```\n",
-		"two outputs of one block": "## Part 1\n```sh\ntrue\n```\n```text\na\n```\n```text\nb\n```\n",
+		"an unknown block":         "```yaml\na: 1\n```\n",
+		"a block without a kind":   "```\na\n```\n",
+		"a block without an end":   "```sh\ntrue\n",
+		"a block inside another":   "```sh\ntrue\n```text\n```\n",
+		"an empty block":           "```sh\n```\n",
+		"an indented block":        "- a\n  ```sh\n  true\n  ```\n",
+		"output of nothing":        "```text\na\n```\n",
+		"a block marked otherwise": "```sh not-tested\ntrue\n```\n",
+		"two outputs of one block": "```sh\ntrue\n```\n```text\na\n```\n```text\nb\n```\n",
 	} {
-		if parts, err := Parse(md); err == nil {
-			t.Errorf("%s: got %+v, want an error", name, parts)
+		if blocks, err := Parse(md); err == nil {
+			t.Errorf("%s: got %+v, want an error", name, blocks)
 		}
 	}
 }
@@ -160,23 +159,25 @@ func TestShellRepeats(t *testing.T) {
 	}
 }
 
-// notTested are the blocks of the guide that TestGuide leaves out, all of them: the
+// untested are the blocks of the pages that TestGuide leaves out, all of them: the
 // environment is there before it and goes after it, and nobody types on its console.
-var notTested = []string{"nix develop", "make demo-up", "demo console web", "make demo-down"}
+var untested = []string{
+	"git clone https://github.com/ectobase/ectobase-e2e\ncd ectobase-e2e\nnix develop",
+	"make demo-up",
+	"demo console web",
+	"make demo-down",
+	"hack/cleanup-host.sh",
+	"docker images 'localhost/ectobase-e2e/*'",
+	"nix-collect-garbage",
+}
 
-// The guide itself: what can be said of it without an environment.
-func TestTheGuide(t *testing.T) {
-	const root = "../.."
-	md, err := os.ReadFile(root + "/docs/guide.md")
+const root = "../.."
+
+// The pages themselves: what can be said of them without an environment.
+func TestThePages(t *testing.T) {
+	parts, err := Load(root)
 	if err != nil {
 		t.Fatal(err)
-	}
-	parts, err := Parse(string(md))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(parts) != 6 {
-		t.Errorf("the guide has %d parts, want 6", len(parts))
 	}
 	all := ""
 	var skipped []string
@@ -189,15 +190,15 @@ func TestTheGuide(t *testing.T) {
 			c := exec.Command("bash", "-n")
 			c.Stdin = strings.NewReader(b.Code)
 			if out, err := c.CombinedOutput(); err != nil {
-				t.Errorf("line %d: %v\n%s", b.Line, err, out)
+				t.Errorf("%s:%d: %v\n%s", p.File, b.Line, err, out)
 			}
 			if strings.HasPrefix(b.Code, "#") || strings.Contains(b.Code, "\n#") {
-				t.Errorf("line %d: a comment, which zsh does not take in a terminal", b.Line)
+				t.Errorf("%s:%d: a comment, which zsh does not take in a terminal", p.File, b.Line)
 			}
 		}
 	}
-	if !slices.Equal(skipped, notTested) {
-		t.Errorf("the guide's blocks that are not tested are %q, want %q", skipped, notTested)
+	if !slices.Equal(skipped, untested) {
+		t.Errorf("the blocks that are not tested are %q, want %q", skipped, untested)
 	}
 	used := map[string]bool{}
 	for _, f := range regexp.MustCompile(`examples/[a-z-]+\.yaml`).FindAllString(all, -1) {
@@ -212,7 +213,50 @@ func TestTheGuide(t *testing.T) {
 	}
 	for _, f := range files {
 		if f = "examples/" + filepath.Base(f); !used[f] {
-			t.Errorf("the guide does not use %s", f)
+			t.Errorf("no page uses %s", f)
 		}
+	}
+}
+
+// Every page beside Pages says of each command that it is not tested.
+func TestTheOtherPages(t *testing.T) {
+	files, err := filepath.Glob(root + "/docs/try/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		page := "docs/try/" + filepath.Base(f)
+		if slices.Contains(Pages, page) {
+			continue
+		}
+		md, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocks, err := Parse(string(md))
+		if err != nil {
+			t.Errorf("%s: %v", page, err)
+		}
+		for _, b := range blocks {
+			if !b.NotTested {
+				t.Errorf("%s:%d: a command that looks tested, but the page is not in Pages", page, b.Line)
+			}
+		}
+	}
+}
+
+// The site shows the pages in the order in which they run.
+func TestTheOrder(t *testing.T) {
+	toml, err := os.ReadFile(root + "/zensical.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := 0
+	for _, p := range Pages {
+		at := strings.Index(string(toml), `"`+strings.TrimPrefix(p, "docs/")+`"`)
+		if at < last {
+			t.Errorf("%s is not in the navigation of zensical.toml, or not where it runs", p)
+		}
+		last = max(last, at)
 	}
 }

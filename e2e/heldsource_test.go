@@ -22,7 +22,7 @@ import (
 // testHeldSource is a live migration whose source cannot let go in time: a
 // process on its host keeps the volume's device open, so that no Unstage ends.
 // The guest is paused meanwhile, so the volumeprovider does not wait for
-// longer than its deadline (core docs/deployment.md, "Release statements"): it
+// longer than its deadline (https://ectobase.dev/operate/certificates/#release-statements): it
 // cuts the source's client off. Here an entry on Ceph's blocklist is right, and it is the
 // proof of the order. The move is one inside cell-a, for a drain. It runs after
 // testLiveMigration, with its VM.

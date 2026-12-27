@@ -69,8 +69,8 @@ func TestLiveMigrationRefused(t *testing.T) {
 	})
 }
 
-// testLiveMigrationRefused (core docs/deployment.md, "Live migration
-// capabilities"): Live is Blocked with every failing term, no attempt, no
+// testLiveMigrationRefused
+// (https://ectobase.dev/operate/live-migration/#live-migration-capabilities): Live is Blocked with every failing term, no attempt, no
 // Fence, no new epoch, and the guest runs on.
 func testLiveMigrationRefused(t *testing.T) {
 	apply(t, networkYAML())

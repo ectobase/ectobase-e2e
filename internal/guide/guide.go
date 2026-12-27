@@ -1,40 +1,75 @@
 // Copyright ectobase contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package guide reads docs/guide.md, runs its commands and compares what they print with
-// what the guide says (TestGuide in e2e/guide_test.go), so that the guide stays true.
+// Package guide reads the pages of the site that take a reader through the environment (Pages,
+// below docs/try), runs their commands and compares what they print with what the pages say
+// (TestGuide in e2e/guide_test.go), so that they stay true.
 //
-// The guide has parts ("## Part 1: ..."). In them a block ```sh is run, and a block ```text
-// after it is what it prints. "```sh not-tested" is for a person only, and a ```mermaid block a
-// picture.
+// In a page a block ```sh is run, and a block ```text after it is what it prints.
+// "``` { .sh .not-tested }" is for a person only, and a ```mermaid block a picture.
 package guide
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
 
-// Part is one part of the guide. Its blocks run in one shell.
+// Pages are the pages with commands, in the order in which they run. Each begins and ends without
+// a VM, so that a reader may take any of them.
+var Pages = []string{
+	"docs/try/start.md",
+	"docs/try/first-vm.md",
+	"docs/try/disks.md",
+	"docs/try/move.md",
+	"docs/try/maintenance.md",
+	"docs/try/lose-a-host.md",
+	"docs/try/lose-a-cell.md",
+	"docs/try/inside.md",
+	"docs/try/remove.md",
+}
+
+// Part is one page. Its blocks run in one shell.
 type Part struct {
-	Title  string
+	File   string // from the root of the repository
 	Blocks []Block
 }
 
-// Block is one block of commands and what the guide says that they print.
+// Block is one block of commands and what the page says that they print.
 type Block struct {
-	Line      int // of the guide, where the code begins
+	Line      int // of the page, where the code begins
 	Code      string
 	NotTested bool
-	Want      string // "" if the guide shows nothing
+	Want      string // "" if the page shows nothing
 }
 
-const partPrefix = "## Part "
+// Load reads the Pages of the repository at root.
+func Load(root string) ([]Part, error) {
+	parts := make([]Part, 0, len(Pages))
+	for _, f := range Pages {
+		md, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			return nil, err
+		}
+		blocks, err := Parse(string(md))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		parts = append(parts, Part{File: f, Blocks: blocks})
+	}
+	return parts, nil
+}
 
-// Parse reads the guide. It refuses a block that is neither commands nor their output, so
+// notTested is the info string of a block that is for a person only. It is in the form of an
+// attribute list, which both the site and GitHub take.
+const notTested = "{ .sh .not-tested }"
+
+// Parse reads a page. It refuses a block that is neither commands nor their output, so
 // that none is left out unseen.
-func Parse(md string) ([]Part, error) {
-	var parts []Part
+func Parse(md string) ([]Block, error) {
+	var blocks []Block
 	var fence, body []string // the open block's info string, and its lines
 	start := 0
 	free := false // the last block of commands has no output yet
@@ -52,40 +87,33 @@ func Parse(md string) ([]Part, error) {
 			if kind == "mermaid" {
 				continue
 			}
-			if len(parts) == 0 {
-				return nil, fmt.Errorf("line %d: a block before the first part", start-1)
-			}
-			blocks := &parts[len(parts)-1].Blocks
 			switch {
 			case strings.TrimSpace(text) == "":
 				return nil, fmt.Errorf("line %d: the block is empty", start)
-			case kind == "sh", kind == "sh not-tested":
-				*blocks = append(*blocks, Block{Line: start, Code: text, NotTested: kind != "sh"})
+			case kind == "sh", kind == notTested:
+				blocks = append(blocks, Block{Line: start, Code: text, NotTested: kind != "sh"})
 				free = true
 			case kind == "text" && free:
-				(*blocks)[len(*blocks)-1].Want = text
+				blocks[len(blocks)-1].Want = text
 				free = false
 			case kind == "text":
 				return nil, fmt.Errorf("line %d: there are no commands that print this", start)
 			default:
-				return nil, fmt.Errorf("line %d: a block is sh, sh not-tested, text or mermaid, not %q", start-1, kind)
+				return nil, fmt.Errorf("line %d: a block is sh, %s, text or mermaid, not %q", start-1, notTested, kind)
 			}
 		case isFence:
 			fence, start = append([]string{}, strings.Fields(info)...), n+1
 		case strings.HasPrefix(strings.TrimSpace(l), "```"):
 			return nil, fmt.Errorf("line %d: an indented block: it would not be seen", n)
-		case strings.HasPrefix(l, partPrefix):
-			parts = append(parts, Part{Title: strings.TrimPrefix(l, "## ")})
-			free = false
 		}
 	}
 	if fence != nil {
 		return nil, fmt.Errorf("line %d: the block does not end", start-1)
 	}
-	return parts, nil
+	return blocks, nil
 }
 
-// Fails reports whether the guide shows that the commands fail.
+// Fails reports whether the page shows that the commands fail.
 func (b Block) Fails() bool {
 	return strings.HasPrefix(b.Want, "Error") || strings.HasPrefix(b.Want, "error:")
 }
@@ -131,7 +159,7 @@ next:
 				continue next
 			}
 		}
-		return fmt.Errorf("no line like %q where the guide has it", strings.TrimSpace(l))
+		return fmt.Errorf("no line like %q where the page has it", strings.TrimSpace(l))
 	}
 	return nil
 }

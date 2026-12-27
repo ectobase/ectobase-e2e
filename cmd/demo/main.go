@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command demo is what is clumsy with kubectl alone in the environment of make demo-up
-// (docs/guide.md):
+// (https://e2e.ectobase.dev/try/):
 //
 //	demo console NAME                     the serial console of a VM, until ctrl-]
 //	demo console NAME [--epoch N] -- CMD  one command on it, with its output and exit status

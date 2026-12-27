@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// A cell's loss (core docs/operations.md, "A Lost cell").
+// A cell's loss (https://ectobase.dev/operate/lost-cell/).
 const (
 	// CellLostMarker is central's loss marker on a cell's heartbeat Lease
 	// (CellLease, in CellNamespace): the loss ID, a UUID. Its readmission

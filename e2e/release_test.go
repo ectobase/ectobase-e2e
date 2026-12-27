@@ -17,12 +17,13 @@ import (
 )
 
 // An epoch whose host is alive ends without a Fence: the host lets go of all it
-// had (core docs/operations.md, "A Machine that waits for its last host to let
-// go"). So an offline move, a drain, a VM that died and a deletion leave no
+// had
+// (https://ectobase.dev/operate/machines/#a-machine-that-waits-for-its-last-host-to-let-go).
+// So an offline move, a drain, a VM that died and a deletion leave no
 // Fence, and nobody's client on Ceph's blocklist, not even for a moment. Only a
 // lost host is fenced, by its cell, and a lost cell, by central. Such a Fence stays for
-// hours, until Ceph has ended its block by itself (core docs/operations.md, "A Fence that
-// stays"). So a scenario looks for new Fences only: those that were not there before.
+// hours, until Ceph has ended its block by itself
+// (https://ectobase.dev/operate/fences/#a-fence-that-stays). So a scenario looks for new Fences only: those that were not there before.
 
 // fenceNames are the names of the Fences in cell c, sorted, or in central when c is
 // nil.

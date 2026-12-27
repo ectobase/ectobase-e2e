@@ -130,7 +130,7 @@ func (p *pki) issue(name, cn, group string, addrs []string, usages ...x509.ExtKe
 // each host to its storage addresses, which it names as IP SANs, the only
 // addresses the cell lets the host report on its Host (spec §4.2).
 // volumeplugin-<host>.* is its volume plugin's, which signs what the host says
-// as it lets go of a volume (core docs/deployment.md, "Release statements"): it
+// as it lets go of a volume (https://ectobase.dev/operate/certificates/#release-statements): it
 // is for code signing alone, and a statement under any other certificate does
 // not count. migration-<host>.* is its machine runtime's for live migration, as
 // the server and as the client, at the same addresses. A host name must be a

@@ -25,7 +25,7 @@ const (
 	// GuestRepo and GuestTag name the guest disk artifact.
 	GuestRepo = "e2e/guest"
 	GuestTag  = "v1"
-	// The ectobase disk artifact (core docs/oci-disk-artifact.md).
+	// The ectobase disk artifact (https://ectobase.dev/providers/disk-artifact/).
 	DiskArtifactType      = "application/vnd.ectobase.disk.v1"
 	DiskRawMediaType      = "application/vnd.ectobase.disk.v1.raw"
 	VirtualSizeAnnotation = "dev.ectobase.disk.virtual-size"

@@ -1,7 +1,7 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# What a host's crash does to its VMs, with a real reboot (README.md: what this
+# What a host's crash does to its VMs, with a real reboot (https://e2e.ectobase.dev/tests/vms/: what this
 # shows and what it cannot). vm-a, the VM under test, writes a journal; hosta,
 # where it runs, crashes. From install() on the script only makes and deletes a
 # tenant's objects, crashes hosts and turns them on, and reads.

@@ -13,7 +13,7 @@ import (
 
 // What provider-ceph's volumeplugin needs so that a volume leaves its host on
 // the host's word, without a Fence (its docs/operations.md, "How a holder
-// ends"; core docs/deployment.md, "Release statements"): on each host a
+// ends"; https://ectobase.dev/operate/certificates/#release-statements): on each host a
 // certificate that signs the statement. The volumeprovider checks the signature
 // with the cell's CA, which it finds in central.
 

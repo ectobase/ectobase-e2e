@@ -63,8 +63,8 @@ func onOff(on bool) string {
 }
 
 // Core's Host labels and the VolumePool capability that say a provider
-// takes part in live migration (core docs/deployment.md, "Live migration
-// capabilities").
+// takes part in live migration
+// (https://ectobase.dev/operate/live-migration/#live-migration-capabilities).
 const (
 	liveMigrationLabel      = "runtime.ectobase.dev/live-migration"
 	migrationGroupLabel     = "runtime.ectobase.dev/migration-group"

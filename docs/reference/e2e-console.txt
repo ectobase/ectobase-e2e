@@ -1,0 +1,14 @@
+usage: e2e-console --id ID --machine-id UID --epoch N [--endpoint E] [--timeout D] -- COMMAND
+       e2e-console --id ID --machine-id UID --epoch N [--endpoint E] --interactive
+  -endpoint string
+        the MachineRuntime's ERI endpoint (default "unix:///run/ectobase/eri/machine.sock")
+  -epoch int
+        the instance's epoch
+  -id string
+        the machine's id: the central MachineInstance's UID
+  -interactive
+        connect the terminal with the console, until ctrl-]
+  -machine-id string
+        the Machine's UID
+  -timeout duration
+        how long it may take, the wait for the shell included (default 1m0s)

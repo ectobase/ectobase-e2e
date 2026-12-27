@@ -1,13 +1,13 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 {
-  description = "ectobase end-to-end suite";
+  description = "ectobase's demo environment and end-to-end tests";
 
   inputs = {
     # The suite's own tools: Go, the linters, kind. The workflow update-flake moves it.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    # The repositories, pinned by flake.lock (make bump-inputs moves
+    # The repositories, pinned by flake.lock (the workflow bump-inputs moves
     # them to their main branches). Each builds with its own nixpkgs, as
     # its own `make images` does: no follows. make e2e LOCAL=1 builds the
     # sibling checkouts instead (--override-input, E2E_NIX_FLAGS).
@@ -43,7 +43,9 @@
           inherit pkgs core ceph ch evpn localEphemeral name script;
           inherit (self.packages.${system}) charts guest;
           cephTest = "${provider-ceph}/hack/ceph-test/ceph-test-bootstrap.sh";
-        })) { reboot = ./nix/vmtest/reboot.py; ephemeral = ./nix/vmtest/ephemeral.py; };
+        })) { reboot = ./nix/vmtest/reboot.py; ephemeral = ./nix/vmtest/ephemeral.py; } // {
+          docs = self.packages.${system}.docs;
+        };
 
         packages = {
           # The component images, tagged with their input's revision
@@ -61,6 +63,15 @@
           inherit (ceph) ceph-test-image;
           inherit (e2eImages) image-e2e-hostkit image-e2e-registry;
           inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
+          # The documentation site, with core's theme.
+          docs = ectobase.lib.docs.mkSite {
+            inherit pkgs;
+            name = "ectobase-e2e-docs";
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [ ./zensical.toml ./docs ];
+            };
+          };
           # The guest disk (nix/guest.nix): $out/disk.raw.
           guest = pkgs.callPackage ./nix/guest.nix { };
           # What hack/ephemeral-kind.sh needs (make test-kind-ephemeral).
@@ -90,6 +101,12 @@
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }
             { name = "local-ephemeral"; path = "${provider-local-ephemeral}/deploy/helm/ectobase-provider-local-ephemeral"; }
           ];
+        };
+
+        # Serves the site while you edit it.
+        apps.docs-serve = {
+          type = "app";
+          program = pkgs.lib.getExe (ectobase.lib.docs.serve { inherit pkgs; });
         };
 
         devShells.default = pkgs.mkShell {

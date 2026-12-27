@@ -118,8 +118,8 @@ func testOfflineMigration(t *testing.T) {
 	nothingFenced(t, start, vmA, "the hot-unplug")
 }
 
-// rescheduled asks for a new place for vm-a without naming one (core
-// docs/operations.md, "A new place for Machines"). Its host works, so this is a
+// rescheduled asks for a new place for vm-a without naming one
+// (https://ectobase.dev/operate/machines/#a-new-place-for-machines). Its host works, so this is a
 // planned move: one attempt, the same IP, MAC and data on any other host, of either
 // cell, and nobody is cut off. Then vm-a moves back next to vm-b, with the
 // annotation still on it: a value asks once. If it is still in cell-a, the place held

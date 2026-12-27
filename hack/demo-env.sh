@@ -3,7 +3,7 @@
 # shellcheck shell=sh
 #
 # Source it at the root of the repository, in bash or zsh, for the environment of
-# make demo-up (docs/guide.md):
+# make demo-up (https://e2e.ectobase.dev/try/):
 #
 #   . hack/demo-env.sh
 #

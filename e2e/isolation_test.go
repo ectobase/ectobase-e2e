@@ -101,7 +101,8 @@ func testCellIsolation(t *testing.T) {
 		t.Fatalf("cell-b's principal deleting cell-a's instance %s: %v; want NotFound or Forbidden", inst, err)
 	}
 
-	// The assignment (core docs/architecture.md, "Cell assignment"): vm-a's
+	// The assignment
+	// (https://ectobase.dev/how-it-works/lifecycle/#which-record-says-what): vm-a's
 	// grants are cell-a's alone, and no cell changes what central committed.
 	grants := grantsOfInstance(t, inst)
 	if !slices.ContainsFunc(grants, func(g string) bool { return strings.HasPrefix(g, harness.ResVolumeAttachment+"/") }) {

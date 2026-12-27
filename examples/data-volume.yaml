@@ -1,7 +1,7 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# An empty disk in Ceph. No VM uses it yet: docs/guide.md, part 2, gives it to web.
+# An empty disk in Ceph. No VM uses it yet: https://e2e.ectobase.dev/try/disks/ gives it to web.
 apiVersion: storage.ectobase.dev/v1alpha1
 kind: Volume
 metadata:

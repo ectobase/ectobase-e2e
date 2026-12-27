@@ -256,7 +256,7 @@ func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) 
 }
 
 // The cell's CellConfiguration local, which its installer creates as the
-// cell admin (cell-controllers spec §5.5; core docs/deployment.md): without
+// cell admin (https://ectobase.dev/operate/cell/#the-cells-configuration): without
 // it the broker binds nothing and reports no health, and the cell
 // controller manager marks no host Lost. hostGracePeriod is how long a
 // Host's Lease may lapse before the hostwatch marks it Lost: HostLoss waits

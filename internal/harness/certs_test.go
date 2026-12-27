@@ -40,7 +40,8 @@ func TestCellPKI(t *testing.T) {
 	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins", x509.ExtKeyUsageClientAuth)
 	// A volume plugin's signs statements and does nothing else: not even its
-	// host's, and no server takes it for a client's (core docs/deployment.md).
+	// host's, and no server takes it for a client's
+	// (https://ectobase.dev/operate/certificates/#release-statements).
 	for h := range hosts {
 		p := assertSubject(t, files, "volumeplugin-"+h, "system:volumeplugin:"+h, "ectobase:volume-plugins", x509.ExtKeyUsageCodeSigning)
 		if !slices.Equal(p.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning}) || len(p.IPAddresses)+len(p.DNSNames) > 0 {
@@ -106,7 +107,7 @@ func assertSubject(t *testing.T, files map[string][]byte, name, cn, o string, us
 }
 
 // The providers' CA is no cell's, and each provider has one certificate of it for
-// all cells (core docs/deployment.md, "The providers' CA").
+// all cells (https://ectobase.dev/operate/certificates/#the-providers-ca).
 func TestProvidersPKI(t *testing.T) {
 	files, err := ProvidersPKI(cellProviders, time.Now())
 	if err != nil {

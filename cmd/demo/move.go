@@ -25,8 +25,8 @@ const (
 	annMode    = "compute.ectobase.dev/migrate-mode"
 )
 
-// move moves the Machine c.name to the cell c.to, by hand as core's docs/operations.md
-// says it: its cellSelector is narrowed to that cell, the move is asked for, and once the
+// move moves the Machine c.name to the cell c.to, as an operator does it by hand
+// (https://ectobase.dev/operate/machines/#a-planned-move): its cellSelector is narrowed to that cell, the move is asked for, and once the
 // VM is there it gets its old selector back. If the VM is in that cell already, it goes to
 // another host there. A move that does not happen is taken back.
 func move(ctx context.Context, e *harness.Env, c call) (err error) {

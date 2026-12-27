@@ -6,30 +6,26 @@
 package e2e
 
 import (
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/guide"
 )
 
-// TestGuide runs every command of docs/guide.md, but for the few marked not-tested, and
-// compares what they print with the guide. Each part has a shell of its own, as a reader may
+// TestGuide runs every command of the pages below docs/try (guide.Pages), but for the few marked
+// not-tested, and compares what they print with the page. Each page has a shell of its own, as a reader may
 // begin with any of them. make demo-test runs it: it needs the environment of make demo-up
 // and its bin/demo. After a failure nothing is cleaned up, for a look at it.
 func TestGuide(t *testing.T) {
-	md, err := os.ReadFile(filepath.Join(env.Repo, "docs", "guide.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts, err := guide.Parse(string(md))
+	parts, err := guide.Load(env.Repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range parts {
-		if !t.Run(p.Title, func(t *testing.T) { runPart(t, p) }) {
-			t.Fatal("the parts after this one are left out: it left something behind")
+		if !t.Run(strings.TrimSuffix(filepath.Base(p.File), ".md"), func(t *testing.T) { runPart(t, p) }) {
+			t.Fatal("the pages after this one are left out: it left something behind")
 		}
 	}
 }
@@ -49,9 +45,9 @@ func runPart(t *testing.T, p guide.Part) {
 		}
 		start := time.Now()
 		out, err := s.Run(ctx, b)
-		t.Logf("docs/guide.md:%d (%s)\n%s\n--- it printed:\n%s", b.Line, time.Since(start).Round(time.Second), b.Code, out)
+		t.Logf("%s:%d (%s)\n%s\n--- it printed:\n%s", p.File, b.Line, time.Since(start).Round(time.Second), b.Code, out)
 		if err != nil {
-			t.Fatalf("docs/guide.md:%d: %v\n--- the guide says:\n%s", b.Line, err, b.Want)
+			t.Fatalf("%s:%d: %v\n--- the page says:\n%s", p.File, b.Line, err, b.Want)
 		}
 	}
 }

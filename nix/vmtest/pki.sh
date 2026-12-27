@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
@@ -57,7 +58,7 @@ for h in "$@"; do
   mount_of "$d/plugin" "$d/volumeplugin"
 done
 
-# A provider's name in every cell is its enforcer's (core's docs/deployment.md); a
+# A provider's name in every cell is its enforcer's (https://ectobase.dev/operate/providers/#provider-identities); a
 # slash in it is escaped for openssl.
 p=$dir/providers
 ca "$p" providers-ca

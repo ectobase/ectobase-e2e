@@ -1,12 +1,12 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# A VM whose only disk is on its own host (README.md, "The test of local ephemeral
+# A VM whose only disk is on its own host (https://e2e.ectobase.dev/tests/vms/, "The test of local ephemeral
 # disks"): when it keeps what the guest wrote, when it gets a new one, and that no old one
 # is left on a host that is alive. No VM is lost twice, or core would wait longer each time.
 DISKS = "/var/lib/ectobase/local-ephemeral"
 MARKED = [100, 300]  # MiB: one where the image has zeros, and one behind the image
-# The counter-check (README.md): cloud-hypervisor's daemon does not see the disks.
+# The counter-check (the same page): cloud-hypervisor's daemon does not see the disks.
 UNSEEN = os.environ.get("ECTOBASE_VMTEST_UNSEEN") == "1"
 
 
