@@ -14,7 +14,7 @@ func TestCellManifest(t *testing.T) {
 	m := string(cellManifest("cell-a", []string{"172.18.0.4/32", "172.18.0.5/32"}))
 	for _, want := range []string{
 		"kind: ComputeCell", "apiVersion: compute.ectobase.dev/v1alpha1", "name: cell-a",
-		// The evpn fabric's label (provider-evpn docs/operations.md).
+		// The evpn fabric's label (https://evpn.ectobase.dev/install/#cells).
 		"evpn.ectobase.dev/fabric: default",
 		// A Machine selects the cell by its name.
 		"e2e.ectobase.dev/cell: cell-a",

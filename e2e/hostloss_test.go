@@ -130,8 +130,7 @@ func onlyBlocked(t *testing.T, since harness.OSDMap, m harness.RBDMapping, what 
 // obligationsLeft are the volumeprovider's fence obligations of attachment att
 // once its host has let go of the volume. They are recorded, not checked: the
 // entry goes on the host's word that Ceph answered everything it had sent, and
-// else by itself, hours later (provider-ceph docs/operations.md, "When an entry
-// goes"). It fails
+// else by itself, hours later (https://ceph.ectobase.dev/how-it-works/fencing/#end-of-a-block). It fails
 // if an entry that is owed was ever found missing (an incident).
 func obligationsLeft(t *testing.T, att string) []harness.FenceObligation {
 	t.Helper()
@@ -306,7 +305,7 @@ type hostLossRecord struct {
 // leftover old, given a static ARP entry for vm-b (the MAC the recovered
 // vm-a g resolves it to), pings vm-b, gets no answer, and vm-b (gB) receives
 // none of its echo requests. The lost host still sends them: vm-b's host drops
-// the frames of a fenced interface (provider-evpn docs/operations.md).
+// the frames of a fenced interface (https://evpn.ectobase.dev/how-it-works/host/).
 func leftoverIsCutOff(t *testing.T, old, g, gB harness.Guest, lost string, rec *hostLossRecord) {
 	t.Helper()
 	var mac string

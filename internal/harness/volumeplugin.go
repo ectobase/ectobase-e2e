@@ -12,8 +12,8 @@ import (
 )
 
 // What provider-ceph's volumeplugin needs so that a volume leaves its host on
-// the host's word, without a Fence (its docs/operations.md, "How a holder
-// ends"; https://ectobase.dev/operate/certificates/#release-statements): on each host a
+// the host's word, without a Fence (https://ceph.ectobase.dev/how-it-works/#letting-go,
+// https://ectobase.dev/operate/certificates/#release-statements): on each host a
 // certificate that signs the statement. The volumeprovider checks the signature
 // with the cell's CA, which it finds in central.
 
@@ -140,8 +140,8 @@ func agentKind(list string, a HostAgent, hosts []string) (bool, error) {
 
 // debugfsArgs are docker's arguments that mount debugfs in node, unless it is.
 // The volumeplugin reads there which ceph clients the kernel has, and says with
-// its statement that none of an attachment is left (provider-ceph
-// docs/operations.md, "A client the plugin cannot name"). A host's systemd
+// its statement that none of an attachment is left (
+// https://ceph.ectobase.dev/install/hosts/#good-to-know). A host's systemd
 // mounts it, kind's node image does not. It must be there before the
 // plugin's pod: the pod's /sys is a bind of the node's.
 func debugfsArgs(node string) []string {

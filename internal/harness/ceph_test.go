@@ -68,7 +68,7 @@ func TestContainerStopped(t *testing.T) {
 
 // The test cluster (Ceph 20) allows aes besides aes256k, so that the
 // attachments' users get keys this host's 6.12 kernel maps
-// (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
+// (https://ceph.ectobase.dev/install/ceph/#keys);
 // the preferred and service ciphers stay aes256k.
 func TestCephAESArgs(t *testing.T) {
 	want := [][]string{

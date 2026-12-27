@@ -113,8 +113,7 @@ const cephEnforcer = "volumepool/" + harness.VolumePool
 
 // fenceEndsByItself waits until nobody has anything to do any more about the Fence name:
 // the host is healthy again and let go of the old run, evpn has nothing left, and Ceph ends
-// its block by itself, hours later (provider-ceph docs/operations.md, "When an entry
-// goes"). No scenario waits for that. It returns what the Fence says that it waits for.
+// its block by itself, hours later (https://ceph.ectobase.dev/how-it-works/fencing/#end-of-a-block). No scenario waits for that. It returns what the Fence says that it waits for.
 func fenceEndsByItself(t *testing.T, c *harness.Cell, name string) string {
 	t.Helper()
 	f := waitFence(t, c, name, 5*time.Minute, "to wait only for what Ceph ends by itself", func(f harness.Fence) error { return f.OnlyWaitsFor(cephEnforcer) })

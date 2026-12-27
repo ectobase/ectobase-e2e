@@ -23,7 +23,7 @@ import (
 // migration is on), and the evpn fabric's devices, taps, tap guards and the node
 // agent's nftables table (nf_tables, nft_ct, nft_meta_bridge), which keeps
 // its bridges' frames out of the host's conntrack and NAT
-// (provider-evpn docs/operations.md, Host requirements).
+// (https://evpn.ectobase.dev/install/requirements/).
 var Modules = []string{"rbd", "dm_mod", "vxlan", "bridge", "tun", "sch_ingress", "cls_bpf", "act_gact", "nf_tables", "nft_ct", "nft_meta_bridge"}
 
 // NixOSModules is the booted NixOS system's module tree; it links into
@@ -136,7 +136,7 @@ func MissingModules(sysfs string, mods []string) []string {
 // NixOS the booted system's, with /nix/store, which it links into). It
 // runs before any chart: a VM unit started before rbd was loaded can
 // never open a krbd device (systemd resolves DeviceAllow=block-* at unit
-// start; provider-cloud-hypervisor docs/operations.md).
+// start; https://cloud-hypervisor.ectobase.dev/install/#hosts).
 func LoadModules(ctx context.Context, e *Env, n *Nix) error {
 	missing := MissingModules("/sys", e.modules())
 	if len(missing) == 0 {

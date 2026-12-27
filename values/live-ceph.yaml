@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # EXPERIMENTAL, only with E2E_LIVE_MIGRATION=1, over ceph.yaml: advertise
-# the writer handoff of a live migration (provider-ceph
-# docs/operations.md, "Live migration (experimental)").
+# the writer handoff of a live migration (
+# https://ceph.ectobase.dev/operate/live-migration/).
 volumeprovider:
   flags:
     experimental-volume-writer-handoff: true

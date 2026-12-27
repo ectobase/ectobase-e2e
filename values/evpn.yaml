@@ -7,7 +7,7 @@
 # rr.flags.originator and node.flags.rr to the infra worker's IP and
 # rr.flags.clients to the kind subnet. The reflector needs a router id of
 # its own (BGP refuses a peer with its own: the controller's is the node
-# IP), and the recommended 9 s / 3 s timers (docs/operations.md). The
+# IP), and the recommended 9 s / 3 s timers (https://evpn.ectobase.dev/install/settings/#timers). The
 # passwords are the harness's Secrets; the agents mount only the clients'
 # one (evpn's trust model: the agents never get the originators'
 # password). The controller runs in ectobase-providers as the

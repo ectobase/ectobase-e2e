@@ -50,7 +50,7 @@ func (e *Env) CephKeyring() string { return e.Path("ceph", "keyring") }
 // a sparse file, the pool ectobase) on the kind network at CephIP, waits
 // until it is ready, lets the monitors take aes keys (cephAESArgs), and
 // creates the provider's user client.ectobase with
-// the caps provider-ceph's docs/operations.md names. It reads the files
+// the caps that https://ceph.ectobase.dev/install/ceph/#user names. It reads the files
 // with docker exec: no bind mount, so no root-owned files on the host.
 func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 	if err := ensureDockerImage(ctx, e, CephTestImage, false, func() error {
@@ -115,7 +115,7 @@ func StartCeph(ctx context.Context, e *Env, n *Nix) error {
 // cephAESArgs are the ceph commands that let the monitors take aes keys
 // besides aes256k, for the volumeprovider's --attachment-key-type=aes:
 // Ceph 20 makes aes256k keys, which this host's kernel (6.12) cannot map
-// (provider-ceph docs/operations.md, "Key types and the hosts' kernel").
+// (https://ceph.ectobase.dev/install/ceph/#keys).
 // The preferred and service ciphers stay aes256k. Allowing an insecure
 // type also allows creating its keys, but only from the monitors' next
 // health check; setting mon_auth_allow_insecure_key skips that wait.

@@ -12,7 +12,7 @@
 #   e2e). The attachments'
 #   users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
 #   (6.12) cannot map; the harness lets the monitors take aes
-#   (provider-ceph docs/operations.md, "Key types and the hosts' kernel");
+#   (https://ceph.ectobase.dev/install/ceph/#keys);
 # - the krbd volumeplugin, a Deployment per host. It has no API access and
 #   knows no cell. Its init container finds rbd and dm_mod loaded (the harness
 #   loads them, D2) and skips.

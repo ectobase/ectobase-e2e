@@ -16,7 +16,7 @@ import (
 
 // provider-ceph's device-mapper devices, one over the krbd mapping of every
 // volume that a guest may write: name ectobase-<attachment>, UUID
-// ectobase-krbd-<attachment> (its docs/operations.md, "How a holder ends"). Like
+// ectobase-krbd-<attachment> (https://ceph.ectobase.dev/how-it-works/#letting-go). Like
 // the mappings they are the host kernel's and outlive the kind nodes.
 const (
 	dmNamePrefix = "ectobase-"

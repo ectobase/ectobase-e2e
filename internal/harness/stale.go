@@ -30,8 +30,8 @@ func StaleClusters(kindGetClusters string) []string {
 	return out
 }
 
-// ectobaseLink matches the evpn agent's devices (provider-evpn
-// docs/operations.md, "Devices"): br-<vni> and vx-<vni> with a VNI of at most
+// ectobaseLink matches the evpn agent's devices (
+// https://evpn.ectobase.dev/how-it-works/host/#devices): br-<vni> and vx-<vni> with a VNI of at most
 // 5 digits, and its taps, ecto<11 hex digits>. Docker's network bridges,
 // br-<12 hex digits>, do not match.
 var (
@@ -90,8 +90,8 @@ func HostLinks(sysfs string) ([]string, error) {
 type RBDMapping struct {
 	ID, Pool, Namespace, Image, ClientID string
 	// ClientAddr is the client's address, "<ip>:<port>/<nonce>". The IP is made
-	// up for the attachment's credential (provider-ceph docs/operations.md, "The
-	// client's address") and says nothing of the host: see PluginClients.
+	// up for the attachment's credential (
+	// https://ceph.ectobase.dev/how-it-works/fencing/#fence) and says nothing of the host: see PluginClients.
 	ClientAddr string
 	// ReadOnly: the mapping takes no write (a migration target's until its
 	// promotion).
