@@ -42,7 +42,7 @@ c=$dir/cell
 ca "$c" cell-ca
 issue "$c" "$c/serving" "/CN=ectobase-cell-apiserver" serverAuth "IP:$control"
 for p in cell-agent scheduler controller-manager; do
-  issue "$c" "$c/$p" "/O=ectobase:cell-$p/CN=ectobase:cell-$p" clientAuth
+  issue "$c" "$c/$p" "/O=ectobase:cell-${p#cell-}/CN=ectobase:cell-${p#cell-}" clientAuth
 done
 issue "$c" "$c/admin" "/O=ectobase:cell-admins/CN=e2e-cell-admin" clientAuth
 kubeconfig "$c/admin.kubeconfig" "https://$control:9443" "$c/ca.crt" "$c/admin"
