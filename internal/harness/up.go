@@ -40,6 +40,7 @@ var UpSteps = []Step{
 	{"ceph", StartCeph},
 	{"registry", StartRegistry},
 	{"images", LoadImages},
+	{"cert-manager", InstallCertManager},
 	{"console", InstallConsole},
 	{"charts", InstallCharts},
 	{"ready", WaitReady},

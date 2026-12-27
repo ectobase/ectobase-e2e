@@ -48,7 +48,7 @@ run_nix() {
     say "evaluate the $set"
     nix eval --json ".#$set.x86_64-linux" --apply 'builtins.mapAttrs (_: p: p.drvPath)' >/dev/null
   done
-  for p in docs charts guest calico-manifest image-e2e-hostkit image-e2e-registry; do targets+=(".#$p"); done
+  for p in docs charts guest calico-manifest cert-manager-manifest image-e2e-hostkit image-e2e-registry; do targets+=(".#$p"); done
   nix build --no-link --keep-going --print-build-logs "${targets[@]}"
 }
 

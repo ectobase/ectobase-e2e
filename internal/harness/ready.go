@@ -154,10 +154,10 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 	return nil
 }
 
-// SuiteNamespaces are the namespaces of the suite's pods: central's and
-// every cell's.
+// SuiteNamespaces are the namespaces of the suite's pods: cert-manager's, central's
+// and every cell's.
 func SuiteNamespaces() []string {
-	ns := []string{SystemNamespace, EvpnNamespace, ProvidersNamespace}
+	ns := []string{CertManagerNamespace, SystemNamespace, EvpnNamespace, ProvidersNamespace}
 	for _, c := range Cells {
 		ns = append(ns, c.Namespace)
 	}

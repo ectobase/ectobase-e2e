@@ -53,8 +53,8 @@ func BuildAll(ctx context.Context, e *Env, n *Nix) error {
 
 // buildAttrs are the flake outputs BuildAll builds, images among them.
 func buildAttrs(images []Image) []string {
-	attrs := []string{"charts", "guest", "image-e2e-registry", NetworkManifest} // and the hostkit, among images
-	for _, img := range append(slices.Clone(NetworkImages), images...) {
+	attrs := []string{"charts", "guest", "image-e2e-registry", NetworkManifest, CertManagerManifest} // and the hostkit, among images
+	for _, img := range slices.Concat(NetworkImages, CertManagerImages, images) {
 		attrs = append(attrs, img.Attr)
 	}
 	return attrs
