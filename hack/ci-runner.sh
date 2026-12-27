@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # hack/ci-runner.sh: makes a runner of GitHub ready for the end-to-end environment. hack/ci.sh calls
-# it for the groups that need one. It deletes the preinstalled tools and every Docker image, loads
-# kernel modules and changes kernel settings as root, so it refuses to run anywhere else: only a
-# machine that GitHub throws away after the job may be changed like this. On your own computer run
-# make e2e, which needs nothing of it.
+# it for the groups that need one. It loads kernel modules and changes kernel settings as root, and
+# deletes the preinstalled tools and every Docker image if the disk is short. So it refuses to run
+# anywhere else: only a machine that GitHub throws away after the job may be changed like this. On
+# your own computer run make e2e, which needs nothing of it.
 set -euo pipefail
 
 say() { echo ">> $*" >&2; }
@@ -27,12 +27,15 @@ free() { df --output=avail -B 1G / | tail -n 1 | tr -d ' '; }
 # KVM first, as nothing helps without it.
 [ -e /dev/kvm ] || die "the runner has no /dev/kvm, so no VM can start"
 
-say "free disk space: $(free) GiB before"
-sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/share/miniconda /usr/local/lib/android \
-  /usr/local/.ghcup /usr/local/share/powershell /usr/local/share/chromium /usr/lib/google-cloud-sdk \
-  /opt/ghc /opt/hostedtoolcache /opt/microsoft /opt/google /opt/az
-sudo docker system prune --all --force --volumes >/dev/null
 say "free disk space: $(free) GiB"
+# A runner usually has more than enough.
+if [ "$(free)" -lt "$need" ]; then
+  sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/share/miniconda /usr/local/lib/android \
+    /usr/local/.ghcup /usr/local/share/powershell /usr/local/share/chromium /usr/lib/google-cloud-sdk \
+    /opt/ghc /opt/hostedtoolcache /opt/microsoft /opt/google /opt/az
+  sudo docker system prune --all --force --volumes >/dev/null
+  say "free disk space without the preinstalled tools: $(free) GiB"
+fi
 [ "$(free)" -ge "$need" ] || die "$(free) GiB are free, and the tests need $need"
 
 # The modules of the harness (Modules in internal/harness/hostkit.go, and those of

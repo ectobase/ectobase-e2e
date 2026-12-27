@@ -40,15 +40,15 @@ gh workflow run ci.yml --repo ectobase/ectobase-e2e -f groups=e2e
 
 ## The runner { #the-runner }
 
-A hosted runner has 4 processors, 16 GB of memory and `/dev/kvm`, but too little free disk space and not every kernel module. `hack/ci-runner.sh` makes it ready:
+A hosted runner has 4 processors, 16 GB of memory and `/dev/kvm`, but not every kernel module is loaded, and the disk may be short. `hack/ci-runner.sh` makes it ready:
 
-1. It deletes the preinstalled tools and all Docker images, and checks that 37 GiB are free.
+1. It checks that 37 GiB are free. If they are not, it deletes the preinstalled tools and all Docker images first.
 2. It loads the kernel modules. Those that are missing, such as `rbd`, come from the package `linux-modules-extra` of the running kernel.
 3. It opens `/dev/kvm` and `/dev/net/tun`, and raises the limits of inotify for five nodes of kind.
 
 !!! danger "Not on your computer"
 
-    The script deletes tools and changes the kernel's settings as root. It refuses to run unless `GITHUB_ACTIONS` and `RUNNER_ENVIRONMENT` say that this is a
+    The script may delete tools, and changes the kernel's settings as root. It refuses to run unless `GITHUB_ACTIONS` and `RUNNER_ENVIRONMENT` say that this is a
     hosted runner. So `make ci GROUP=e2e` ends at once on your computer. Run `make e2e` there: it needs none of this.
 
 A failed job keeps `artifacts/` for 7 days, as `logs-<group>`. [When a run is red](../tests/red.md) says how to read it. It has no credentials: the harness removes them before
