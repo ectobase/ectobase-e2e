@@ -33,7 +33,6 @@ type Image struct {
 // and the hosts are tainted), the hosts their DaemonSets and the
 // computelets. The hostkit is the cell egress probe's (CheckCellEgress).
 var Images = []Image{
-	{"image-ectobase-etcd", "ectobase", Infra},
 	{"image-ectobase-apiserver", "ectobase", Infra},
 	{"image-ectobase-controller-manager", "ectobase", Infra},
 	{"image-ectobase-broker", "ectobase", Infra},

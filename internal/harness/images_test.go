@@ -15,7 +15,6 @@ func TestImageTargets(t *testing.T) {
 	infra := []string{"ectobase-e2e-worker"}
 	hosts := []string{"ectobase-e2e-worker2", "ectobase-e2e-worker3", "ectobase-e2e-worker4"}
 	want := map[string][]string{
-		"image-ectobase-etcd":                    infra,
 		"image-ectobase-apiserver":               infra,
 		"image-ectobase-controller-manager":      infra,
 		"image-ectobase-broker":                  infra,
