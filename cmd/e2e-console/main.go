@@ -19,6 +19,9 @@
 //
 //	e2e-console --id <instance UID> --machine-id <Machine UID> --epoch N [--timeout 1m] -- COMMAND
 //
+// With --interactive and no command it connects its own terminal, which has to be in raw
+// mode, with the console until ctrl-] is typed (demo console).
+//
 // The id, machine id and epoch are the MachineRef core's computelet uses: the
 // central MachineInstance's UID, the Machine's UID and the epoch.
 package main
@@ -53,8 +56,10 @@ func run(args []string) int {
 	machineID := fs.String("machine-id", "", "the Machine's UID")
 	epoch := fs.Int64("epoch", 0, "the instance's epoch")
 	timeout := fs.Duration("timeout", time.Minute, "how long it may take, the wait for the shell included")
+	interact := fs.Bool("interactive", false, "connect the terminal with the console, until ctrl-]")
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(fs.Output(), "usage: e2e-console --id ID --machine-id UID --epoch N [--endpoint E] [--timeout D] -- COMMAND")
+		_, _ = fmt.Fprintln(fs.Output(), "       e2e-console --id ID --machine-id UID --epoch N [--endpoint E] --interactive")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -64,9 +69,12 @@ func run(args []string) int {
 		return exitConsole
 	}
 	command := strings.Join(fs.Args(), " ")
-	if *id == "" || *machineID == "" || *epoch <= 0 || command == "" {
+	if *id == "" || *machineID == "" || *epoch <= 0 || (command == "") != *interact {
 		fs.Usage()
 		return exitConsole
+	}
+	if *interact {
+		return runInteractive(*endpoint, &machinev1alpha1.MachineRef{Id: *id, MachineId: *machineID, Epoch: *epoch})
 	}
 	if err := checkCommand(command); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e-console: %v\n", err)
@@ -91,6 +99,22 @@ func run(args []string) int {
 	}
 	fmt.Print(body)
 	return rc
+}
+
+func runInteractive(endpoint string, ref *machinev1alpha1.MachineRef) int {
+	conn, err := socket.Dial(endpoint)
+	if err == nil {
+		defer func() { _ = conn.Close() }()
+		err = interactive(context.Background(), machinev1alpha1.NewMachineRuntimeClient(conn), ref, os.Stdin, os.Stdout)
+	}
+	if err == nil {
+		return 0
+	}
+	if busy(err) {
+		err = errors.New("another session has this console; try again once it has ended")
+	}
+	fmt.Fprintf(os.Stderr, "\r\ne2e-console: %v\r\n", err)
+	return exitConsole
 }
 
 // newNonce is 12 random hex digits: each run's markers are its own, even
