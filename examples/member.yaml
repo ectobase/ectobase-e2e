@@ -1,0 +1,38 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A VM that ectobase does not move when its host is drained, such as a node of a Kubernetes
+# cluster: a controller of its own replaces it. Needs network.yaml.
+apiVersion: storage.ectobase.dev/v1alpha1
+kind: Volume
+metadata:
+  namespace: e2e
+  name: member-root
+spec:
+  volumeClassRef: {name: ceph}
+  size: 1Gi
+  source:
+    image:
+      reference: registry.e2e:5000/e2e/guest:v1
+      pullSecretRef: {name: e2e-registry}
+---
+apiVersion: compute.ectobase.dev/v1alpha1
+kind: Machine
+metadata:
+  namespace: e2e
+  name: member
+spec:
+  power: "On"
+  machineClassRef: {name: e2e-small}
+  interfaces:
+    - name: net0
+      attachment:
+        className: evpn
+        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: demo-net}
+  volumes:
+    - name: root
+      volumeRef: {name: member-root}
+  evictionStrategy: External
+  cellSelector:
+    matchLabels:
+      e2e.ectobase.dev/cell: cell-a

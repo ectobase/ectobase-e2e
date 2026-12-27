@@ -9,7 +9,8 @@
 #
 # kubectl then knows three contexts, each with the namespace e2e: central (the default),
 # cell-a and cell-b. Your own ~/.kube/config is not used in this shell, and not changed.
-# demo and the other programs of bin/ are on the PATH.
+# demo and the other programs of bin/ are on the PATH. $CONDITIONS prints the conditions of
+# an object, one a line: kubectl get machine web -o jsonpath="$CONDITIONS"
 if [ ! -f .e2e/cell-b-admin.kubeconfig ] || [ ! -f hack/demo-env.sh ]; then
   echo "demo-env: no environment here. Go to the root of the repository, and run make demo-up first." >&2
   return 1
@@ -29,3 +30,4 @@ case ":$PATH:" in
 *":$PWD/bin:"*) ;;
 *) export PATH="$PWD/bin:$PATH" ;;
 esac
+export CONDITIONS='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}'

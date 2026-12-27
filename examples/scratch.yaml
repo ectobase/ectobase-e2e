@@ -1,0 +1,37 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A VM whose disk is on its own host, not in Ceph. It is fast and costs no shared storage, and
+# it is EPHEMERAL: the VM gets a new one from the image whenever it leaves the host. The image
+# has to be public, so there is no pull Secret here. Needs network.yaml.
+apiVersion: storage.ectobase.dev/v1alpha1
+kind: Volume
+metadata:
+  namespace: e2e
+  name: scratch-root
+spec:
+  volumeClassRef: {name: local-ephemeral}
+  size: 512Mi
+  source:
+    image:
+      reference: registry.e2e:5000/e2e/guest:v1
+---
+apiVersion: compute.ectobase.dev/v1alpha1
+kind: Machine
+metadata:
+  namespace: e2e
+  name: scratch
+spec:
+  power: "On"
+  machineClassRef: {name: e2e-small}
+  interfaces:
+    - name: net0
+      attachment:
+        className: evpn
+        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: demo-net}
+  volumes:
+    - name: root
+      volumeRef: {name: scratch-root}
+  cellSelector:
+    matchLabels:
+      e2e.ectobase.dev/cell: cell-a

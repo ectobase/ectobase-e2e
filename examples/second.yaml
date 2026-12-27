@@ -1,0 +1,23 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A VM that waits while web exists, as it names web's disk. Needs web.yaml.
+apiVersion: compute.ectobase.dev/v1alpha1
+kind: Machine
+metadata:
+  namespace: e2e
+  name: second
+spec:
+  power: "On"
+  machineClassRef: {name: e2e-small}
+  interfaces:
+    - name: net0
+      attachment:
+        className: evpn
+        ref: {apiGroup: evpn.ectobase.dev, kind: Network, name: demo-net}
+  volumes:
+    - name: root
+      volumeRef: {name: web-root}
+  cellSelector:
+    matchLabels:
+      e2e.ectobase.dev/cell: cell-a

@@ -1,0 +1,11 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# A network for VMs. It spans all hosts of all cells. VMs get their address by DHCP.
+apiVersion: evpn.ectobase.dev/v1alpha1
+kind: Network
+metadata:
+  namespace: e2e
+  name: demo-net
+spec:
+  cidr: 10.30.0.0/24
