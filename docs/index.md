@@ -39,7 +39,7 @@ EVPN network. Start it to see how ectobase works, or to test a change of it.
 
 | You want to | Take |
 |---|---|
-| install ectobase for others to use | [Install central and a cell](https://ectobase.dev/operate/install/). What is here has short time limits and databases that forget everything, and lives for 7 days |
+| install ectobase for others to use | [Install central and a cell](https://ectobase.dev/operate/install/). What is here has short time limits and databases that forget everything, and works for one year |
 | test a provider or a failure without VMs, KVM or Docker | [the simulator](https://ectobase.dev/providers/simulator/) of core |
 
 ## What you need

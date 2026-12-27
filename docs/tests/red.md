@@ -27,6 +27,7 @@ A failure writes `artifacts/<UTC time>/`. `make e2e-logs` does the same for an e
 | File | What is in it |
 |---|---|
 | `pods.txt`, `events.txt` | every pod and event of the cluster |
+| `certificates.txt` | whether cert-manager issued every certificate |
 | `<namespace>-<pod>.log`, `.previous.log` | the log of every pod of ectobase and the providers, and of its container before a restart |
 | `central-<resource>.yaml` | central's objects: Machines, assignments, grants, Fences, Volumes, pools |
 | `cell-a-<resource>.yaml`, `cell-b-…` | the cell's own objects: the runs, their grants, Fences, Hosts |

@@ -25,7 +25,7 @@ Everything is in one kind cluster (`kind/e2e.yaml`). Central and each cell have 
 | Node | Runs |
 |---|---|
 | `ectobase-e2e-control-plane` | Kubernetes only. It keeps its taint |
-| `ectobase-e2e-worker`, called *infra* | **central**: core's API server, controller manager and etcd in `ectobase-system`, the route reflector of evpn in `ectobase-evpn-system`, and the ceph volumeprovider and the evpn controller in `ectobase-providers`. **Each cell's control plane** in its namespace, `ectobase-cell-a` or `ectobase-cell-b`: its cell-apiserver and etcd, cell agent, cell scheduler and cell controller manager |
+| `ectobase-e2e-worker`, called *infra* | **central**: core's API server, controller manager and etcd in `ectobase-system`, the route reflector of evpn in `ectobase-evpn-system`, and the ceph volumeprovider and the evpn controller in `ectobase-providers`. cert-manager, for central and the cells. **Each cell's control plane** in its namespace, `ectobase-cell-a` or `ectobase-cell-b`: its cell-apiserver and etcd, cell agent, cell scheduler and cell controller manager |
 | `ectobase-e2e-worker2`, `ectobase-e2e-worker3` | the hosts of cell-a: the computelet, the Cloud Hypervisor runtime, the volumeplugin of Ceph and the evpn agent |
 | `ectobase-e2e-worker4` | the host of cell-b, with the same |
 
@@ -67,9 +67,8 @@ Central gives each Machine to a cell with a range of epochs, and the cell runs, 
 | `migrate` or `reschedule` | central | a new assignment, in another cell or in the same one |
 | a cell is lost, and its operator confirms that | central | a Fence of all epochs that the cell had, until Ceph has ended its block or the Machine is deleted, and a new assignment |
 
-The harness gives each cell its host ranges, and issues one certificate for ceph and one for evpn, from the providers' CA,
-with which they serve every cell directly (`internal/harness/delegation.go`). The start fails unless each cell lists both
-as serving it.
+The harness gives each cell its host ranges, and every provider serves every cell directly (`internal/harness/delegation.go`).
+The start fails unless each cell lists them as serving it.
 
 ## Timing
 
@@ -78,7 +77,14 @@ The values shorten what an outage takes: a heartbeat Lease of 30 s (`heartbeat-d
 minutes after its last heartbeat. That stops nothing in the cell. Only a confirmed loss fences what it runs
 ([A lost cell](https://ectobase.dev/operate/lost-cell/)).
 
-Both etcds run without storage that persists. The certificates are good for 7 days.
+Both etcds run without storage that persists.
+
+## Certificates
+
+cert-manager issues them, as in [the guide of ectobase](https://ectobase.dev/operate/certificates/). The charts
+request their own, which are renewed by themselves. The harness requests one for the admin of each cell, for the kubeconfigs. Nothing
+puts a renewed one there, so it is valid for a year (`internal/harness/certmanager.go`). In a real installation each Kubernetes cluster
+has a cert-manager of its own. Here one is enough.
 
 ## Where the code is
 
@@ -90,7 +96,7 @@ Both etcds run without storage that persists. The certificates are good for 7 da
 | `internal/bench`, `internal/guestload` | the [downtime benchmark](benchmark.md) |
 | `cmd/` | small programs: [Commands](../reference/commands.md) |
 | `kind/`, `manifests/`, `values/` | the cluster, central's classes and pools, the values of each chart |
-| `nix/` | the guest, the images of the harness, Calico, and the [tests in VMs](vms.md) |
+| `nix/` | the guest, the images of the harness, Calico, cert-manager, and the [tests in VMs](vms.md) |
 | `examples/` | the manifests of the pages under Try it |
 
 `flake.lock` pins core and each provider to a commit. Each image has the commit of its repository as its tag, and its chart

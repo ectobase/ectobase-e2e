@@ -71,7 +71,8 @@ make e2e-logs           # collect its logs
 make e2e-down           # remove it, and check that the computer is clean
 ```
 
-`make e2e E2E_KEEP=1` keeps the environment after a whole run. It works for 7 days, as long as its certificates.
+`make e2e E2E_KEEP=1` keeps the environment after a whole run. It works for one year, and the tests in it for
+90 days: they use the certificates that the hosts had at the start.
 [Work in a kept environment](environment.md) says how to look around in it.
 
 `E2E_RUN` chooses the tests, like `go test -run`. A `$` is written twice:

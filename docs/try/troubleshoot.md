@@ -53,7 +53,7 @@ E2E_KEEP_ON_FAILURE=1 make demo-up
 | `there is no Machine`, or you see other objects than yours | another context is the current one: `kubectl config use-context ectobase-demo` |
 | a VM does not start or move | `ectoctl status <name>` says what it waits for. [Look inside](inside.md#why-does-it-wait) shows how to read that |
 | a move takes a minute | the VM had only just started: a guest that is still booting misses the request to shut down, and is switched off after 60 seconds |
-| certificates have expired | the environment is older than 7 days. [Remove it](remove.md) and make a new one |
+| certificates have expired | the environment is older than a year. [Remove it](remove.md) and make a new one |
 | you stopped in the middle of a page | delete the VMs with `kubectl delete machines --all`, undo what you broke with `ectoctl demo repair`, and begin the page again |
 
 Put everything back that a page changed:

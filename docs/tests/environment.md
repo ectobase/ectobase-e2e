@@ -23,9 +23,9 @@ Everything is in the directory `.e2e/`. Without the contexts:
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig    # the cluster: central, and every cell's pods
 kubectl -n e2e get machines.compute.ectobase.dev       # central's API: Machines, Volumes, Networks
 kubectl get computecells                               # the cells, as central sees them
-kubectl -n ectobase-system get pods                    # central, and the ceph volumeplugins of the hosts
+kubectl -n ectobase-system get pods                    # central
 kubectl -n ectobase-providers get pods                 # the ceph volumeprovider and the evpn controller
-kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, computelets, cloud-hypervisor
+kubectl -n ectobase-cell-a get pods -o wide            # cell-a's control plane, and what runs on its hosts
 ```
 
 The API of a cell, with its Hosts, runs, grants, Fences and Leases, as the admin of the cell:
@@ -157,4 +157,5 @@ make e2e-down
 ```
 
 This succeeds only if your computer is clean afterwards. If it cannot run, `hack/cleanup-host.sh` removes what is left with Docker and kind alone:
-[If that fails](../try/remove.md#if-that-fails). An environment works for 7 days, and then its certificates have expired.
+[If that fails](../try/remove.md#if-that-fails). An environment works for one year: then the certificates in the
+kubeconfigs have expired.

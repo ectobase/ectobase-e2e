@@ -18,8 +18,8 @@ make demo-down
 2026/12/27 11:20:31 down: ok
 ```
 
-There is no pause. An environment that you want to go on with stays running, and works for **7 days**. After that its
-certificates have expired: remove it and make a new one.
+There is no pause. An environment that you want to go on with stays running, and works for **one year**. After that
+the certificates in its contexts have expired: remove it and make a new one.
 
 ## If that fails
 
