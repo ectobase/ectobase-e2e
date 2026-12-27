@@ -7,8 +7,8 @@
     # The suite's own tools: Go, the linters, kind. The workflow update-flake moves it.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
-    # The repositories, pinned by flake.lock (the workflow bump-inputs moves
-    # them to their main branches). Each builds with its own nixpkgs, as
+    # The repositories, pinned by flake.lock (each night the workflow bump-inputs moves
+    # them to their main branches, if the tests pass). Each builds with its own nixpkgs, as
     # its own `make images` does: no follows. make e2e LOCAL=1 builds the
     # sibling checkouts instead (--override-input, E2E_NIX_FLAGS).
     ectobase.url = "github:ectobase/ectobase";

@@ -1,7 +1,7 @@
 // Renovate: the Mend Renovate App opens the pull requests, each Monday morning.
 // https://ectobase.dev/contribute/dependencies/ describes the groups and what works beside it:
 // update-flake.yml updates nixpkgs in flake.lock, from which Go, the linters and the other tools come, and
-// bump-inputs.yml moves core and the providers.
+// bump-inputs.yml moves core and the providers each night, once the end-to-end tests have passed.
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
@@ -88,6 +88,7 @@
         'cachix/install-nix-action',
         'actions/checkout',
         'actions/upload-artifact',
+        'actions/download-artifact',
         'actions/create-github-app-token',
         'ossf/scorecard-action',
         'github/codeql-action',

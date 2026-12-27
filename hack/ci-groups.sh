@@ -4,7 +4,9 @@
 #
 # The groups of hack/ci.sh in this repository: NAME WHEN MINUTES DESCRIPTION. A draft pull request
 # runs those with draft. A ready one and main run those with ready too. Once a week main runs those
-# with weekly too. Those with manual run only by name. After the minutes the job is stopped.
+# with weekly too. Those with manual run only by name. After the minutes the job is stopped. Those that
+# make an environment also run each night with the newest main of core and the providers: add a new one
+# to the job test of .github/workflows/bump-inputs.yml.
 #
 # Why a group is not ready:
 # - e2e, live-migration and guide make a whole environment, and take one to two hours each.

@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # hack/bump-inputs.sh: moves the pins of core and the providers in flake.lock to their main branches, and
-# core's ERI module in go.mod to the same commit of core. Prints what moved as a table in Markdown, for a
-# pull request, and nothing if all of it was current.
+# core's ERI module in go.mod to the same commit of core. Prints what moved as a table in Markdown, for the
+# workflow bump-inputs, and nothing if all of it was current.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

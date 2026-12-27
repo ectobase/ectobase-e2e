@@ -16,13 +16,15 @@ description: "What runs when, the end-to-end tests on GitHub, and what does not 
 | `govulncheck` | when ready | no known vulnerability that the code calls |
 | `unit` | when ready | every Go test that needs no environment |
 | `guest` | when ready | the guest of the tests boots, in a VM |
-| `e2e` | weekly | [the scenarios](../tests/scenarios.md), and that a live move is refused |
-| `live-migration` | weekly | [live migration](../tests/live-migration.md) |
-| `guide` | weekly | [every command](../tests/add.md#the-pages) of the pages under Try it |
+| `e2e` | weekly, nightly | [the scenarios](../tests/scenarios.md), and that a live move is refused |
+| `live-migration` | weekly, nightly | [live migration](../tests/live-migration.md) |
+| `guide` | weekly, nightly | [every command](../tests/add.md#the-pages) of the pages under Try it |
 
 - **Always** means also for a draft. The job `result` of a draft fails, so that nobody merges it.
 - **When ready** means each pull request that is ready for review, and each push to `main`.
 - **Weekly** means Saturday on `main`, a pull request with the label `e2e`, and a run by hand.
+- **Nightly** means with the newest `main` of core and the providers instead of the pins, if one of them has moved:
+  [Follow core and the providers](index.md#follow).
 
 The three weekly groups make a whole environment and take one to two hours each, too long for every pull request. A failure on `main` opens an
 issue with the label `ci-failure`.
@@ -103,10 +105,11 @@ The workflow `pr` checks that the title is a [Conventional Commit](https://www.c
 
 | Workflow | Does |
 |---|---|
-| `bump-inputs` | each Monday, a pull request that moves [core and the providers](index.md#follow) |
+| `bump-inputs` | each night, tests the newest `main` of [core and the providers](index.md#follow), and moves the pins if it passes |
 | `update-flake` | each Monday, a pull request that moves nixpkgs |
 | `docs` | builds and publishes this site on each push to `main` |
 | `labels` | creates the labels of `.github/labels.yml` |
 | `scorecard` | the checks of OpenSSF |
 
-The first two open their pull requests with the release GitHub App of ectobase, so that CI runs on them. Without its secrets they end with a notice.
+The first two open their pull requests with the release GitHub App of ectobase, so that CI runs on them. Without its secrets they end with a notice,
+`bump-inputs` after the tests.

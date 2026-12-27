@@ -14,3 +14,6 @@
 - name: e2e
   color: "5319e7"
   description: Run the end-to-end tests on this pull request
+- name: e2e:newest-main
+  color: "b60205"
+  description: The end-to-end tests fail with the newest main of core and the providers

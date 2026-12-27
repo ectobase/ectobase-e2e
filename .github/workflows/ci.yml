@@ -5,6 +5,8 @@
 # - A ready pull request and a push to main run those with ready too.
 # - Once a week, main runs those with weekly too: the end-to-end tests, in environments of their own.
 # - The label e2e adds them to a pull request.
+# - Each night bump-inputs.yml calls this workflow for them, with the newest main of core and the
+#   providers.
 #
 # The job result is what branch protection requires, together with the job pull-request of pr.yml.
 # Branches do not have to be up to date with main; the run of the push to main finds the rare
@@ -19,6 +21,17 @@ on:
   schedule:
     # Saturday, 02:17 UTC.
     - cron: "17 2 * * 6"
+  # bump-inputs.yml calls it for the newest main of core and the providers.
+  workflow_call:
+    inputs:
+      groups:
+        description: Groups of hack/ci.sh
+        type: string
+        required: true
+      pins:
+        description: Take flake.lock, go.mod and go.sum from the artifact pins of the run
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       groups:
@@ -55,17 +68,18 @@ jobs:
         run: |
           set -euo pipefail
           groups=(ready)
-          case $EVENT in
-            pull_request)
-              if [ "$DRAFT" = true ]; then
-                groups=(draft)
-              elif jq -e 'any(. == "e2e")' <<<"$LABELS" >/dev/null; then
-                groups=(weekly)
-              fi
-              ;;
-            schedule) groups=(weekly) ;;
-            workflow_dispatch) read -ra groups <<<"$GROUPS_INPUT" ;;
-          esac
+          if [ -n "$GROUPS_INPUT" ]; then
+            # By hand, or called by another workflow.
+            read -ra groups <<<"$GROUPS_INPUT"
+          elif [ "$EVENT" = schedule ]; then
+            groups=(weekly)
+          elif [ "$EVENT" = pull_request ]; then
+            if [ "$DRAFT" = true ]; then
+              groups=(draft)
+            elif jq -e 'any(. == "e2e")' <<<"$LABELS" >/dev/null; then
+              groups=(weekly)
+            fi
+          fi
           matrix=$(hack/ci.sh matrix "${groups[@]}")
           jq -r '.include[] | "\(.name)\t\(.minutes) minutes at most"' <<<"$matrix"
           echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
@@ -84,6 +98,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.pins
+        with:
+          name: pins
       # It also lets every user open /dev/kvm, for the tests in VMs.
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
@@ -155,7 +173,7 @@ jobs:
   # (label flaky); a further run adds a comment.
   report:
     needs: [plan, group]
-    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: always() && !inputs.pins && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

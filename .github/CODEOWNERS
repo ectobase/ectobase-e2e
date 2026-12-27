@@ -1,2 +1,7 @@
 # Every change needs the maintainer's review.
 * @trevex
+# But the workflow bump-inputs moves the pins by itself once the end-to-end tests have passed with
+# them. A file without an owner needs no review.
+/flake.lock
+/go.mod
+/go.sum

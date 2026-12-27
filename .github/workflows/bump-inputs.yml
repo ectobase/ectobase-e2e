@@ -1,23 +1,36 @@
-# Opens a pull request each Monday that moves core and the providers to the newest commits of their
-# main: the five inputs of flake.lock, and core's ERI module in go.mod. Its text says which commits it
-# moves. It has the label e2e, so the end-to-end tests run with the new commits. Renovate and
-# update-flake.yml leave these alone.
+# Tests the newest main of core and the providers each night, and moves the pins to it if it passes:
+# the five inputs of flake.lock, and core's ERI module in go.mod. So main always names the last
+# combination that worked. Renovate and update-flake.yml leave these pins alone.
 #
-# The commit and the pull request are made with the token of the release GitHub App, so that CI runs
-# on them. While the App's secrets are missing, it only says what would move.
+# - pins moves them in its checkout (hack/bump-inputs.sh) and lists what moved. The run ends there if
+#   nothing did, or if exactly this content was tested before.
+# - test runs the end-to-end groups of ci.yml with these files.
+# - If they pass, move opens or updates a pull request with the same files, which merges by itself
+#   once its checks have passed. So no setting of the repository can move the pins without the tests.
+# - If they fail, the pins stay, and say writes the list into an issue with the label e2e:newest-main. It
+#   closes the issue when the newest main works again.
+#
+# A release of core starts it at once (repository dispatch upstream-release). By hand it tests even
+# what was tested before.
+#
+# The pull request is made with the token of the release GitHub App, so that CI runs on it. While the
+# App's secrets are missing, everything else runs, and the run says that the pins were not moved.
 name: bump-inputs
 
 on:
   schedule:
-    # Monday, 05:00 UTC.
-    - cron: "0 5 * * 1"
+    # Each night, 00:23 UTC: before the weekly runs of all repositories.
+    - cron: "23 0 * * *"
+  repository_dispatch:
+    types: [upstream-release]
   workflow_dispatch:
     inputs:
       dry-run:
-        description: List the commits without opening a pull request
+        description: List the commits without testing them
         type: boolean
         default: false
 
+# A run that waits is replaced by a newer one, which takes the newest commits anyway.
 concurrency:
   group: bump-inputs
   cancel-in-progress: false
@@ -25,12 +38,16 @@ concurrency:
 permissions: {}
 
 jobs:
-  bump:
+  pins:
     if: github.repository_owner == 'ectobase' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      moved: ${{ steps.move.outputs.moved }}
+      key: ${{ steps.move.outputs.key }}
+      test: ${{ steps.decide.outputs.test }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,12 +56,8 @@ jobs:
         with:
           # The download server refuses connections at times.
           extra_nix_config: download-attempts = 10
-      - name: Move the inputs
-        id: bump
-        env:
-          DRY_RUN: ${{ inputs.dry-run }}
-          APP_ID: ${{ secrets.RELEASE_APP_ID }}
-          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - name: Move the pins
+        id: move
         run: |
           set -euo pipefail
           nix develop --command hack/bump-inputs.sh >"$RUNNER_TEMP/moved.md"
@@ -52,34 +65,161 @@ jobs:
             echo "core and the providers are at their main already" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          cat "$RUNNER_TEMP/moved.md" >>"$GITHUB_STEP_SUMMARY"
+          git add -u
           {
-            echo "Moves core and the providers to their \`main\`. Made by the workflow bump-inputs with \`make bump-inputs\`."
-            echo
+            # The content of this repository with the new pins.
+            echo "key=tested-$(git write-tree)"
+            echo "moved<<END-OF-TABLE"
             cat "$RUNNER_TEMP/moved.md"
-            echo
-            echo "The label \`e2e\` runs the end-to-end tests with these commits. If they are red, [Follow core and the providers](https://e2e.ectobase.dev/contribute/#follow) says how to find the repository."
-          } | tee "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+            echo "END-OF-TABLE"
+          } >>"$GITHUB_OUTPUT"
+      # say leaves an entry in the cache for what was tested.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.move.outputs.key
+        id: tested
+        with:
+          path: tested
+          key: ${{ steps.move.outputs.key }}
+          lookup-only: true
+      - name: Decide whether to test them
+        if: steps.move.outputs.key
+        id: decide
+        env:
+          TESTED: ${{ steps.tested.outputs.cache-hit }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
           if [ "$DRY_RUN" = true ]; then exit 0; fi
-          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
-            echo "changed=true" >>"$GITHUB_OUTPUT"
+          if [ "$TESTED" = true ] && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            echo "This combination was tested before, so there is no new run. Start the workflow by hand to test it again." | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "::notice title=No pull request::the secrets RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY are not set; run make bump-inputs and open it by hand"
+            echo "test=true" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.decide.outputs.test == 'true'
+        with:
+          name: pins
+          path: |
+            flake.lock
+            go.mod
+            go.sum
+          retention-days: 7
+
+  test:
+    needs: pins
+    if: needs.pins.outputs.test == 'true'
+    # The job report of ci.yml has the second one. It does not run here, but GitHub wants it granted.
+    permissions:
+      contents: read
+      issues: write
+    # actionlint does not know $/ yet. Here ./ means this commit too, as nothing is checked out.
+    uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    with:
+      groups: e2e live-migration guide
+      pins: true
+
+  move:
+    needs: [pins, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Look for the App's secrets
+        id: secrets
+        env:
+          APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "The tests passed with these commits, but the pins were **not moved**: the secrets of the release App are missing." >>"$GITHUB_STEP_SUMMARY"
+            echo "::notice title=The pins were not moved::the tests passed, but the secrets RELEASE_APP_ID and RELEASE_APP_PRIVATE_KEY are not set; run make bump-inputs and open the pull request by hand"
           fi
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        if: steps.bump.outputs.changed == 'true'
+        if: steps.secrets.outputs.present == 'true'
         id: app
         with:
           client-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          name: pins
       - name: Open or update the pull request
-        if: steps.bump.outputs.changed == 'true'
+        if: steps.secrets.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SLUG: ${{ steps.app.outputs.app-slug }}
+          MOVED: ${{ needs.pins.outputs.moved }}
+          RUN: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
+          set -euo pipefail
           title="deps: move core and the providers to their main"
+          {
+            echo "Moves core and the providers to commits of their \`main\` that [passed the end-to-end tests]($RUN). Made by the workflow bump-inputs."
+            echo
+            echo "$MOVED"
+          } >"$RUNNER_TEMP/body.md"
           .github/scripts/app-identity.sh "$SLUG"
           git commit -s -am "$title"
-          .github/scripts/open-pull-request.sh bot/bump-inputs "$GITHUB_SHA" "$title" "$RUNNER_TEMP/body.md" dependencies e2e
+          .github/scripts/open-pull-request.sh bot/bump-inputs "$GITHUB_SHA" "$title" "$RUNNER_TEMP/body.md" dependencies
+          # Not gh pr merge --auto: that merges at once if the ruleset of main requires no check.
+          id=$(gh pr list --repo "$GITHUB_REPOSITORY" --head bot/bump-inputs --state open --json id --jq '.[0].id')
+          # shellcheck disable=SC2016 # $id is GraphQL's
+          if gh api graphql -f query='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }' -f id="$id" --silent; then
+            echo "The tests passed. The pull request merges once its checks have passed." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "The tests passed. The pull request waits for somebody to merge it." >>"$GITHUB_STEP_SUMMARY"
+            echo "::warning title=No auto-merge::merge the pull request by hand, and check the settings: https://e2e.ectobase.dev/contribute/#settings"
+          fi
+
+  say:
+    needs: [pins, test]
+    if: ${{ !cancelled() && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.test.result }}
+      MOVED: ${{ needs.pins.outputs.moved }}
+      RUN: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+    steps:
+      - name: Remember what was tested
+        run: echo "$RUN $RESULT" | tee tested
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tested
+          key: ${{ needs.pins.outputs.key }}
+      - name: Open, update or close the issue
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --label e2e:newest-main --state open --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            if [ -n "$number" ]; then gh issue close "$number" --comment "The newest \`main\` of all passes again: $RUN"; fi
+            exit 0
+          fi
+          {
+            echo "The end-to-end tests fail with the newest \`main\` of core and the providers: $RUN"
+            echo
+            echo "The pins stay at the last commits that worked. One of these changes is the reason:"
+            echo
+            echo "$MOVED"
+            echo
+            echo "[When the newest main fails](https://e2e.ectobase.dev/contribute/#newest-main) says how to find it. This issue closes by itself."
+          } >body.md
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "The newest main of core and the providers fails" --label e2e:newest-main --body-file body.md
+          fi
