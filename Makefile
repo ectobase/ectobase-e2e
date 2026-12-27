@@ -96,6 +96,22 @@ e2e-up: ## Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keep
 e2e-down: ## Remove the environment and check that the host is clean
 	$(E2E_ENV_BUILD) && exec bin/e2e-env down
 
+# The demo is the same environment with everything on, for docs/guide.md: the EXPERIMENTAL
+# live migration, and the local ephemeral disks.
+DEMO = E2E_LIVE_MIGRATION=1 E2E_LOCAL_EPHEMERAL=1
+
+.PHONY: demo-up demo-down demo-test
+demo-up: ## Make the environment of docs/guide.md: two cells, every provider, live migration on
+	$(GO) build -o bin/demo ./cmd/demo
+	$(MAKE) e2e-up $(DEMO)
+	@echo 'Next: . hack/demo-env.sh, then docs/guide.md'
+
+demo-down: e2e-down ## Remove it and check that the host is clean
+
+demo-test: ## Run every command of docs/guide.md in an environment of its own; E2E_REUSE=1 takes that of make demo-up
+	$(GO) build -o bin/demo ./cmd/demo
+	$(MAKE) e2e $(DEMO) E2E_RUN='^TestGuide$$$$'
+
 # E2E_TIMEOUT bounds Up and the scenarios together: TestMain's deadline,
 # after which the scenarios fail fast and TestMain still runs Down. go
 # test's -timeout (bin/e2e-env go-timeout) adds the watchdog's grace,
@@ -115,6 +131,10 @@ export E2E_TIMEOUT E2E_KEEP E2E_REUSE
 # TestLiveMigration any other.
 E2E_LIVE_MIGRATION ?= 0
 export E2E_LIVE_MIGRATION
+# E2E_LOCAL_EPHEMERAL=1 adds the local ephemeral disks
+# (internal/harness/localephemeral.go). Off by default, like the live migration.
+E2E_LOCAL_EPHEMERAL ?= 0
+export E2E_LOCAL_EPHEMERAL
 # E2E_RUN picks the test: the default suite, or the one of this opt-in.
 ifeq ($(E2E_LIVE_MIGRATION),1)
 E2E_RUN ?= ^TestLiveMigration$$
