@@ -315,7 +315,7 @@ Then the same VM migrates while a process holds the source's volume device open
 volumeprovider's deadline and is cut off. There the source's client must be on
 the blocklist before the target writes. The cell gives the source's grant up
 without waiting for its host, and once the device is closed the host lets go. The block
-is all that is left. It ends by itself, 3 to 4 hours later: no run waits for that,
+is all that is left. It ends by itself, up to 5 hours later: no run waits for that,
 and provider-ceph's `make test-vm-block-ends` shows it.
 The guest writes the same hash chain all the while.
 The guest keeps its memory if cloud-hypervisor's provider reports durable writes,
