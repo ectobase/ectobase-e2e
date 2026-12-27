@@ -18,13 +18,14 @@ func TestRandomPassword(t *testing.T) {
 
 func TestCellKubeconfig(t *testing.T) {
 	files := map[string][]byte{"ca.crt": []byte("CA"), "admin.crt": []byte("CRT"), "admin.key": []byte("KEY")}
-	kc := string(CellKubeconfig("https://172.18.0.2:30443", files, "admin"))
+	kc := string(CellKubeconfig("cell-a", "https://172.18.0.2:30443", files, "admin"))
 	for _, want := range []string{
 		"server: https://172.18.0.2:30443",
 		"certificate-authority-data: " + base64.StdEncoding.EncodeToString([]byte("CA")),
 		"client-certificate-data: " + base64.StdEncoding.EncodeToString([]byte("CRT")),
 		"client-key-data: " + base64.StdEncoding.EncodeToString([]byte("KEY")),
-		"current-context: cell",
+		"current-context: cell-a",
+		"context: {cluster: cell-a, user: cell-a-admin, namespace: e2e}",
 	} {
 		if !strings.Contains(kc, want) {
 			t.Errorf("the cell kubeconfig lacks %q:\n%s", want, kc)

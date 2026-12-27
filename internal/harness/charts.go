@@ -242,7 +242,7 @@ func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) 
 		kubeconfigs[e.HypervisorKubeconfig(h)] = "hypervisor-" + h
 	}
 	for path, who := range kubeconfigs {
-		if err := os.WriteFile(path, CellKubeconfig(e.CellServer(c), files, who), 0o600); err != nil {
+		if err := os.WriteFile(path, CellKubeconfig(c.Name, e.CellServer(c), files, who), 0o600); err != nil {
 			return "", err
 		}
 	}

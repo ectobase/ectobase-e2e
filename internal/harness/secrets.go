@@ -57,28 +57,29 @@ func RandomPassword() string {
 	return string(b)
 }
 
-// CellKubeconfig is a kubeconfig for the cell-apiserver at server with the
-// client certificate <who>.crt/<who>.key of a CellPKI (files), the CA and
-// the credentials embedded.
-func CellKubeconfig(server string, files map[string][]byte, who string) []byte {
+// CellKubeconfig is a kubeconfig for cell's cell-apiserver at server with the client
+// certificate <who>.crt/<who>.key of a CellPKI (files), the CA and the credentials
+// embedded. Its context, cluster and user are named after the cell, so that it can stand
+// beside central's in one KUBECONFIG (hack/demo-env.sh).
+func CellKubeconfig(cell, server string, files map[string][]byte, who string) []byte {
 	b64 := base64.StdEncoding.EncodeToString
 	return fmt.Appendf(nil, `apiVersion: v1
 kind: Config
 clusters:
-  - name: cell
+  - name: %[1]s
     cluster:
-      server: %s
-      certificate-authority-data: %s
+      server: %[2]s
+      certificate-authority-data: %[3]s
 users:
-  - name: %s
+  - name: %[1]s-%[4]s
     user:
-      client-certificate-data: %s
-      client-key-data: %s
+      client-certificate-data: %[5]s
+      client-key-data: %[6]s
 contexts:
-  - name: cell
-    context: {cluster: cell, user: %s}
-current-context: cell
-`, server, b64(files["ca.crt"]), who, b64(files[who+".crt"]), b64(files[who+".key"]), who)
+  - name: %[1]s
+    context: {cluster: %[1]s, user: %[1]s-%[4]s, namespace: %[7]s}
+current-context: %[1]s
+`, cell, server, b64(files["ca.crt"]), who, b64(files[who+".crt"]), b64(files[who+".key"]), TenantNamespace)
 }
 
 // CellApply applies manifest server-side through cell c's cell-apiserver
