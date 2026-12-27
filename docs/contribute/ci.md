@@ -109,9 +109,10 @@ The workflow `pr` checks that the title is a [Conventional Commit](https://www.c
 |---|---|
 | `bump-inputs` | each night, tests the newest `main` of [core and the providers](index.md#follow), and moves the pins if it passes |
 | `update-flake` | each Monday, a pull request that moves nixpkgs |
+| `renovate-fixup` | adds the hashes to Renovate's pull request for Calico |
 | `docs` | builds and publishes this site on each push to `main` |
 | `labels` | creates the labels of `.github/labels.yml` |
 | `scorecard` | the checks of OpenSSF |
 
-The first two open their pull requests with the release GitHub App of ectobase, so that CI runs on them. Without its secrets they end with a notice,
+The first three work as the release GitHub App of ectobase, so that CI runs on their commits. Without its secrets they end with a notice,
 `bump-inputs` after the tests.

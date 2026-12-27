@@ -1,0 +1,18 @@
+{
+  "version": "v3.33.1",
+  "manifest": "sha256-fvEFJ771GvuqDx4vvIvVciAN5RzYZIQXK7IgKmeNThw=",
+  "images": {
+    "node": {
+      "imageDigest": "sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337",
+      "hash": "sha256-yplungKQ2sT1Oen8in0yaDRftfzbhCxsqkXSw0kSrVM="
+    },
+    "calico": {
+      "imageDigest": "sha256:fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b",
+      "hash": "sha256-6oj9rkpUpd9i8GNeOdohiOJqf+ky85gISiNuNQ9QDIw="
+    },
+    "third-party-cni-plugins": {
+      "imageDigest": "sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3",
+      "hash": "sha256-TX/BdjI8+FouYpP5OkF5VInaHetixMTA8wXxGriY1a4="
+    }
+  }
+}

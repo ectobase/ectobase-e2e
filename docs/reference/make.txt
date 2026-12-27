@@ -24,6 +24,7 @@
 | `make e2e-bench-report` | The statistics of E2E_BENCH_DIR's results; BASELINE=DIR compares them with DIR's |
 | `make e2e-test` | The scenarios against the environment make e2e-up made (it stays; the scenarios expect a fresh one) |
 | `make e2e-logs` | Collect the logs of the environment make e2e-up made into artifacts/&lt;time>/ |
+| `make calico-hashes` | Set the hashes in nix/calico.json to those of the version there |
 | `make bump-inputs` | Move the pins of core and the providers to their main branches, and go.mod with them |
 | `make generated` | Bring every generated file up to date (CI checks it) |
 | `make docs-reference` | Write the help of the commands and the targets of make to docs/reference |

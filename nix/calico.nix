@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Calico, the cluster's CNI (kind/e2e.yaml disables kindnet): its upstream
-# manifest and images, pinned. Calico because the cells' egress policy
+# manifest and images, pinned by calico.json. Renovate moves the version there,
+# and hack/update-calico.sh sets the hashes. Calico because the cells' egress policy
 # (harness.CellEgressPolicy) must hold from a pod's first packet: kindnet's
 # kube-network-policies only judges a pod once its address is in its
 # nftables set, which it fills after the pod has started, and lets the
@@ -21,11 +22,12 @@
 #   never pulled.
 { pkgs }:
 let
-  version = "v3.33.1";
+  pin = builtins.fromJSON (builtins.readFile ./calico.json);
+  inherit (pin) version;
   nodeEnv = "            - name: IP_AUTODETECTION_METHOD\n              value: kubernetes-internal-ip\n            - name: FELIX_VXLANPORT\n              value: \"4790\"\n            - name: FELIX_HEALTHENABLED";
-  pull = name: imageDigest: hash: pkgs.dockerTools.pullImage {
+  pull = name: pkgs.dockerTools.pullImage {
     imageName = "quay.io/calico/${name}";
-    inherit imageDigest hash;
+    inherit (pin.images.${name}) imageDigest hash;
     finalImageName = "quay.io/calico/${name}";
     finalImageTag = version;
   };
@@ -35,7 +37,7 @@ in
     {
       src = pkgs.fetchurl {
         url = "https://raw.githubusercontent.com/projectcalico/calico/${version}/manifests/calico-vxlan.yaml";
-        hash = "sha256-fvEFJ771GvuqDx4vvIvVciAN5RzYZIQXK7IgKmeNThw=";
+        hash = pin.manifest;
       };
     } ''
     cp $src $out
@@ -47,13 +49,7 @@ in
       --replace-fail 'imagePullPolicy: IfNotPresent' 'imagePullPolicy: Never'
   '';
 
-  image-calico-node = pull "node"
-    "sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337"
-    "sha256-yplungKQ2sT1Oen8in0yaDRftfzbhCxsqkXSw0kSrVM=";
-  image-calico = pull "calico"
-    "sha256:fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b"
-    "sha256-6oj9rkpUpd9i8GNeOdohiOJqf+ky85gISiNuNQ9QDIw=";
-  image-calico-cni-plugins = pull "third-party-cni-plugins"
-    "sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3"
-    "sha256-TX/BdjI8+FouYpP5OkF5VInaHetixMTA8wXxGriY1a4=";
+  image-calico-node = pull "node";
+  image-calico = pull "calico";
+  image-calico-cni-plugins = pull "third-party-cni-plugins";
 }

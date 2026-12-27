@@ -1,11 +1,12 @@
 // Renovate: the Mend Renovate App opens the pull requests, each Monday morning.
 // https://ectobase.dev/contribute/dependencies/ describes the groups and what works beside it:
-// update-flake.yml updates nixpkgs in flake.lock, from which Go, the linters and the other tools come, and
-// bump-inputs.yml moves core and the providers each night, once the end-to-end tests have passed.
+// renovate-fixup.yml sets the hashes of another Calico, update-flake.yml updates nixpkgs in flake.lock,
+// from which Go, the linters and the other tools come, and bump-inputs.yml moves core and the providers
+// each night, once the end-to-end tests have passed.
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['config:recommended', 'helpers:pinGitHubActionDigests'],
-  enabledManagers: ['gomod', 'github-actions'],
+  enabledManagers: ['gomod', 'github-actions', 'custom.regex'],
   timezone: 'Europe/Berlin',
   schedule: ['before 6am on monday'],
   prHourlyLimit: 0,
@@ -15,6 +16,9 @@
   semanticCommitScope: null,
   // Branches do not have to be up to date with main, so only a conflict needs a rebase.
   rebaseWhen: 'conflicted',
+  // The bot of renovate-fixup.yml: with its commits a branch is still Renovate's. The number is the
+  // user ID of the bot, from https://api.github.com/users/ectobase-releaser%5Bbot%5D.
+  gitIgnoredAuthors: ['374316590+ectobase-releaser[bot]@users.noreply.github.com'],
   postUpdateOptions: ['gomodTidy'],
   // A fix of a known vulnerability comes at once, with a pull request of its own.
   vulnerabilityAlerts: {
@@ -26,6 +30,16 @@
   automergeType: 'pr',
   platformAutomerge: true,
   automergeStrategy: 'squash',
+  customManagers: [
+    {
+      // The network of the cluster. cert-manager is core's (lib.certManager).
+      customType: 'regex',
+      managerFilePatterns: ['/^nix/calico\\.json$/'],
+      matchStrings: ['"version": "(?<currentValue>v[^"]+)"'],
+      depNameTemplate: 'projectcalico/calico',
+      datasourceTemplate: 'github-releases',
+    },
+  ],
   packageRules: [
     {
       // Instead of fix and chore from config:recommended. A new release waits for seven days, so
@@ -78,6 +92,13 @@
       groupName: 'the GitHub Actions',
       groupSlug: 'github-actions',
       automerge: true,
+    },
+    {
+      // With the label the end-to-end tests run, as every scenario depends on it.
+      matchManagers: ['custom.regex'],
+      semanticCommitType: 'ci',
+      semanticCommitScope: 'deps',
+      addLabels: ['e2e'],
     },
     {
       // The actions in jobs that get a token of GitHub to sign (id-token: write) or that hold

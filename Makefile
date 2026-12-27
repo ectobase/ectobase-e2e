@@ -215,6 +215,10 @@ e2e-test: ## The scenarios against the environment make e2e-up made (it stays; t
 e2e-logs: ## Collect the logs of the environment make e2e-up made into artifacts/<time>/
 	$(E2E_ENV_BUILD) && exec bin/e2e-env logs
 
+.PHONY: calico-hashes
+calico-hashes: ## Set the hashes in nix/calico.json to those of the version there
+	hack/update-calico.sh
+
 .PHONY: bump-inputs
 bump-inputs: ## Move the pins of core and the providers to their main branches, and go.mod with them
 	hack/bump-inputs.sh

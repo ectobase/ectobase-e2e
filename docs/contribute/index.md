@@ -57,6 +57,10 @@ This also moves core's ERI module in `go.mod`. It cannot take a commit that is o
 The workflow `update-flake` moves nixpkgs, and with it Go and the other tools of this repository. The images of core and the providers are built with
 the nixpkgs of their own repository.
 
+Renovate moves Calico, the network of the cluster (`nix/calico.json`), with the label `e2e`, so that every scenario runs before you merge
+it. The workflow `renovate-fixup` adds the hashes; by hand it is `make calico-hashes`. cert-manager comes with core, which
+[pins it](https://ectobase.dev/contribute/dependencies/).
+
 ### When the newest main fails { #newest-main }
 
 The issue with the label `e2e:newest-main` has the run, and for each repository the list of the commits since the pins. Each night that
