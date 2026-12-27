@@ -485,16 +485,14 @@ func waitMappings(t *testing.T, n int) {
 	})
 }
 
-// noMappingsOf fails unless node holds no krbd mapping of the suite's pool.
+// noMappingsOf waits until node holds no krbd mapping of the suite's pool. A host stops
+// a VM first and lets go of its volumes after that.
 func noMappingsOf(t *testing.T, node string) {
 	t.Helper()
-	ms, err := mappingsOn(node)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ms) > 0 {
-		t.Errorf("%s still maps %+v", node, ms)
-	}
+	eventually(t, time.Minute, "the krbd mappings of "+node+" to go", func() (bool, string, error) {
+		ms, err := mappingsOn(node)
+		return err == nil && len(ms) == 0, fmt.Sprintf("%+v", ms), err
+	})
 }
 
 // leaseOf is the NetworkLease of Machine uid's first interface.
