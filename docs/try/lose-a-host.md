@@ -88,6 +88,7 @@ The host learned that its VM runs elsewhere, and ended the old one. Nobody had t
 Fence:
 
 ```sh
+kubectl --context ectobase-demo-cell-a wait "$fence" --for=condition=HostHealthy --timeout=2m
 kubectl --context ectobase-demo-cell-a get "$fence" -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}'
 ```
 
