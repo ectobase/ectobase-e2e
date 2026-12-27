@@ -6,7 +6,7 @@
 # machineruntime.hosts. Live migration stays off (the provider's default,
 # flags.disable-live-migration true, until it is qualified), so no
 # migration certificates: every move is offline. Kind nodes have no D-Bus
-# broker, so the daemon uses systemd's private socket.
+# cell agent, so the daemon uses systemd's private socket.
 machineruntime:
   nodeSelector:
     ectobase.dev/host: "true"

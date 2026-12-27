@@ -21,7 +21,7 @@ import (
 //     central, with their loss markers; the cells' egress
 //     NetworkPolicies (a partition); every pod's log in the suite's
 //     namespaces (the previous container's too): in a cell's, its
-//     broker's, cell scheduler's and cell controller manager's.
+//     agent's, cell scheduler's and cell controller manager's.
 //   - Per host: the VM and relay units' journal and list, the network
 //     devices, iptables (the partition).
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's

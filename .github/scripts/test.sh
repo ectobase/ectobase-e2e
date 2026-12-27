@@ -101,10 +101,10 @@ for title in \
   "fix(computelet): check every node" \
   "chore(main): release 0.2.2" \
   "build(deps): update the flake inputs" \
-  "refactor(broker,computelet)!: rename the flag" \
+  "refactor(cell-agent,computelet)!: rename the flag" \
   "feat!: drop the old API" \
   "ci(release): rebuild the release pull request" \
-  "style(broker): wrap a doc comment" \
+  "style(cell-agent): wrap a doc comment" \
   "deps: update module golang.org/x/net to v0.62.0" \
   "revert: feat: add a kind"; do
   expect pass "the title '$title'" bash "$scripts/pr-title.sh" "$title"

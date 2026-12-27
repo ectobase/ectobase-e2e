@@ -15,12 +15,12 @@ const (
 	// chart, templates/cells.yaml).
 	CellNamespace = "ectobase-cells"
 	// CellCentralSecret is the Secret in a cell's namespace with which its
-	// broker reaches central: joinCell makes it, and the broker keeps the
+	// agent reaches central: joinCell makes it, and the cell agent keeps the
 	// cell's certificate in it (core celljoin.SecretName).
 	CellCentralSecret = "ectobase-cell-central"
 )
 
-// CellLease is cell's heartbeat Lease in CellNamespace, which its broker
+// CellLease is cell's heartbeat Lease in CellNamespace, which its agent
 // renews (core computev1alpha1.CellLeaseName).
 func CellLease(cell string) string { return "cell-" + cell }
 
@@ -73,7 +73,7 @@ func (e *Env) CreateCells(ctx context.Context) error {
 
 // joinCell lets cell c join central as an operator does: core's cell-join.sh
 // makes a join token in central and prints the Secret CellCentralSecret, with
-// which the cell's broker asks for its certificate. The ComputeCell and the
+// which the cell's agent asks for its certificate. The ComputeCell and the
 // cell's namespace have to exist.
 func joinCell(ctx context.Context, e *Env, c *Cell) error {
 	secret, err := cellJoin(e, c).Run(ctx)
@@ -89,7 +89,7 @@ func cellJoin(e *Env, c *Cell) Cmd {
 		Env: []string{"KUBECONFIG=" + e.Kubeconfig()}}
 }
 
-// CellCertificate returns the certificate and the key with which cell c's broker
+// CellCertificate returns the certificate and the key with which cell c's agent
 // authenticates to central now, both PEM in base64: what it keeps in
 // CellCentralSecret, nothing issued for a test.
 func (e *Env) CellCertificate(ctx context.Context, c *Cell) (crt, key string, err error) {
@@ -106,7 +106,7 @@ func (e *Env) CellCertificate(ctx context.Context, c *Cell) (crt, key string, er
 
 // cellConditions are the conditions central requires of a cell to place
 // on it (core cell.PlaceableConditions), and RecoveryControllerReady:
-// the broker derives it from the cell controller manager's progress Lease,
+// the cell agent derives it from the cell controller manager's progress Lease,
 // and without it no lost host is recovered (cell-controllers spec §5.3).
 var cellConditions = []string{"Registered", "Connected", "HealthReported", "SchedulingReady", "Trusted", "RecoveryControllerReady"}
 
@@ -132,14 +132,14 @@ const ElectionNamespace = "ectobase-election"
 
 // CellProcess is one of a cell's three controller processes: its
 // Deployment in the cell's namespace, its election Lease and, but for the
-// broker, its progress Lease (core policy.ControllerLeases).
+// cell agent, its progress Lease (core policy.ControllerLeases).
 type CellProcess struct {
 	Deployment, Election, Progress string
 }
 
 // CellProcesses are the cell's three controller processes.
 var CellProcesses = []CellProcess{
-	{"ectobase-broker", "ectobase-broker.ectobase.dev", ""},
+	{"ectobase-cell-agent", "ectobase-cell-agent.ectobase.dev", ""},
 	{"ectobase-cell-scheduler", "ectobase-cell-scheduler.ectobase.dev", "ectobase-cell-scheduler-progress"},
 	{"ectobase-cell-controller-manager", "ectobase-cell-controller-manager.ectobase.dev", "ectobase-cell-controller-manager-progress"},
 }

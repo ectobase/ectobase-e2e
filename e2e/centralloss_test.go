@@ -37,8 +37,8 @@ const (
 	// frozenMargin is the time past central's Frozen window (see
 	// testCentralLoss) before the scenario checks that no cell is Lost.
 	frozenMargin = 20 * time.Second
-	// brokerPods and computeletPods select cell-a's broker and computelet pods.
-	brokerPods     = harness.BrokerPods
+	// cellAgentPods and computeletPods select cell-a's agent and computelet pods.
+	cellAgentPods  = harness.CellAgentPods
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
 	// probeVolume is the Volume of the round trip after the restoration.
 	probeVolume = vmB + "-probe"
@@ -47,7 +47,7 @@ const (
 )
 
 // cellALease is cell-a's heartbeat Lease in central's harness.CellNamespace,
-// which cell-a's broker renews as the cell's principal.
+// which cell-a's agent renews as the cell's principal.
 var cellALease = harness.CellLease(harness.CellA.Name)
 
 // centralLossRecord is what the scenario records (spec §8.2): observations,
@@ -68,18 +68,18 @@ type centralLossRecord struct {
 	// CellLeaseRenewTimes are cell-a's heartbeat Lease's renewTime before the
 	// outage, at its end, and after central's Frozen window.
 	CellLeaseRenewTimes []string `json:"cellLeaseRenewTimes"`
-	// BrokerDeletedAt is when the deletion of cell-a's broker pod
+	// CellAgentDeletedAt is when the deletion of cell-a's agent pod
 	// returned; CellLeaseRenewedInOutage is whether the Lease's renewTime
 	// at the end of the outage is later, that is whether the restarted
-	// broker renewed it while central's ectobase API was down.
-	BrokerDeletedAt            string  `json:"brokerDeletedAt"`
-	CellLeaseRenewedInOutage   bool    `json:"cellLeaseRenewedInOutage"`
-	ComputeletReadySeconds     float64 `json:"computeletReadySeconds"`
-	BrokerReadyInOutageSeconds float64 `json:"brokerReadyInOutageSeconds"`
-	APIBackSeconds             float64 `json:"apiBackSeconds"`
-	BrokerReadyAfterSeconds    float64 `json:"brokerReadyAfterSeconds"`
-	ProbeStagedSeconds         float64 `json:"probeStagedSeconds"`
-	ProbeReleasedSeconds       float64 `json:"probeReleasedSeconds"`
+	// cell agent renewed it while central's ectobase API was down.
+	CellAgentDeletedAt            string  `json:"cellAgentDeletedAt"`
+	CellLeaseRenewedInOutage      bool    `json:"cellLeaseRenewedInOutage"`
+	ComputeletReadySeconds        float64 `json:"computeletReadySeconds"`
+	CellAgentReadyInOutageSeconds float64 `json:"cellAgentReadyInOutageSeconds"`
+	APIBackSeconds                float64 `json:"apiBackSeconds"`
+	CellAgentReadyAfterSeconds    float64 `json:"cellAgentReadyAfterSeconds"`
+	ProbeStagedSeconds            float64 `json:"probeStagedSeconds"`
+	ProbeReleasedSeconds          float64 `json:"probeReleasedSeconds"`
 }
 
 // testCentralLoss (spec §8.2; M2 plan §5): central is down as a whole for
@@ -91,7 +91,7 @@ type centralLossRecord struct {
 // before the ectobase API is back, and so does its replacement when its pod is
 // deleted: each announces the fabric without it. Meanwhile vm-b keeps pinging vm-a on
 // the other host and never misses more than maxPingGap answers in a row, vm-a
-// writes its disk, and cell-a's broker and vm-a's computelet are
+// writes its disk, and cell-a's agent and vm-a's computelet are
 // restarted: the guests keep their boot ids and their units (one
 // execution each), no Host goes Lost. That a cell also recovers a VM by itself
 // meanwhile is testCellRecoversAlone's.
@@ -99,20 +99,20 @@ type centralLossRecord struct {
 // starts while it terminates; whether the replacement waited for the host
 // lock is recorded (cell-apiserver spec §5, §8.3).
 // After the restoration, reconciliation is proven fresh by a round trip
-// through the restarted broker (a probe Volume added to vm-b, staged on
+// through the restarted cell agent (a probe Volume added to vm-b, staged on
 // its host, removed and released), and nothing moved: the same boot ids,
 // units, epochs, instance and grant UIDs in central and in the cells, no new
 // Fence, vm-a's write reads back. No operator acts. No cell is Lost once
 // central's Frozen window has passed: after it starts, the controller manager
 // declares nothing Lost until a whole Lease duration plus cell-grace has passed (core
 // internal/controllers/cell: a cell is Lost when its heartbeat Lease
-// expires), so an earlier check would pass whatever the broker did. Last,
+// expires), so an earlier check would pass whatever the cell agent did. Last,
 // vm-b's power cycle, which central asks for, completes.
 func testCentralLoss(t *testing.T) {
 	rec := &centralLossRecord{
 		OutageSeconds: -1, KubeAPIOutageSeconds: -1, EvpnLeadsAgainSeconds: -1, EvpnReplacedSeconds: -1, PingsSent: -1, PingsAnswered: -1, LongestGapSeconds: -1,
-		ComputeletReadySeconds: -1, BrokerReadyInOutageSeconds: -1, APIBackSeconds: -1,
-		BrokerReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
+		ComputeletReadySeconds: -1, CellAgentReadyInOutageSeconds: -1, APIBackSeconds: -1,
+		CellAgentReadyAfterSeconds: -1, ProbeStagedSeconds: -1, ProbeReleasedSeconds: -1,
 	}
 	t.Cleanup(func() { record(t, "central-loss.json", rec) })
 
@@ -210,11 +210,11 @@ func testCentralLoss(t *testing.T) {
 	}
 	rec.ComputeletReadySeconds = time.Since(start).Seconds()
 	hostLock(t, hostA, predecessor, replacement)
-	kubectl(t, "-n", harness.CellA.Namespace, "delete", "pod", "-l", brokerPods, "--wait=true")
-	brokerDeleted := time.Now()
-	rec.BrokerDeletedAt = brokerDeleted.UTC().Format(time.RFC3339Nano)
-	if waitPodReady(brokerPods, "", max(centralOutage-time.Since(down), 30*time.Second)) == nil {
-		rec.BrokerReadyInOutageSeconds = time.Since(brokerDeleted).Seconds()
+	kubectl(t, "-n", harness.CellA.Namespace, "delete", "pod", "-l", cellAgentPods, "--wait=true")
+	cellAgentDeleted := time.Now()
+	rec.CellAgentDeletedAt = cellAgentDeleted.UTC().Format(time.RFC3339Nano)
+	if waitPodReady(cellAgentPods, "", max(centralOutage-time.Since(down), 30*time.Second)) == nil {
+		rec.CellAgentReadyInOutageSeconds = time.Since(cellAgentDeleted).Seconds()
 	}
 	sleepUntil(t, down.Add(centralOutage), "the outage to last "+centralOutage.String())
 
@@ -251,14 +251,14 @@ func testCentralLoss(t *testing.T) {
 	renewed := cellLeaseRenewTime(t)
 	rec.CellLeaseRenewTimes = append(rec.CellLeaseRenewTimes, renewed)
 	if at, err := time.Parse(time.RFC3339Nano, renewed); err == nil {
-		rec.CellLeaseRenewedInOutage = at.After(brokerDeleted)
+		rec.CellLeaseRenewedInOutage = at.After(cellAgentDeleted)
 	} else {
 		t.Logf("cell-a's heartbeat Lease's renewTime %q: %v", renewed, err)
 	}
 	leaseDuration := cellLeaseDuration(t)
 	rec.OutageSeconds = time.Since(down).Seconds()
 
-	// The restoration: the endpoint first, so that the brokers renew their
+	// The restoration: the endpoint first, so that the cell agents renew their
 	// heartbeats before the controller manager's Frozen window ends.
 	back := time.Now()
 	if err := harness.RestartCentralEndpoint(ctx, env); err != nil {
@@ -277,17 +277,17 @@ func testCentralLoss(t *testing.T) {
 		return err == nil, fmt.Sprint(err), nil
 	})
 	rec.APIBackSeconds = time.Since(back).Seconds()
-	if err := waitPodReady(brokerPods, "", 5*time.Minute); err != nil {
-		t.Fatalf("cell-a's broker after the restoration: %v", err)
+	if err := waitPodReady(cellAgentPods, "", 5*time.Minute); err != nil {
+		t.Fatalf("cell-a's agent after the restoration: %v", err)
 	}
-	rec.BrokerReadyAfterSeconds = time.Since(back).Seconds()
+	rec.CellAgentReadyAfterSeconds = time.Since(back).Seconds()
 	waitMachine(t, vmA, 5*time.Minute, "vm-a to be Running on "+hostA, running(hostA))
 	waitMachine(t, vmB, 5*time.Minute, "vm-b to be Running on "+hostB, running(hostB))
 	if got := identities(t); !maps.Equal(got, ids) {
 		t.Errorf("the instances' and grants' identities changed across the outage:\nbefore %v\nafter  %v", ids, got)
 	}
 
-	// Fresh evidence: a round trip through the restarted broker.
+	// Fresh evidence: a round trip through the restarted cell agent.
 	waitUser(t, centralProbe(t, hostB, rec, back), false)
 
 	// After the reconciliation the probe proves.
@@ -382,7 +382,7 @@ func noUnitsElsewhere(t *testing.T, name string, g harness.Guest) {
 }
 
 // centralProbe adds an empty Volume to vm-b and removes it again: the
-// central's controllers make its grant, cell-a's broker brings it down, the cell
+// central's controllers make its grant, cell-a's agent brings it down, the cell
 // makes the run's own of it, ceph publishes that, vm-b's computelet stages it on host
 // (one more mapping there); on removal the computelet unstages it, and the grants and
 // their cephx user go. It returns the attachment id. If it stops early, a cleanup takes

@@ -41,14 +41,14 @@ kubeconfig "$k/admin.kubeconfig" https://127.0.0.1:6443 "$k/ca.crt" "$k/admin"
 c=$dir/cell
 ca "$c" cell-ca
 issue "$c" "$c/serving" "/CN=ectobase-cell-apiserver" serverAuth "IP:$control"
-for p in broker scheduler controller-manager; do
+for p in cell-agent scheduler controller-manager; do
   issue "$c" "$c/$p" "/O=ectobase:cell-$p/CN=ectobase:cell-$p" clientAuth
 done
 issue "$c" "$c/admin" "/O=ectobase:cell-admins/CN=e2e-cell-admin" clientAuth
 kubeconfig "$c/admin.kubeconfig" "https://$control:9443" "$c/ca.crt" "$c/admin"
 # As the charts mount them: tls.crt, tls.key and ca.crt in a directory each.
 mount_of() { mkdir -p "$2"; cp "$1.crt" "$2/tls.crt"; cp "$1.key" "$2/tls.key"; cp "$c/ca.crt" "$2/ca.crt"; }
-for p in serving broker scheduler controller-manager; do mount_of "$c/$p" "$c/mount/$p"; done
+for p in serving cell-agent scheduler controller-manager; do mount_of "$c/$p" "$c/mount/$p"; done
 for h in "$@"; do
   d=$dir/host/${h%%=*}
   mkdir -p "$d"

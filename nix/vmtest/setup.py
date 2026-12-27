@@ -119,13 +119,13 @@ def install_central():
 def install_cell():
     control.succeed("systemctl start cell-apiserver")
     wait("the cell's API", 120, lambda: control.succeed(f"kubectl --kubeconfig={CELL_ADMIN} get --raw /readyz"))
-    # The broker's ServiceAccount and its right to the Secret of the join.
+    # The cell agent's ServiceAccount and its right to the Secret of the join.
     central("create namespace ectobase-cell-a")
     central("apply -f /etc/vmtest/objects/cell.json")
-    identity("ectobase-broker")
+    identity("ectobase-cell-agent")
     control.succeed("set -o pipefail; /etc/vmtest-cell-join --server https://central.e2e:6443 --namespace ectobase-cell-a cell-a | kubectl apply -f -")
-    control.succeed("systemctl start broker cell-scheduler cell-controllers")
-    # What the kubelet does with the ConfigMap that the broker fills: the cell-apiserver
+    control.succeed("systemctl start cell-agent cell-scheduler cell-controllers")
+    # What the kubelet does with the ConfigMap that the cell agent fills: the cell-apiserver
     # takes the providers' CA from it.
     trust = wait("the CAs from central", 120, lambda: next(d for d in [get("-n ectobase-cell-a configmap ectobase-central-trust")["data"]] if d["provider-ca.crt"]))
     for name, content in trust.items():

@@ -26,7 +26,7 @@ let
     image.tag = "vmtest";
     etcd.enabled = false;
     apiserver = { etcdServers = [ "http://127.0.0.1:2479" ]; securePort = 9443; };
-    broker.flags = { health-probe-bind-address = ":8181"; metrics-bind-address = "0"; };
+    cellAgent.flags = { health-probe-bind-address = ":8181"; metrics-bind-address = "0"; };
     cellScheduler.flags = { health-probe-bind-address = ":8182"; metrics-bind-address = "0"; };
     cellControllerManager.flags = { health-probe-bind-address = ":8183"; metrics-bind-address = "0"; };
     computelet = { nodeSelector = nowhere; flags = { cpu = "2"; memory = "1Gi"; }; };

@@ -38,10 +38,10 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 // an operator with a PKI of their own: no cert-manager runs.
 //
 // Each cell, in its namespace (Cells): its egress NetworkPolicies first
-// (cellEgressPolicy, brokerEgressPolicy), then core as a cell (cell-apiserver, a
-// computelet per host, the cell's broker, the cell scheduler and
+// (cellEgressPolicy, cellAgentEgressPolicy), then core as a cell (cell-apiserver, a
+// computelet per host, the cell's agent, the cell scheduler and
 // the cell controller manager, each under its own certificate; cellSecrets
-// makes their Secrets, joinCell the broker's for central), and
+// makes their Secrets, joinCell the cell agent's for central), and
 // on the cell's hosts cloud-hypervisor, one Deployment for each. The cell
 // releases are not awaited either: their pods become ready once the cell-apiserver answers. Last,
 // each cell gets its CellConfiguration (configureCell) once its
@@ -159,11 +159,11 @@ func installCell(ctx context.Context, e *Env, c *Cell, pki map[string][]byte) er
 	if err != nil {
 		return err
 	}
-	brokers, err := brokerEgressPolicy(c, e.NodeIPs)
+	agents, err := cellAgentEgressPolicy(c, e.NodeIPs)
 	if err != nil {
 		return err
 	}
-	for _, p := range [][]byte{policy, brokers} {
+	for _, p := range [][]byte{policy, agents} {
 		if err := e.Apply(ctx, p); err != nil {
 			return fmt.Errorf("its egress NetworkPolicies: %w", err)
 		}
@@ -214,7 +214,7 @@ func cellPKI(e *Env, c *Cell) (map[string][]byte, error) {
 
 // cellSecrets makes, in cell c's namespace and from its PKI (files), the
 // Secrets the chart's cell mode mounts: ectobase-cell-tls (serving),
-// ectobase-cell-broker, ectobase-cell-scheduler,
+// ectobase-cell-agent, ectobase-cell-scheduler,
 // ectobase-cell-controller-manager and one ectobase-hypervisor-<host> per
 // host, each with ca.crt; with live migration on, also the
 // ectobase-migration-<host> of cloud-hypervisor's. The chart's names are fixed: the namespace
@@ -227,7 +227,7 @@ func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) 
 	for _, h := range c.Hosts {
 		hosts = append(hosts, map[string]any{"name": h, "node": h, "storageAddresses": []string{e.NodeIPs[h]}})
 	}
-	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-broker": "broker",
+	secrets := map[string]string{"ectobase-cell-tls": "serving", "ectobase-cell-agent": "cell-agent",
 		"ectobase-cell-scheduler": "scheduler", "ectobase-cell-controller-manager": "controller-manager"}
 	for _, h := range c.Hosts {
 		secrets["ectobase-hypervisor-"+h] = "hypervisor-" + h
@@ -257,7 +257,7 @@ func cellSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) 
 
 // The cell's CellConfiguration local, which its installer creates as the
 // cell admin (https://ectobase.dev/operate/cell/#the-cells-configuration): without
-// it the broker binds nothing and reports no health, and the cell
+// it the cell agent binds nothing and reports no health, and the cell
 // controller manager marks no host Lost. hostGracePeriod is how long a
 // Host's Lease may lapse before the hostwatch marks it Lost: HostLoss waits
 // 5 minutes for that (the Lease's 40 s plus this).

@@ -35,7 +35,7 @@ type Image struct {
 var Images = []Image{
 	{"image-ectobase-apiserver", "ectobase", Infra},
 	{"image-ectobase-controller-manager", "ectobase", Infra},
-	{"image-ectobase-broker", "ectobase", Infra},
+	{"image-ectobase-cell-agent", "ectobase", Infra},
 	{"image-ectobase-cell-scheduler", "ectobase", Infra},
 	{"image-ectobase-cell-controller-manager", "ectobase", Infra},
 	{"image-ectobase-computelet", "ectobase", Hosts},

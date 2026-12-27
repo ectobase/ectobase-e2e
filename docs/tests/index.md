@@ -25,7 +25,7 @@ Everything is in one kind cluster (`kind/e2e.yaml`). Central and each cell have 
 | Node | Runs |
 |---|---|
 | `ectobase-e2e-control-plane` | Kubernetes only. It keeps its taint |
-| `ectobase-e2e-worker`, called *infra* | **central**: core's API server, controller manager and etcd in `ectobase-system`, the route reflector of evpn in `ectobase-evpn-system`, and the ceph volumeprovider and the evpn controller in `ectobase-providers`. **Each cell's control plane** in its namespace, `ectobase-cell-a` or `ectobase-cell-b`: its cell-apiserver and etcd, broker, cell scheduler and cell controller manager |
+| `ectobase-e2e-worker`, called *infra* | **central**: core's API server, controller manager and etcd in `ectobase-system`, the route reflector of evpn in `ectobase-evpn-system`, and the ceph volumeprovider and the evpn controller in `ectobase-providers`. **Each cell's control plane** in its namespace, `ectobase-cell-a` or `ectobase-cell-b`: its cell-apiserver and etcd, cell agent, cell scheduler and cell controller manager |
 | `ectobase-e2e-worker2`, `ectobase-e2e-worker3` | the hosts of cell-a: the computelet, the Cloud Hypervisor runtime, the volumeplugin of Ceph and the evpn agent |
 | `ectobase-e2e-worker4` | the host of cell-b, with the same |
 
@@ -45,7 +45,7 @@ Beside the cluster, on the same Docker network:
 In a real installation central and each cell have a Kubernetes cluster of their own. Here a NetworkPolicy stands in for
 that. The pods of a cell reach only their own namespace, the DNS of the cluster, `central.e2e:6443`, the port of their
 cell-apiserver, and their hosts. They reach neither the kube-apiserver of the cluster nor the Services of central. Only
-the broker also reaches the kube-apiserver, because it keeps the cell's certificate for central there, in the Secret
+the cell agent also reaches the kube-apiserver, because it keeps the cell's certificate for central there, in the Secret
 `ectobase-cell-central`. So a test fails when a cell begins to need anything else.
 
 The network of the cluster is Calico and not kind's own, because Calico enforces the policy from the first packet of a
@@ -73,7 +73,7 @@ as serving it.
 
 ## Timing
 
-The values shorten what an outage takes: a heartbeat Lease of 30 s (`heartbeat-duration` of the broker,
+The values shorten what an outage takes: a heartbeat Lease of 30 s (`heartbeat-duration` of the cell agent,
 `cell-lease-duration-max` of central) and a grace of 90 s for a cell (`values/`). So central calls a cell lost about two
 minutes after its last heartbeat. That stops nothing in the cell. Only a confirmed loss fences what it runs
 ([A lost cell](https://ectobase.dev/operate/lost-cell/)).

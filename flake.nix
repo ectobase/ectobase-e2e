@@ -51,7 +51,7 @@
           # The component images, tagged with their input's revision
           # (nix eval --raw .#<image>.imageTag).
           inherit (core) image-ectobase-apiserver
-            image-ectobase-controller-manager image-ectobase-broker
+            image-ectobase-controller-manager image-ectobase-cell-agent
             image-ectobase-cell-scheduler image-ectobase-cell-controller-manager
             image-ectobase-computelet;
           inherit (ceph) image-ectobase-ceph-volumeprovider image-ectobase-ceph-volumeplugin;

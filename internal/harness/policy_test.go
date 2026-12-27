@@ -71,32 +71,32 @@ func TestCellEgressPolicy(t *testing.T) {
 	}
 }
 
-// The broker alone may reach the hosting kube-apiserver, and nothing else that
+// The cell agent alone may reach the hosting kube-apiserver, and nothing else that
 // the cell's other pods may not.
-func TestBrokerEgressPolicy(t *testing.T) {
+func TestCellAgentEgressPolicy(t *testing.T) {
 	ips := map[string]string{ControlPlane: "172.18.0.2", InfraNode: "172.18.0.3"}
-	b, err := brokerEgressPolicy(CellA, ips)
+	b, err := cellAgentEgressPolicy(CellA, ips)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"ectobase-e2e-broker-egress","namespace":"ectobase-cell-a"},` +
+	want := `{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"ectobase-e2e-cell-agent-egress","namespace":"ectobase-cell-a"},` +
 		`"spec":{"egress":[{"ports":[{"port":6443,"protocol":"TCP"}],"to":[{"ipBlock":{"cidr":"172.18.0.2/32"}}]}],` +
-		`"podSelector":{"matchLabels":{"app.kubernetes.io/component":"broker","app.kubernetes.io/instance":"ectobase"}},"policyTypes":["Egress"]}}`
+		`"podSelector":{"matchLabels":{"app.kubernetes.io/component":"cell-agent","app.kubernetes.io/instance":"ectobase"}},"policyTypes":["Egress"]}}`
 	if string(b) != want {
-		t.Errorf("the broker's policy is\n  %s\nwant\n  %s", b, want)
+		t.Errorf("the cell agent's policy is\n  %s\nwant\n  %s", b, want)
 	}
-	if _, err := brokerEgressPolicy(CellA, nil); err == nil {
+	if _, err := cellAgentEgressPolicy(CellA, nil); err == nil {
 		t.Error("a policy without the control plane's address succeeded")
 	}
 	e := &Env{NodeIPs: ips}
-	others, broker := e.CellEgressProbes(CellA, false, false), e.CellEgressProbes(CellA, false, true)
+	others, agent := e.CellEgressProbes(CellA, false, false), e.CellEgressProbes(CellA, false, true)
 	for i, p := range others {
 		hosting := p.Addr == "172.18.0.2:6443" || p.Addr == "kubernetes.default.svc.cluster.local:443"
 		if hosting && p.Open {
 			t.Errorf("any pod of the cell may reach %s", p.What)
 		}
-		if broker[i].Addr != p.Addr || broker[i].Open != (p.Open || hosting) {
-			t.Errorf("the broker's probe %+v, any other pod's %+v", broker[i], p)
+		if agent[i].Addr != p.Addr || agent[i].Open != (p.Open || hosting) {
+			t.Errorf("the cell agent's probe %+v, any other pod's %+v", agent[i], p)
 		}
 	}
 }

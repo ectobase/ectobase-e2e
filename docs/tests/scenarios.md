@@ -30,7 +30,7 @@ the run. Two VMs go through most of them: `vm-a`, which is moved and recovered, 
 
 Every host is Ready through its cell, and each cell's egress policy holds, checked from new pods in its namespace. A cell
 reaches its own cell-apiserver and the external address of central. It does not reach the kube-apiserver of the cluster,
-except for its broker, nor central's Services in the cluster, nor the cell-apiserver of the other cell.
+except for its agent, nor central's Services in the cluster, nor the cell-apiserver of the other cell.
 
 ## GoldenPath { #golden-path }
 
@@ -40,7 +40,7 @@ registered now. Its credential is not in the connection context, no other host c
 
 ## CellIsolation { #cell-isolation }
 
-A cell-apiserver accepts only the certificates of its own cell. In central, the certificate that a cell's broker really uses
+A cell-apiserver accepts only the certificates of its own cell. In central, the certificate that a cell's agent really uses
 reads and writes only the objects of that cell: not the other cell's, not its grants, not central's own. No cell changes an
 assignment that was made, or says in central which host has a disk or an interface.
 
@@ -85,7 +85,7 @@ runs once the provider is back, without anybody touching it.
 
 Central is away for five minutes: its external address is stopped, and its ectobase API server and controller manager are
 scaled to 0. For the first two minutes the kube-apiserver under it is stopped as well. The VMs run on and reach each other
-across hosts, while the broker of cell-a and a computelet restart. Afterwards everything goes on: no cell is lost, nothing
+across hosts, while the agent of cell-a and a computelet restart. Afterwards everything goes on: no cell is lost, nothing
 moved, and a power cycle completes.
 
 ## CellRecoversAlone { #cell-recovers-alone }

@@ -20,7 +20,7 @@ func TestCellPKI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "broker.crt", "broker.key", "scheduler.crt", "scheduler.key",
+	for _, name := range []string{"ca.crt", "serving.crt", "serving.key", "cell-agent.crt", "cell-agent.key", "scheduler.crt", "scheduler.key",
 		"controller-manager.crt", "controller-manager.key", "admin.crt", "admin.key",
 		"hypervisor-ectobase-cell-a-worker.crt", "hypervisor-ectobase-cell-a-worker.key",
 		"hypervisor-ectobase-cell-a-worker2.crt", "hypervisor-ectobase-cell-a-worker2.key",
@@ -35,7 +35,7 @@ func TestCellPKI(t *testing.T) {
 	w2 := assertSubject(t, files, "hypervisor-ectobase-cell-a-worker2", "system:hypervisor:ectobase-cell-a-worker2", "ectobase:hypervisors", x509.ExtKeyUsageClientAuth)
 	// The three controller identities: CN = O, each its own (cell-controllers
 	// spec §5.2, D-B1).
-	assertSubject(t, files, "broker", "ectobase:cell-broker", "ectobase:cell-broker", x509.ExtKeyUsageClientAuth)
+	assertSubject(t, files, "cell-agent", "ectobase:cell-agent", "ectobase:cell-agent", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "scheduler", "ectobase:cell-scheduler", "ectobase:cell-scheduler", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "controller-manager", "ectobase:cell-controller-manager", "ectobase:cell-controller-manager", x509.ExtKeyUsageClientAuth)
 	assertSubject(t, files, "admin", "e2e-cell-admin", "ectobase:cell-admins", x509.ExtKeyUsageClientAuth)

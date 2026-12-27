@@ -80,7 +80,7 @@ func TestCellProcessesNotReady(t *testing.T) {
 	}
 	ok := func() []Lease {
 		return []Lease{
-			lease("ectobase-broker.ectobase.dev", "b_1", time.Second),
+			lease("ectobase-cell-agent.ectobase.dev", "b_1", time.Second),
 			lease("ectobase-cell-scheduler.ectobase.dev", "s_1", time.Second),
 			lease("ectobase-cell-scheduler-progress", "s_1", 3*time.Second),
 			lease("ectobase-cell-controller-manager.ectobase.dev", "c_1", time.Second),
@@ -95,7 +95,7 @@ func TestCellProcessesNotReady(t *testing.T) {
 		change func([]Lease) []Lease
 		want   string
 	}{
-		{"no broker Lease", func(l []Lease) []Lease { return l[1:] }, "ectobase-broker.ectobase.dev"},
+		{"no cell agent Lease", func(l []Lease) []Lease { return l[1:] }, "ectobase-cell-agent.ectobase.dev"},
 		{"no scheduler holder", func(l []Lease) []Lease { l[1].Spec.HolderIdentity = ""; return l }, "no holder"},
 		{"shared holder", func(l []Lease) []Lease {
 			l[3].Spec.HolderIdentity, l[4].Spec.HolderIdentity = "s_1", "s_1"

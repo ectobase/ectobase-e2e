@@ -26,8 +26,8 @@ import (
 //     cell-a's admin and host certificates, presented to cell-b's
 //     cell-apiserver (trusting its serving certificate), are Unauthorized,
 //     and the other way round.
-//   - In central, each cell's principal (with the certificate its broker
-//     uses, read from the broker's Secret) reads its own ComputeCell, and the instance
+//   - In central, each cell's principal (with the certificate its agent
+//     uses, read from the cell agent's Secret) reads its own ComputeCell, and the instance
 //     copies and Fences of its own cell's assignments, and nothing else: the other cell's
 //     ComputeCell and heartbeat Lease, the tenant's Machines and Volumes, any other
 //     Fence, central's Secrets and the other cell's instances are
@@ -189,7 +189,7 @@ func otherCell(c *harness.Cell) *harness.Cell {
 }
 
 // asCell runs kubectl against central as cell c's principal, with the very
-// certificate c's broker authenticates with (harness.CellCertificate): nothing
+// certificate c's agent authenticates with (harness.CellCertificate): nothing
 // else authenticates the request. The key goes into a kubeconfig of the test's temporary directory (0600), never into
 // a command line or a log.
 func asCell(t *testing.T, c *harness.Cell, args ...string) (string, error) {
@@ -278,7 +278,7 @@ func unauthorized(t *testing.T, err error, what string) {
 
 // isolatedMigratedGrants checks the assignment across vm-a's move from
 // cell-a (instance before, its grants oldGrants) to cell-b (instance
-// after), as each cell's broker authenticates: the new instance and its
+// after), as each cell's agent authenticates: the new instance and its
 // grants are cell-b's and do not exist for cell-a; the obsolete ones never
 // existed for cell-b, and once central retired them (they are gone from
 // central) cell-a reaches them no more either.

@@ -20,7 +20,7 @@ import (
 //   - cloud-hypervisor: disable-live-migration false, with each host's
 //     migration certificate from its cell's CA (CellPKI, cellSecrets). The CAs of
 //     all cells, which the two ends check each other with, come from central
-//     through the cell's broker. It then advertises live migration, durable
+//     through the cell's agent. It then advertises live migration, durable
 //     cancellation and paused receive;
 //   - ceph: --experimental-volume-writer-handoff;
 //   - core and evpn have no switch of their own: the VolumeClass and the

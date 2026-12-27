@@ -94,7 +94,7 @@ const (
 const CentralServer = "https://" + CentralAlias + ":" + CentralPort
 
 // Cell is one cell of the suite: its ComputeCell Name in central, the
-// Namespace that holds its control plane (cell-apiserver, etcd, broker,
+// Namespace that holds its control plane (cell-apiserver, etcd, cell agent,
 // cell scheduler, cell controller manager), its computelets and its cloud-hypervisor release, its Hosts (kind
 // workers, labelled CellLabel=Name in kind/e2e.yaml), and the NodePort of
 // its cell-apiserver (cell.service.nodePort: one per cell, the cluster's

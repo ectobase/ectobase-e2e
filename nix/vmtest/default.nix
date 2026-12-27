@@ -142,8 +142,8 @@ let
 
         etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
         cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
-        # The Kubernetes that the broker keeps the cell's certificate in is central's here.
-        broker = pod "cell-ectobase-broker-broker" { sa = "ectobase-broker"; mounts = inCell "broker"; };
+        # The Kubernetes that the cell agent keeps the cell's certificate in is central's here.
+        cell-agent = pod "cell-ectobase-cell-agent-cell-agent" { sa = "ectobase-cell-agent"; mounts = inCell "cell-agent"; };
         cell-scheduler = pod "cell-ectobase-cell-scheduler-cell-scheduler" { mounts = inCell "scheduler"; };
         cell-controllers = pod "cell-ectobase-cell-controller-manager-cell-controller-manager" { mounts = inCell "controller-manager"; };
       };

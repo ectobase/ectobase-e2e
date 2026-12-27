@@ -32,7 +32,7 @@ import (
 // Leases fresh (cellProcessesNotReady), both providers serve the cell (waitServing),
 // and central's ComputeCell reports room for the class. Last, every pod of the suite's namespaces is Ready
 // and none restarts for stableFor, and every Host stays Ready: the cell
-// releases are not awaited, and their computelets and brokers crash-loop
+// releases are not awaited, and their computelets and cell agents crash-loop
 // until the cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 	for _, g := range []string{"compute", "storage", "networking", "runtime"} {
@@ -78,7 +78,7 @@ func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
 func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 	// The cell-apiserver is ready once its authenticated /readyz answers
 	// (its revocation watch synced and keeping up, spec §3.5); the
-	// computelets and the broker crash until it is.
+	// computelets and the cell agent crash until it is.
 	start := time.Now()
 	if err := Wait(ctx, 5*time.Minute, 3*time.Second, c.Name+" cell-apiserver /readyz", func(ctx context.Context) (bool, error) {
 		_, err := e.CellKubectl(ctx, c, "get", "--raw", "/readyz")
@@ -108,7 +108,7 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 		return err
 	}
 	log.Printf("ready: %s's hosts have every plugin, and every provider reports them Ready (after %s)", c.Name, time.Since(start).Round(time.Second))
-	// The cell: registered by its broker, its heartbeat renewed, its
+	// The cell: registered by its agent, its heartbeat renewed, its
 	// health reported, and schedulable; central places nothing on it
 	// before.
 	start = time.Now()
@@ -137,7 +137,7 @@ func (e *Env) waitCellReady(ctx context.Context, c *Cell) error {
 	}); err != nil {
 		return err
 	}
-	log.Printf("ready: %s's broker, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", c.Name, time.Since(start).Round(time.Second))
+	log.Printf("ready: %s's agent, cell scheduler and cell controller manager elected, both progress Leases fresh (after %s)", c.Name, time.Since(start).Round(time.Second))
 	var room int64
 	if err := Wait(ctx, 5*time.Minute, 5*time.Second, fmt.Sprintf("the ComputeCell %s to offer %s", c.Name, MachineClass), func(ctx context.Context) (bool, error) {
 		var cc ComputeCell

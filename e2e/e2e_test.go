@@ -116,9 +116,9 @@ func testEnvironment(t *testing.T) {
 // namespace's egress policy (harness.CellEgressPolicy): its own
 // cell-apiserver and central's external endpoint answer;
 // kubernetes.default.svc, the control plane's own address and central's
-// in-cluster Service do not. The cell's broker alone reaches the hosting
+// in-cluster Service do not. The cell's agent alone reaches the hosting
 // kube-apiserver, where it keeps the cell's certificate for central
-// (harness.BrokerEgressPolicy), and no other pod of a cell's control plane
+// (harness.CellAgentEgressPolicy), and no other pod of a cell's control plane
 // carries a ServiceAccount token.
 func cellEgress(t *testing.T) {
 	t.Helper()
@@ -134,7 +134,7 @@ func cellEgress(t *testing.T) {
 			t.Fatalf("%s's namespace %s has no ectobase pods", c.Name, c.Namespace)
 		}
 		for _, p := range pods.Items {
-			if p.Metadata.Labels["app.kubernetes.io/component"] == "broker" {
+			if p.Metadata.Labels["app.kubernetes.io/component"] == "cell-agent" {
 				continue
 			}
 			if p.Spec.AutomountServiceAccountToken == nil || *p.Spec.AutomountServiceAccountToken {

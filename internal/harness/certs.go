@@ -23,13 +23,13 @@ import (
 )
 
 // credentialLifetime is how long the cells' certificates stay valid, which Up
-// makes; a broker renews its certificate for central itself. A kept environment
+// makes; a cell agent renews its certificate for central itself. A kept environment
 // (E2E_KEEP=1, make e2e-up) works that long.
 const credentialLifetime = 7 * 24 * time.Hour
 
 // The cell identities (cell-apiserver spec §4.1, cell-controllers spec
 // §5.2): user = CN, groups = O. The three controller identities are each
-// CN = O (core policy.GroupCellBroker, GroupCellScheduler,
+// CN = O (core policy.GroupCellAgent, GroupCellScheduler,
 // GroupCellControllerManager); the shared ectobase:cell-controllers of
 // before is refused.
 const (
@@ -37,7 +37,7 @@ const (
 	groupHypervisors           = "ectobase:hypervisors"
 	volumePluginPrefix         = "system:volumeplugin:"
 	groupVolumePlugins         = "ectobase:volume-plugins"
-	groupCellBroker            = "ectobase:cell-broker"
+	groupCellAgent             = "ectobase:cell-agent"
 	groupCellScheduler         = "ectobase:cell-scheduler"
 	groupCellControllerManager = "ectobase:cell-controller-manager"
 	groupCellProviders         = "ectobase:cell-providers"
@@ -124,7 +124,7 @@ func (p *pki) issue(name, cn, group string, addrs []string, usages ...x509.ExtKe
 
 // CellPKI issues one cell's certificates (cell-apiserver spec §5): a CA of
 // its own (ca.crt), the cell-apiserver's serving certificate for ips
-// (serving.crt/.key), the three controller processes' (broker.*, scheduler.*,
+// (serving.crt/.key), the three controller processes' (cell-agent.*, scheduler.*,
 // controller-manager.*), a cell admin's (admin.*), and three certificates per
 // host. hypervisor-<host>.* is the host's own: hosts maps
 // each host to its storage addresses, which it names as IP SANs, the only
@@ -151,7 +151,7 @@ func CellPKI(hosts map[string][]string, ips []string, now time.Time) (map[string
 		p.issue("serving", "ectobase-cell-apiserver", "", ips, x509.ExtKeyUsageServerAuth),
 		p.issue("admin", cellAdminUser, groupCellAdmins, nil, x509.ExtKeyUsageClientAuth),
 	}
-	for name, group := range map[string]string{"broker": groupCellBroker, "scheduler": groupCellScheduler, "controller-manager": groupCellControllerManager} {
+	for name, group := range map[string]string{"cell-agent": groupCellAgent, "scheduler": groupCellScheduler, "controller-manager": groupCellControllerManager} {
 		errs = append(errs, p.issue(name, group, group, nil, x509.ExtKeyUsageClientAuth))
 	}
 	for h, addrs := range hosts {
