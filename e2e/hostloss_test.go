@@ -151,52 +151,20 @@ func obligationsLeft(t *testing.T, att string) []harness.FenceObligation {
 	return left
 }
 
-// partition cuts node off its cell's API and nothing else: iptables in
-// the node's network namespace drops what goes to its cell-apiserver's
-// endpoint (the NodePort of cell.server on the infra node) and what comes
-// back from it. The infra node also runs central, the evpn reflector and
-// the other cell's cell-apiserver, and the control plane the node's
-// kubelet talks to: all of them stay reachable (partitionCutsOnlyTheCell).
-// Its computelet can neither heartbeat nor read; its VMs, krbd and VXLAN
-// traffic and its BGP session go on. heal undoes it; it also runs when
-// the test ends. The rules are tagged with harness.SuiteRuleTag, so that
-// Down deletes them when the process dies before heal.
+// partition cuts node off its cell's API and nothing else (harness.PartitionHost, and
+// partitionCutsOnlyTheCell). heal undoes it; it also runs when the test ends.
 func partition(t *testing.T, node string) (heal func()) {
 	t.Helper()
-	rules := partitionRules(env.NodeIPs[harness.InfraNode], cellOf(t, node).NodePort)
-	iptables := func(op string, r []string) error {
-		args := append(append([]string{"exec", node, "iptables", op}, r...),
-			"-m", "comment", "--comment", harness.SuiteRuleTag+"-partition", "-j", "DROP")
-		_, err := harness.Run(ctx, "docker", args...)
-		return err
-	}
-	var inserted [][]string
-	heal = func() {
-		for _, r := range inserted {
-			if err := iptables("-D", r); err != nil {
-				t.Errorf("healing the partition of %s: %v", node, err)
-			}
+	heal = sync.OnceFunc(func() {
+		if err := harness.HealHost(context.WithoutCancel(ctx), node); err != nil {
+			t.Errorf("healing the partition of %s: %v", node, err)
 		}
-		inserted = nil
-	}
+	})
 	t.Cleanup(heal)
-	for _, r := range rules {
-		if err := iptables("-I", r); err != nil {
-			t.Fatal(err)
-		}
-		inserted = append(inserted, r)
+	if err := env.PartitionHost(ctx, node); err != nil {
+		t.Fatal(err)
 	}
 	return heal
-}
-
-// partitionRules are the chain and match of each rule that cuts a host
-// off the cell-apiserver at ip:port: TCP to it, and TCP from it.
-func partitionRules(ip string, port int) [][]string {
-	p := strconv.Itoa(port)
-	return [][]string{
-		{"OUTPUT", "-d", ip, "-p", "tcp", "--dport", p},
-		{"INPUT", "-s", ip, "-p", "tcp", "--sport", p},
-	}
 }
 
 // curlTimeout is curl's exit status when --max-time passed: nothing

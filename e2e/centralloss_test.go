@@ -37,10 +37,6 @@ const (
 	// frozenMargin is the time past central's Frozen window (see
 	// testCentralLoss) before the scenario checks that no cell is Lost.
 	frozenMargin = 20 * time.Second
-	// centralAPI and centralControllers are central's ectobase API and its
-	// controllers.
-	centralAPI         = "deployment/ectobase-apiserver"
-	centralControllers = "deployment/ectobase-controller-manager"
 	// brokerPods and computeletPods select cell-a's broker and computelet pods.
 	brokerPods     = harness.BrokerPods
 	computeletPods = "app.kubernetes.io/instance=ectobase,app.kubernetes.io/component=computelet"
@@ -268,9 +264,9 @@ func testCentralLoss(t *testing.T) {
 	if err := harness.RestartCentralEndpoint(ctx, env); err != nil {
 		t.Fatalf("restarting central's endpoint: %v", err)
 	}
-	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1")
+	kubectl(t, append([]string{"-n", harness.SystemNamespace, "scale", "--replicas=1"}, harness.CentralDeployments...)...)
 	restored = true
-	for _, d := range []string{centralAPI, centralControllers} {
+	for _, d := range harness.CentralDeployments {
 		kubectl(t, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m")
 	}
 	// The controller manager runs again from here at the latest: its
@@ -337,45 +333,22 @@ func testCentralLoss(t *testing.T) {
 	powerCycle(t, vmB, hostB)
 }
 
-// stopCentral takes the ectobase central away: its external endpoint, the cells' only way
-// to it, its ectobase apiserver and its controllers. The Kubernetes cluster under it, where
-// evpn's controller keeps its state, stays up.
+// stopCentral takes the ectobase central away (harness.StopCentral).
 func stopCentral(t *testing.T) {
 	t.Helper()
-	if err := harness.StopCentralEndpoint(ctx); err != nil {
-		t.Fatalf("stopping central's endpoint: %v", err)
+	if err := env.StopCentral(ctx); err != nil {
+		t.Fatal(err)
 	}
-	kubectl(t, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=0")
-	eventually(t, 3*time.Minute, "central's ectobase API to be down", func() (bool, string, error) {
-		_, err := env.Kubectl(ctx, "-n", ns, "get", harness.ResMachine, "-o", "name")
-		return err != nil, fmt.Sprint(err), nil
-	})
 	t.Logf("central is down: its endpoint stopped, its ectobase API and controllers scaled to 0")
 }
 
-// restoreCentral starts central's kube-apiserver and its endpoint when they are
-// stopped, scales central's ectobase API and controllers back up and waits for
-// them, under a context of its own: it runs as a cleanup, also after the
-// suite's context ended. It never stops the test.
+// restoreCentral brings all of central back (harness.StartCentral), under a context of its
+// own: it runs as a cleanup, also after the suite's context ended. It never stops the test.
 func restoreCentral(t *testing.T) {
 	c, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	if err := harness.StartCentralKubeAPI(c, env); err != nil {
-		t.Errorf("starting central's kube-apiserver: %v", err)
-	}
-	if !harness.CentralEndpointRunning(c) {
-		if err := harness.RestartCentralEndpoint(c, env); err != nil {
-			t.Errorf("restarting central's endpoint: %v", err)
-		}
-	}
-	if _, err := env.Kubectl(c, "-n", harness.SystemNamespace, "scale", centralAPI, centralControllers, "--replicas=1"); err != nil {
-		t.Errorf("scaling central's ectobase API back up: %v", err)
-		return
-	}
-	for _, d := range []string{centralAPI, centralControllers} {
-		if _, err := env.Kubectl(c, "-n", harness.SystemNamespace, "rollout", "status", d, "--timeout=5m"); err != nil {
-			t.Errorf("waiting for %s after the outage: %v", d, err)
-		}
+	if err := env.StartCentral(c); err != nil {
+		t.Errorf("bringing central back: %v", err)
 	}
 }
 

@@ -168,18 +168,8 @@ func suiteRuleDeletes(out string) [][]string {
 func removeSuiteRules(ctx context.Context) error {
 	var errs []error
 	for _, node := range AllHosts() {
-		if !containerRunning(ctx, node) {
-			continue
-		}
-		out, err := Run(ctx, "docker", "exec", node, "iptables", "-S")
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, d := range suiteRuleDeletes(out) {
-			if _, err := Run(ctx, "docker", append([]string{"exec", node, "iptables"}, d...)...); err != nil {
-				errs = append(errs, err)
-			}
+		if containerRunning(ctx, node) {
+			errs = append(errs, HealHost(ctx, node))
 		}
 	}
 	return errors.Join(errs...)

@@ -6,12 +6,115 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// partitionRules are the chain and match of each rule that cuts a host
+// off the cell-apiserver at ip:port: TCP to it, and TCP from it.
+func partitionRules(ip string, port int) [][]string {
+	p := strconv.Itoa(port)
+	return [][]string{
+		{"OUTPUT", "-d", ip, "-p", "tcp", "--dport", p},
+		{"INPUT", "-s", ip, "-p", "tcp", "--sport", p},
+	}
+}
+
+// PartitionHost cuts host off its cell's API and nothing else: iptables in
+// the node's network namespace drops what goes to its cell-apiserver's
+// endpoint (the NodePort of cell.server on the infra node) and what comes
+// back from it. The infra node also runs central, the evpn reflector and
+// the other cell's cell-apiserver, and the control plane the node's
+// kubelet talks to: all of them stay reachable. Its computelet can neither
+// heartbeat nor read; its VMs, krbd and VXLAN traffic and its BGP session go on.
+// HealHost undoes it, and so does Down.
+func (e *Env) PartitionHost(ctx context.Context, host string) error {
+	c := CellOf(host)
+	if c == nil {
+		return fmt.Errorf("%q is no cell's host", host)
+	}
+	if err := HealHost(ctx, host); err != nil { // no rule twice
+		return err
+	}
+	for _, r := range partitionRules(e.NodeIPs[InfraNode], c.NodePort) {
+		if _, err := Run(ctx, "docker", slices.Concat([]string{"exec", host, "iptables", "-I"}, r,
+			[]string{"-m", "comment", "--comment", SuiteRuleTag + "-partition", "-j", "DROP"})...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HealHost deletes the suite's iptables rules on host, PartitionHost's.
+func HealHost(ctx context.Context, host string) error {
+	out, err := Run(ctx, "docker", "exec", host, "iptables", "-S")
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range suiteRuleDeletes(out) {
+		if _, err := Run(ctx, "docker", append([]string{"exec", host, "iptables"}, d...)...); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// CentralDeployments are central's ectobase API and its controllers.
+var CentralDeployments = []string{"deployment/ectobase-apiserver", "deployment/ectobase-controller-manager"}
+
+// StopCentral takes the ectobase central away: its external endpoint, the cells' only way
+// to it, its ectobase apiserver and its controllers. The Kubernetes cluster under it, where
+// evpn's controller keeps its state, stays up. It returns once the API is gone.
+func (e *Env) StopCentral(ctx context.Context) error {
+	if CentralEndpointRunning(ctx) {
+		if err := StopCentralEndpoint(ctx); err != nil {
+			return fmt.Errorf("stopping central's endpoint: %w", err)
+		}
+	}
+	if err := e.scaleCentral(ctx, 0); err != nil {
+		return err
+	}
+	return Wait(ctx, 3*time.Minute, 3*time.Second, "central's ectobase API to be down", func(ctx context.Context) (bool, error) {
+		_, err := e.Kubectl(ctx, "-n", TenantNamespace, "get", ResMachine, "-o", "name")
+		return err != nil && ctx.Err() == nil, nil
+	})
+}
+
+// StartCentral starts central's kube-apiserver and its endpoint if they are stopped, scales
+// its ectobase API and controllers back up, and waits for them.
+func (e *Env) StartCentral(ctx context.Context) error {
+	if err := StartCentralKubeAPI(ctx, e); err != nil {
+		return fmt.Errorf("starting central's kube-apiserver: %w", err)
+	}
+	if !CentralEndpointRunning(ctx) {
+		if err := RestartCentralEndpoint(ctx, e); err != nil {
+			return fmt.Errorf("restarting central's endpoint: %w", err)
+		}
+	}
+	if err := e.scaleCentral(ctx, 1); err != nil {
+		return err
+	}
+	for _, d := range CentralDeployments {
+		if _, err := e.Kubectl(ctx, "-n", SystemNamespace, "rollout", "status", d, "--timeout=5m"); err != nil {
+			return err
+		}
+	}
+	return Wait(ctx, 5*time.Minute, 3*time.Second, "central's ectobase API", func(ctx context.Context) (bool, error) {
+		_, err := e.Kubectl(ctx, "-n", TenantNamespace, "get", ResMachine, "-o", "name")
+		return err == nil, err
+	})
+}
+
+func (e *Env) scaleCentral(ctx context.Context, n int) error {
+	_, err := e.Kubectl(ctx, slices.Concat([]string{"-n", SystemNamespace, "scale"}, CentralDeployments, []string{"--replicas=" + strconv.Itoa(n)})...)
+	return err
+}
 
 // CephCutPolicy is the NetworkPolicy that cuts the Ceph volumeprovider off
 // the Ceph cluster (CutVolumeProvider).
