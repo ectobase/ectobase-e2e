@@ -5,16 +5,16 @@ starts a small ectobase on your own computer and takes you through it: the first
 a VM while it runs, maintenance, failures, and where to look when something waits. You need to
 know Kubernetes. You need to know nothing about ectobase.
 
-All six parts together take about an hour and a half, and most of that is waiting. After part 1 you can do
-them in any order: each part begins without any VM, and removes what it made.
+All six parts together take about an hour, and half of that is waiting. After part 1 you can do them in
+any order: each part begins without any VM, and removes what it made.
 
 | Part | You do | It takes about |
 |---|---|---|
-| [1](#part-1-first-steps) | start it, look around, first VM, console, power | 30 min, more the first time |
+| [1](#part-1-first-steps) | start it, look around, first VM, console, power | 20 min, more the first time |
 | [2](#part-2-disks) | keep, add, grow and lose a disk | 10 min |
 | [3](#part-3-moving-a-vm) | move a VM inside a cell and to another one, off and running | 5 min |
 | [4](#part-4-maintenance) | empty a host, take it away, empty a cell | 10 min |
-| [5](#part-5-failures) | lose a host, central and a cell | 25 min |
+| [5](#part-5-failures) | lose a host, central and a cell | 15 min |
 | [6](#part-6-looking-inside) | see what is stored where, and why a VM waits | 5 min |
 
 ## What you need
@@ -286,11 +286,11 @@ kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-",
 ```
 
 ```sh
-kubectl get machineinstances -l runtime.ectobase.dev/machine=web -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].reason}{"\n"}{end}'
+kubectl wait machineinstance -l runtime.ectobase.dev/machine=web --for=jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'=VolumeNotPlugged --timeout=1m
 ```
 
 ```text
-VolumeNotPlugged
+… condition met
 ```
 
 The host has the disk, but a VM that runs does not get a new one: it needs to be switched off and on.
@@ -304,7 +304,7 @@ cycle() {
   kubectl wait "machine/$1" --for=jsonpath='{.status.state}'=Running --timeout=3m
 }
 cycle web
-demo console web -- 'echo "my data" >/dev/vdb; sync; head -n 1 /dev/vdb'
+demo console web -- 'echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
 ```
 
 ```text
@@ -312,7 +312,8 @@ demo console web -- 'echo "my data" >/dev/vdb; sync; head -n 1 /dev/vdb'
 my data
 ```
 
-The second disk is `/dev/vdb`.
+The second disk is `/dev/vdc`. `/dev/vdb` is a small read-only disk with the configuration of the VM, which
+every VM gets.
 
 ### Grow it
 
@@ -348,7 +349,7 @@ Give it back to the VM, and look at its size in GiB and its content:
 ```sh
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
 cycle web
-demo console web -- 'echo "size: $(($(cat /sys/block/vdb/size) / 2097152)) GiB"; head -n 1 /dev/vdb'
+demo console web -- 'echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
 ```
 
 ```text
@@ -481,7 +482,7 @@ kubectl get machines
 
 ```text
 …
-web moved from ectobase-e2e-worker3 (cell-a) to ectobase-e2e-worker4 (cell-b) in 9 s, epoch 1003 to 2005
+web moved from ectobase-e2e-worker3 (cell-a) to ectobase-e2e-worker4 (cell-b) in 4 s, epoch 1003 to 2005
 …
 NAME   STATE     HOST                   RESPONSIBLE   AGE
 web    Running   ectobase-e2e-worker4   cell-b        3m
@@ -512,7 +513,7 @@ demo move web --to cell-a
 
 ```text
 …
-web moved from ectobase-e2e-worker4 (cell-b) to ectobase-e2e-worker2 (cell-a) in 13 s, epoch 2005 to 3007
+web moved from ectobase-e2e-worker4 (cell-b) to ectobase-e2e-worker2 (cell-a) in 11 s, epoch 2005 to 3007
 …
 it was started again
 ```
@@ -657,11 +658,12 @@ host.runtime.ectobase.dev/ectobase-e2e-worker3 condition met
 To empty a whole cell, tell central:
 
 ```sh
-kubectl patch computecell cell-a --type=merge -p '{"spec":{"lifecycle":"Draining"}}'
+kubectl patch computecell cell-a --type=merge -p '{"spec":{"lifecycle":"Cordoned"}}'
 ```
 
-The cell gets no new VMs. Those that it has stay until you ask for a new place for them. You can do
-that for many Machines at once, for example with a label. The value is any text, and a new value asks again:
+A cell that is `Cordoned` gets no new VMs. Those that it has stay until you ask for a new place for
+them. (To take a cell away for good, it goes on to `Draining` and then `Retired`.) You can ask for
+many Machines at once, for example with a label. The value is any text, and a new value asks again:
 
 ```sh
 kubectl annotate machines --all --overwrite compute.ectobase.dev/reschedule="$(date +%s)"
@@ -718,7 +720,7 @@ ectobase-e2e-worker2 no longer reaches the API of cell-a. Its VMs still run.
 host.runtime.ectobase.dev/ectobase-e2e-worker2 condition met
 ```
 
-That took almost three minutes. Now the cell starts the VM on its other host:
+That took more than two and a half minutes. Now the cell starts the VM on its other host:
 
 ```sh
 kubectl wait machine/web --for=jsonpath='{.status.host}'="$other" --timeout=5m
@@ -1040,6 +1042,9 @@ assignment 1003, runs at 1004, the cell may go up to 2003
 
 cell-b got a new range. Nothing in cell-a can use it.
 
+If the move took a minute, the VM had only just started: a guest that is still booting misses the request to
+shut down, and is switched off after 60 seconds.
+
 ### Fences
 
 ```sh
@@ -1096,7 +1101,7 @@ kubectl get machine second -o jsonpath="$CONDITIONS"
 ```
 
 ```text
-VolumesReady=False VolumeInUse: Volume web-root is held by Machine web
+VolumesReady=False VolumeInUse: volume root: Volume web-root is held by Machine web
 …
 ```
 
