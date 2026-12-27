@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -42,9 +43,14 @@ func (n *Nix) Build(ctx context.Context, attrs ...string) error {
 	return err
 }
 
-// Path builds attr (a single output) and returns its store path.
+// Path builds attr (a single output) and returns its store path. A link in the state
+// directory keeps it from the garbage collector of Nix while the environment is up.
 func (n *Nix) Path(ctx context.Context, attr string) (string, error) {
-	out, err := n.nix(ctx, "build", "--no-link", "--print-out-paths", ".#"+attr)
+	links := filepath.Join(StateDir(n.Repo), "nix")
+	if err := os.MkdirAll(links, 0o755); err != nil {
+		return "", err
+	}
+	out, err := n.nix(ctx, "build", "--out-link", filepath.Join(links, attr), "--print-out-paths", ".#"+attr)
 	return strings.TrimSpace(out), err
 }
 

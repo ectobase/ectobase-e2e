@@ -53,7 +53,7 @@ func TestFindPublished(t *testing.T) {
 
 // TestImageArchive: an image that cannot be pulled after all is built.
 func TestImageArchive(t *testing.T) {
-	bin, dir := t.TempDir(), t.TempDir()
+	bin, repo, dir := t.TempDir(), t.TempDir(), t.TempDir()
 	stored := filepath.Join(bin, "stored.tar")
 	for path, content := range map[string]string{
 		stored: "from Nix",
@@ -74,7 +74,7 @@ func TestImageArchive(t *testing.T) {
 		{PublishedImages + "gone:1234567", "from Nix", false},
 		{"", "from Nix", false},
 	} {
-		archive, temporary, err := imageArchive(t.Context(), &Nix{Repo: dir}, "image-a", c.ref, dir)
+		archive, temporary, err := imageArchive(t.Context(), &Nix{Repo: repo}, "image-a", c.ref, dir)
 		if err != nil {
 			t.Fatalf("%q: %v", c.ref, err)
 		}
