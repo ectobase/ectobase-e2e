@@ -45,8 +45,9 @@ alone, inside `nix develop`, with `make e2e-preflight`. It does not check the me
 
 ### The first time { #the-first-time }
 
-The first start builds every image from source: ectobase itself, its providers and the parts of the environment. How
-long that takes depends on your computer and your connection. Later starts take the images from `/nix/store`.
+The first start builds the parts of the environment, and pulls the images of ectobase and its providers, about 700 MB. It builds
+those that are [not published](../tests/run.md#images) from source, which can take long. Later starts take what was built from
+`/nix/store`.
 
 ## Five words
 

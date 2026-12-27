@@ -28,7 +28,7 @@ var NetworkImages = []Image{
 // drops a workload's traffic until it has programmed the workload's
 // policy. The manifest's CRDs are too large for a client-side apply.
 func InstallNetwork(ctx context.Context, e *Env, n *Nix) error {
-	if err := loadImages(ctx, n, NetworkImages); err != nil {
+	if err := loadImages(ctx, n, NetworkImages, nil); err != nil {
 		return err
 	}
 	manifest, err := n.Path(ctx, NetworkManifest)

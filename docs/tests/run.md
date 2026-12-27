@@ -21,7 +21,7 @@ built it takes about 45 minutes on a laptop with 16 threads. It ends with `ok` a
 
 ## Test a change of core or of a provider { #your-own-core }
 
-The tests build what `flake.lock` pins. Give the directory of a checkout to build that instead:
+The tests run what `flake.lock` pins. Give the directory of a checkout to build that instead:
 
 ```sh
 make e2e CORE_DIR=../ectobase
@@ -37,6 +37,24 @@ make e2e CORE_DIR=../ectobase
 
 `LOCAL=1` takes all five from the directories beside this one, `../ectobase` and `../ectobase-provider-*`. A linked worktree
 works too. Changes that are not committed count, but **files that git does not know are left out**: `git add` them.
+
+## Which images are built { #images }
+
+Core and the providers publish the images of their `main` at `ghcr.io/ectobase`, with the commit as the tag. The start pulls an image
+if exactly its commit is there, whether it is the pin or that of your checkout. All others come from Nix, which builds them if it has to:
+
+- a checkout with changes that are not committed, or with a commit that is not on `main`,
+- an image that is in `/nix/store` already,
+- an image that is not published, or that cannot be read or pulled. That never stops the start.
+
+A line for each image from Nix says why. To build all of them:
+
+```sh
+make e2e E2E_BUILD_IMAGES=1
+```
+
+Pulled images are not kept: each start loads about 700 MB again. With `E2E_BUILD_IMAGES=1` once, later starts take them from
+`/nix/store`, until the pins move.
 
 ## While you work on something
 

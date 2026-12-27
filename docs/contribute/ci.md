@@ -40,6 +40,8 @@ gh workflow run ci.yml --repo ectobase/ectobase-e2e -f groups=e2e
 
 `groups` takes several names, such as `e2e guide`, and also `draft`, `ready` and `weekly`.
 
+`-f build-images=true` builds every image of core and the providers. Without it the tests [pull those that are published](../tests/run.md#images).
+
 ## The runner { #the-runner }
 
 A hosted runner has 4 processors, 16 GB of memory and `/dev/kvm`, but not every kernel module is loaded, and the disk may be short. `hack/ci-runner.sh` makes it ready:

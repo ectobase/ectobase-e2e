@@ -22,6 +22,7 @@ Give them to make: `make e2e E2E_KEEP=1`.
 | `CORE_DIR`, `CEPH_DIR`, `CH_DIR`, `EVPN_DIR`, `EPHEMERAL_DIR` | a directory with a checkout to build in place of the pinned commit: [Test a change](../tests/run.md#your-own-core) |
 | `LOCAL=1` | all five from the directories beside this one |
 | `E2E_NIX_FLAGS` | more flags for every call of `nix`. The variables above add to it |
+| `E2E_BUILD_IMAGES=1` | builds every image. Otherwise those that core and the providers have published [are pulled](../tests/run.md#images) |
 
 ### The environment and the tests
 

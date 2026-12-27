@@ -122,6 +122,7 @@
             kubectl
             kubernetes-helm
             oras # pushes the guest disk artifact
+            skopeo # pulls the images of core and the providers
             cloud-hypervisor # make guest-smoke
           ];
           # make guest-smoke boots the guest with this firmware.

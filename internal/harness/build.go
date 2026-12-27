@@ -9,26 +9,33 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
-// BuildAll builds, with Nix, every component image, the charts, the guest
-// and the suite's own images, and with Go the static e2e-console; it
-// records the image tags (each input's revision) and the store paths.
+// BuildAll builds, with Nix, the charts, the guest, the suite's own images
+// and the component images that are not published (findPublished; LoadImages
+// pulls the others), and with Go the static e2e-console; it records the
+// image tags (each input's revision) and the store paths.
 func BuildAll(ctx context.Context, e *Env, n *Nix) error {
-	if err := n.Build(ctx, buildAttrs(e.images())...); err != nil {
+	images := slices.Clone(e.images())
+	var attrs []string
+	for _, img := range images {
+		attrs = append(attrs, img.Attr)
+	}
+	found, err := n.Images(ctx, attrs...)
+	if err != nil {
 		return err
 	}
-	for _, img := range e.images() {
-		if e.Tags[img.Repo] != "" {
-			continue
-		}
-		tag, err := n.Eval(ctx, img.Attr+".imageTag")
-		if err != nil {
-			return err
-		}
-		e.Tags[img.Repo] = tag
+	for _, img := range images {
+		ref := found[img.Attr].Ref
+		e.Tags[img.Repo] = ref[strings.LastIndex(ref, ":")+1:]
 	}
-	var err error
+	e.Published = findPublished(ctx, found, lookFor)
+	log.Printf("build: tags %v; %d of %d images are pulled", e.Tags, len(e.Published), len(images))
+	images = slices.DeleteFunc(images, func(img Image) bool { return e.Published[img.Attr] != "" })
+	if err := n.Build(ctx, buildAttrs(images)...); err != nil {
+		return err
+	}
 	if e.Charts, err = n.Path(ctx, "charts"); err != nil {
 		return err
 	}
@@ -41,7 +48,6 @@ func BuildAll(ctx context.Context, e *Env, n *Nix) error {
 	if _, err := (Cmd{Name: "go", Args: []string{"build", "-trimpath", "-ldflags=-s -w", "-o", e.ConsoleBin(), "./cmd/e2e-console"}, Dir: e.Repo, Env: []string{"CGO_ENABLED=0"}}).Run(ctx); err != nil {
 		return err
 	}
-	log.Printf("build: tags %v", e.Tags)
 	return e.Save()
 }
 

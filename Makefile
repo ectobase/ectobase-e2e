@@ -26,6 +26,12 @@ E2E_NIX_FLAGS += $(call override_dir,CORE_DIR,ectobase) $(call override_dir,CEPH
 	$(call override_dir,EPHEMERAL_DIR,provider-local-ephemeral)
 export E2E_NIX_FLAGS
 
+# Core and the providers publish the images of each commit of their main at
+# ghcr.io/ectobase. The harness pulls those of exactly the pinned or overridden
+# commit, and builds the others. E2E_BUILD_IMAGES=1 builds all of them.
+E2E_BUILD_IMAGES ?= 0
+export E2E_BUILD_IMAGES
+
 # e2e-env is built into bin/ and exec'd, not go run: go run does not pass
 # a signal on, so a SIGTERM to make would leave e2e-env running, holding
 # the lock, without its Down.

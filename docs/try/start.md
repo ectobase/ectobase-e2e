@@ -29,7 +29,7 @@ make demo-up
 Next: . hack/demo-env.sh, then https://e2e.ectobase.dev/try/first-vm/
 ```
 
-This takes about 10 minutes. The first time it takes much longer, as it also builds every image. It
+This takes about 10 minutes, and [longer the first time](index.md#the-first-time). It
 made the cluster, a small Ceph, a registry with an image for VMs, central and two cells. It also
 turned **live migration** on, which moves a VM while it runs. That is experimental, and off in a
 normal installation.

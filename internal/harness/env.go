@@ -24,6 +24,9 @@ type Env struct {
 	// Tags are the image tags per repository: ectobase, ceph, ch, evpn
 	// and local-ephemeral (each input's revision), and e2e (this repository's).
 	Tags map[string]string `json:"tags,omitempty"`
+	// Published are the references of the images that LoadImages pulls, by flake output; the
+	// others come from Nix.
+	Published map[string]string `json:"published,omitempty"`
 	// Charts holds the charts (flake output charts): ectobase, ceph,
 	// ch, evpn and local-ephemeral.
 	Charts string `json:"charts,omitempty"`

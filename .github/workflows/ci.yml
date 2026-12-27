@@ -38,6 +38,10 @@ on:
         description: Groups of hack/ci.sh, such as "e2e" or "e2e guide", or draft, ready or weekly
         type: string
         default: ready
+      build-images:
+        description: Build every image, and pull none from ghcr.io
+        type: boolean
+        default: false
 
 # A newer run of a pull request cancels the older one. On main every commit's run finishes.
 concurrency:
@@ -122,6 +126,7 @@ jobs:
           GROUP: ${{ matrix.name }}
           # Where the end-to-end tests write theirs.
           CI_LOGS: ${{ github.workspace }}/artifacts
+          E2E_BUILD_IMAGES: ${{ inputs.build-images && 1 || 0 }}
         run: hack/ci.sh run "$GROUP"
       - name: Say what passed only when run again
         if: always()

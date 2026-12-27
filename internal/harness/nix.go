@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 )
@@ -52,4 +53,23 @@ func (n *Nix) Path(ctx context.Context, attr string) (string, error) {
 func (n *Nix) Eval(ctx context.Context, attr string) (string, error) {
 	out, err := n.nix(ctx, "eval", "--raw", ".#"+attr)
 	return strings.TrimSpace(out), err
+}
+
+// NixImage is an image output that need not be built.
+type NixImage struct {
+	// Ref is the image's reference, name:tag.
+	Ref string `json:"ref"`
+	// Path is the store path of its archive, which exists once it was built.
+	Path string `json:"path"`
+}
+
+// Images evaluates the image outputs attrs, without a build.
+func (n *Nix) Images(ctx context.Context, attrs ...string) (map[string]NixImage, error) {
+	out, err := n.nix(ctx, "eval", "--json", ".#packages.x86_64-linux", "--apply",
+		`p: builtins.mapAttrs (_: i: { ref = "${i.imageName}:${i.imageTag}"; path = i.outPath; }) { inherit (p) `+strings.Join(attrs, " ")+`; }`)
+	if err != nil {
+		return nil, err
+	}
+	images := map[string]NixImage{}
+	return images, json.Unmarshal([]byte(out), &images)
 }

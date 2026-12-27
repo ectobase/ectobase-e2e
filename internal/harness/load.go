@@ -26,33 +26,31 @@ const (
 )
 
 // LoadImages loads every component image into the nodes that run it with
-// kind load image-archive, from its Nix-built archive (decompressed into
-// a temporary file when gzipped). The images never enter Docker: nothing
-// to remove afterwards, no second copy in /var/lib/docker.
+// kind load image-archive, from the archive that it pulls (Env.Published) or
+// that Nix built (decompressed into a temporary file when gzipped). The
+// images never enter Docker: nothing to remove afterwards, no second copy in
+// /var/lib/docker.
 func LoadImages(ctx context.Context, e *Env, n *Nix) error {
-	return loadImages(ctx, n, e.images())
+	return loadImages(ctx, n, e.images(), e.Published)
 }
 
-// loadImages loads images into the nodes that run them (LoadImages).
-func loadImages(ctx context.Context, n *Nix, images []Image) error {
+// loadImages loads images into the nodes that run them (LoadImages). published
+// has the references of those to pull.
+func loadImages(ctx context.Context, n *Nix, images []Image, published map[string]string) error {
 	tmp, err := os.MkdirTemp(imagesTempParent, imagesTempPrefix)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	for _, img := range images {
-		p, err := n.Path(ctx, img.Attr)
-		if err != nil {
-			return err
-		}
-		archive, err := plainArchive(p, tmp)
+		archive, temporary, err := imageArchive(ctx, n, img.Attr, published[img.Attr], tmp)
 		if err != nil {
 			return err
 		}
 		if _, err := Run(ctx, "kind", "load", "image-archive", archive, "--name", Cluster, "--nodes", strings.Join(img.Targets(), ",")); err != nil {
 			return err
 		}
-		if archive != p {
+		if temporary {
 			if err := os.Remove(archive); err != nil {
 				return err
 			}
@@ -60,6 +58,25 @@ func loadImages(ctx context.Context, n *Nix, images []Image) error {
 		log.Printf("images: %s loaded", img.Attr)
 	}
 	return nil
+}
+
+// imageArchive returns an archive of the image attr that kind can load, and
+// whether it is a temporary one in dir. It pulls the published image ref, and
+// takes Nix's if ref is empty or cannot be pulled.
+func imageArchive(ctx context.Context, n *Nix, attr, ref, dir string) (archive string, temporary bool, err error) {
+	if ref != "" {
+		archive, err := pull(ctx, ref, dir)
+		if err == nil || ctx.Err() != nil {
+			return archive, true, err
+		}
+		log.Printf("images: %s from Nix: %s", ref, reason(err))
+	}
+	p, err := n.Path(ctx, attr)
+	if err != nil {
+		return "", false, err
+	}
+	archive, err = plainArchive(p, dir)
+	return archive, archive != p, err
 }
 
 // plainArchive returns path when it is not gzipped, or an uncompressed
