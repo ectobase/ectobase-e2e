@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -25,11 +26,14 @@ import (
 //     devices, iptables (the partition).
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's
 //     and central's external endpoint's logs; the host's krbd mappings.
+//
+// No file has a credential (withoutCredentials), as CI publishes them.
 func CollectLogs(ctx context.Context, e *Env, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	save := func(name, out string, err error) {
+		out = withoutCredentials(out)
 		if err != nil {
 			out += "\nERROR: " + err.Error() + "\n"
 		}
@@ -128,6 +132,22 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 	ms, err := ListRBDMappings("/sys")
 	save("host-rbd.txt", fmt.Sprintf("%+v\n", ms), err)
 	return nil
+}
+
+// credentials are the forms in which the collected output has one: a cephx key wherever it
+// stands (ceph auth ls), and the credential of a grant, the same key in base64.
+var credentials = []*regexp.Regexp{
+	regexp.MustCompile(`(\bkey(?:: | = |=))[A-Za-z0-9+/]{30,}={0,2}`),
+	regexp.MustCompile(`("?\bcredential"?: ?)"?[A-Za-z0-9+/=]+"?`),
+	regexp.MustCompile(`()\bAQ[A-Za-z0-9+/]{30,}={0,2}`),
+}
+
+// withoutCredentials is out with "(removed)" in place of every credential.
+func withoutCredentials(out string) string {
+	for _, re := range credentials {
+		out = re.ReplaceAllString(out, "${1}(removed)")
+	}
+	return out
 }
 
 func errText(err error) string {
