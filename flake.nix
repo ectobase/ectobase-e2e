@@ -4,8 +4,8 @@
   description = "ectobase end-to-end suite";
 
   inputs = {
-    # The suite's own tools; the same nixpkgs the repositories pin.
-    nixpkgs.url = "github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c";
+    # The suite's own tools: Go, the linters, kind. The workflow update-flake moves it.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     # The repositories, pinned by flake.lock (make bump-inputs moves
     # them to their main branches). Each builds with its own nixpkgs, as
