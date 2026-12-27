@@ -1,8 +1,0 @@
-usage:
-  demo console NAME                     the serial console of a VM, until ctrl-]
-  demo console NAME [--epoch N] -- CMD  one command on it
-  demo move NAME --to CELL [--live]     move a VM, within its cell or to another one
-  demo break host NAME                  cut a host off its cell
-  demo break cell NAME                  cut a cell off central
-  demo break central                    stop central
-  demo repair host|cell|central [NAME]  undo that

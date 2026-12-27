@@ -25,7 +25,7 @@ make guest-smoke       # boots the guest of the tests. Needs /dev/kvm
 | You changed | Run |
 |---|---|
 | a scenario, or `internal/harness` | the scenario against a kept environment, then `make e2e`: [Add or change a test](../tests/add.md) |
-| a page under Try it, `examples/` or `cmd/demo` | `make test`, then `make demo-test` |
+| a page under Try it, `examples/` or `cmd/ectoctl-demo` | `make test`, then `make demo-test` |
 | another page | `nix run .#docs-serve` to see it, and `nix build .#docs` to check the links |
 | a target of make, the help of a command, or `go.mod` | `make generated` |
 | `nix/vmtest` | `make test-vm`, `make test-vm-ephemeral` |

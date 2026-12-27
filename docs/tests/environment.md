@@ -6,17 +6,18 @@ description: "The APIs, a VM of your own, its console and a lost cell, in an env
 # Work in a kept environment
 
 `make e2e-up` and `make e2e E2E_KEEP=1` leave an environment that you can use by hand. `make demo-up` does the same with live migration and the disks on
-the hosts on. In each of them this connects the terminal, and gives you the contexts `central`, `cell-a` and `cell-b`:
+the hosts on, and adds the contexts `ectobase-demo` (central), `ectobase-demo-cell-a` and `ectobase-demo-cell-b` to your kubeconfig. For the others
+this does the same. `make e2e-down` removes the contexts again:
 
 ```sh
-. hack/demo-env.sh
+bin/e2e-env contexts
 ```
 
-The programs `demo` and `e2e-env` are in `bin/`. `make demo-up` builds `demo`. After `make e2e-up`, build it with `go build -o bin/demo ./cmd/demo`.
+`ectoctl` and its extension `ectoctl demo` are in the shell of `nix develop`.
 
 ## The files behind it
 
-Everything is in the directory `.e2e/`. Without the script:
+Everything is in the directory `.e2e/`. Without the contexts:
 
 ```sh
 export KUBECONFIG=$PWD/.e2e/ectobase-e2e.kubeconfig    # the cluster: central, and every cell's pods
@@ -99,7 +100,7 @@ A host has room for four such VMs. Delete the Machine first, then the Volume and
 
 ## Its console
 
-`demo console demo` connects you. ctrl-] ends it. What it does, one command at a time, is this. The run is in the API of the cell:
+`ectoctl demo console demo` connects you. ctrl-] ends it. What it does, one command at a time, is this. The run is in the API of the cell:
 
 ```sh
 m=machines.compute.ectobase.dev

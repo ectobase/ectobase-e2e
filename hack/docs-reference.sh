@@ -10,9 +10,9 @@ cd "$(dirname "$0")/.."
 bin=$(mktemp -d)
 trap 'rm -r "$bin"' EXIT
 # Not with go run: it also prints what it downloads. A command without arguments prints its usage.
-for name in demo e2e-console; do
+for name in ectoctl-demo e2e-console; do
   go build -o "$bin/$name" "./cmd/$name"
-  { "$bin/$name" --help 2>&1 || true; } | sed "s/^$name: usage:/usage:/" | expand -t 4 > "docs/reference/$name.txt"
+  { "$bin/$name" --help 2>&1 || true; } | sed "s/^[a-z0-9 -]*: usage:/usage:/" | expand -t 4 > "docs/reference/$name.txt"
 done
 {
   echo "| Target | Does |"

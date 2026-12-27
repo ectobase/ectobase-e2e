@@ -47,30 +47,32 @@ E2E_KEEP_ON_FAILURE=1 make demo-up
 
 | You see | Do |
 |---|---|
-| `demo-env: no environment here` | go to the root of the repository, and run `make demo-up` first |
-| `demo: command not found`, or kubectl knows no context `cell-a` | run `. hack/demo-env.sh` in this terminal, inside `nix develop` |
-| a VM does not start or move | `kubectl get machine <name> -o jsonpath="$CONDITIONS"` says what it waits for. [Look inside](inside.md#why-does-it-wait) shows how to read that |
+| `there is no environment` | run `make demo-up` first |
+| `ectoctl: command not found`, or `there is no command "demo"` | enter `nix develop` in this terminal, at the root of the repository |
+| `context "ectobase-demo" does not exist` | `KUBECONFIG` is another one here than where you ran `make demo-up`. `bin/e2e-env contexts` adds the contexts to the one of this terminal |
+| `there is no Machine`, or you see other objects than yours | another context is the current one: `kubectl config use-context ectobase-demo` |
+| a VM does not start or move | `ectoctl status <name>` says what it waits for. [Look inside](inside.md#why-does-it-wait) shows how to read that |
 | a move takes a minute | the VM had only just started: a guest that is still booting misses the request to shut down, and is switched off after 60 seconds |
 | certificates have expired | the environment is older than 7 days. [Remove it](remove.md) and make a new one |
-| you stopped in the middle of a page | delete the VMs with `kubectl delete machines --all`, undo what you broke with `demo repair`, and begin the page again |
+| you stopped in the middle of a page | delete the VMs with `kubectl delete machines --all`, undo what you broke with `ectoctl demo repair`, and begin the page again |
 
 Put everything back that a page changed:
 
 ``` { .sh .not-tested }
-demo repair central
-demo repair cell cell-b
-demo repair host ectobase-e2e-worker2
-demo repair host ectobase-e2e-worker3
+ectoctl demo repair central
+ectoctl demo repair cell cell-b
+ectoctl demo repair host ectobase-e2e-worker2
+ectoctl demo repair host ectobase-e2e-worker3
 kubectl delete machines,volumes,networks --all
 ```
 
 After [Maintenance](maintenance.md) also put the cell and its hosts back into service:
 
 ``` { .sh .not-tested }
-kubectl patch computecell cell-a --type=merge -p '{"spec":{"lifecycle":"Active"}}'
+ectoctl cell activate cell-a --yes
 for h in ectobase-e2e-worker2 ectobase-e2e-worker3; do
   kubectl -n ectobase-cell-a scale deployment "ectobase-computelet-$h" --replicas=1
-  kubectl --context cell-a patch host "$h" --type=merge -p '{"spec":{"drain":false}}'
+  ectoctl --context ectobase-demo-cell-a host undrain "$h" --yes
 done
 ```
 

@@ -25,8 +25,8 @@ containers and loads kernel modules on your computer.**
 
 ```sh
 nix develop
-make demo-up           # an environment to try ectobase in
-. hack/demo-env.sh     # connect this terminal with it
+make demo-up           # an environment to try ectobase in; kubectl and ectoctl get its contexts
+ectoctl cell list      # look at it
 make demo-down         # remove it, and check that nothing is left
 
 make e2e               # or: the end-to-end tests, in an environment of their own

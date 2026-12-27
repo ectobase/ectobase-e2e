@@ -86,6 +86,10 @@ func TestRepeats(t *testing.T) {
 		"kubectl get machines\nkubectl apply -f x":   false,
 		"kubectl --context cell-a delete host get":   false,
 		"kubectl get machines; kubectl delete x get": false,
+		"ectoctl status web":                         true,
+		"ectoctl --context x host list":              true,
+		"ectoctl cell drain list":                    false,
+		"ectoctl start status":                       false,
 	} {
 		if got := (Block{Code: code, Want: "x"}).Repeats(); got != want {
 			t.Errorf("%q: got %v", code, got)
@@ -164,7 +168,7 @@ func TestShellRepeats(t *testing.T) {
 var untested = []string{
 	"git clone https://github.com/ectobase/ectobase-e2e\ncd ectobase-e2e\nnix develop",
 	"make demo-up",
-	"demo console web",
+	"ectoctl demo console web",
 	"make demo-down",
 	"hack/cleanup-host.sh",
 	"docker images 'localhost/ectobase-e2e/*'",

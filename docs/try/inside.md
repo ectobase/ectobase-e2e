@@ -9,7 +9,7 @@ You start without any VM.
 
 ```sh
 kubectl apply -f examples/network.yaml -f examples/web.yaml
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Running --timeout=5m
+ectoctl start web
 ```
 
 ## What is in central, and what in the cell
@@ -24,7 +24,7 @@ web.e1   Assignment   Running   cell-a   ectobase-e2e-worker2   cell-a        40
 ```
 
 ```sh
-kubectl --context cell-a get machineinstances
+kubectl --context ectobase-demo-cell-a get machineinstances
 ```
 
 ```text
@@ -41,7 +41,7 @@ The same goes for disks and networks. In both places there is one object for eac
 the VM may use:
 
 ```sh
-kubectl --context cell-a get volumeattachments.runtime.ectobase.dev,networkattachments.runtime.ectobase.dev
+kubectl --context ectobase-demo-cell-a get volumeattachments.runtime.ectobase.dev,networkattachments.runtime.ectobase.dev
 ```
 
 ```text
@@ -69,7 +69,7 @@ Move it to the other cell, and look again:
 
 ```sh
 kubectl patch machine web --type=merge -p '{"spec":{"cellSelector":null}}'
-demo move web --to cell-b
+ectoctl move web --to cell-b
 kubectl get machine web -o jsonpath='assignment {.status.epoch}, runs at {.status.executionEpoch}, the cell may go up to {.status.delegatedUpToEpoch}{"\n"}'
 ```
 
@@ -95,11 +95,11 @@ No resources found in e2e namespace.
 
 A Fence cuts an old VM off that nobody can ask to stop, as in [Lose a host](lose-a-host.md). A move needs none, as the
 old host says itself that it let go. The Fence of a lost host is in its cell
-(`kubectl --context cell-a get fences`). That of a lost cell is in central.
+(`kubectl --context ectobase-demo-cell-a get fences`). That of a lost cell is in central.
 
 ## Why does it wait?
 
-The conditions of the Machine say it. [examples/nowhere.yaml](https://github.com/ectobase/ectobase-e2e/blob/main/examples/nowhere.yaml) asks for a cell that does not
+The conditions of the Machine say it, and `ectoctl status` puts them into plain words. [examples/nowhere.yaml](https://github.com/ectobase/ectobase-e2e/blob/main/examples/nowhere.yaml) asks for a cell that does not
 exist:
 
 ```sh
@@ -107,12 +107,17 @@ kubectl apply -f examples/nowhere.yaml
 ```
 
 ```sh
-kubectl get machine nowhere -o jsonpath="$CONDITIONS"
+ectoctl status nowhere
 ```
 
 ```text
+nowhere: Pending
 …
-HostScheduled=False Unschedulable: no cell fits, of 2 looked at: 2 excluded by cell selector
+It waits:
+…
+machine nowhere: HostScheduled=False/Unschedulable
+"no cell fits, of 2 looked at: 2 excluded by cell selector"
+What to do: …
 …
 ```
 
@@ -120,12 +125,13 @@ Let it run anywhere, and it starts:
 
 ```sh
 kubectl patch machine nowhere --type=merge -p '{"spec":{"cellSelector":null}}'
-kubectl wait machine/nowhere --for=jsonpath='{.status.state}'=Running --timeout=5m
+ectoctl start nowhere
 ```
 
 ```text
 machine.compute.ectobase.dev/nowhere patched
-machine.compute.ectobase.dev/nowhere condition met
+…
+nowhere runs on host …
 ```
 
 [examples/second.yaml](https://github.com/ectobase/ectobase-e2e/blob/main/examples/second.yaml) wants the disk that `web` has:
@@ -135,11 +141,15 @@ kubectl apply -f examples/second.yaml
 ```
 
 ```sh
-kubectl get machine second -o jsonpath="$CONDITIONS"
+ectoctl status second
 ```
 
 ```text
-VolumesReady=False VolumeInUse: volume root: Volume web-root is held by Machine web
+second: Pending
+…
+- another VM has one of its disks
+machine second: VolumesReady=False/VolumeInUse
+"volume root: Volume web-root is held by Machine web"
 …
 ```
 
@@ -147,15 +157,15 @@ Only one VM has a disk at a time. Delete `web`, and `second` starts by itself:
 
 ```sh
 kubectl delete machine web
-kubectl wait machine/second --for=jsonpath='{.status.state}'=Running --timeout=5m
+ectoctl start second
 ```
 
 ```text
 …
-machine.compute.ectobase.dev/second condition met
+second runs on host …
 ```
 
-If the conditions are not enough, look at the events of the Machine, and at the logs of who is
+If that is not enough, look at the events of the Machine, and at the logs of who is
 responsible for it, central or its cell:
 
 ```sh

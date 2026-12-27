@@ -13,8 +13,8 @@
 | `make e2e-preflight` | Check the host: tools, /dev/kvm, Docker, free disk, stale state |
 | `make e2e-up` | Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keeps a failed one) |
 | `make e2e-down` | Remove the environment and check that the host is clean |
-| `make demo-up` | Make the environment to try ectobase in: two cells, every provider, live migration on |
-| `make demo-down` | Remove it and check that the host is clean |
+| `make demo-up` | Make the environment to try ectobase in: two cells, every provider, live migration on. kubectl gets its contexts |
+| `make demo-down` | Remove it and its contexts, and check that the host is clean |
 | `make demo-test` | Run every command of the pages of docs/try in an environment of its own; E2E_REUSE=1 takes that of make demo-up |
 | `make e2e` | Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 keeps the environment |
 | `make e2e-live-migration` | EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on |

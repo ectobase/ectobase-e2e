@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -118,7 +119,10 @@ func (b Block) Fails() bool {
 	return strings.HasPrefix(b.Want, "Error") || strings.HasPrefix(b.Want, "error:")
 }
 
-// Repeats reports whether b only looks: every line is a kubectl get or describe. A person
+// looks are the commands that only look.
+var looks = []string{"kubectl get ", "kubectl describe ", "ectoctl status ", "ectoctl cell list ", "ectoctl host list "}
+
+// Repeats reports whether b only looks: every line is one of looks. A person
 // looks again if it is not there yet, and so does the test.
 func (b Block) Repeats() bool {
 	if b.Want == "" || b.Fails() {
@@ -126,14 +130,11 @@ func (b Block) Repeats() bool {
 	}
 	for l := range strings.Lines(b.Code) {
 		f := strings.Fields(l)
-		if len(f) == 0 || f[0] != "kubectl" || strings.ContainsAny(l, "|;&>\\") {
-			return false
+		for len(f) > 2 && (f[1] == "--context" || f[1] == "-n") {
+			f = slices.Delete(f, 1, 3)
 		}
-		f = f[1:]
-		for len(f) > 1 && (f[0] == "--context" || f[0] == "-n") {
-			f = f[2:]
-		}
-		if len(f) == 0 || f[0] != "get" && f[0] != "describe" {
+		line := strings.Join(f, " ") + " "
+		if strings.ContainsAny(l, "|;&>\\") || !slices.ContainsFunc(looks, func(look string) bool { return strings.HasPrefix(line, look) }) {
 			return false
 		}
 	}

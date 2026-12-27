@@ -5,7 +5,8 @@ description: "Remove the environment and check that nothing is left on your comp
 
 # Stop and remove it
 
-This removes the environment, with every VM and disk in it, and checks that nothing is left on your computer:
+This removes the environment, with every VM and disk in it, and its contexts in your kubeconfig. It checks that nothing is
+left on your computer:
 
 ``` { .sh .not-tested }
 make demo-down
@@ -29,7 +30,8 @@ script does the same with Docker and kind alone:
 hack/cleanup-host.sh
 ```
 
-It ends with `cleanup-host: the host is clean`. It removes no Docker images. This lists them:
+It ends with `cleanup-host: the host is clean`. It leaves the contexts in your kubeconfig, and says how to remove them. It
+removes no Docker images either. This lists them:
 
 ``` { .sh .not-tested }
 docker images 'localhost/ectobase-e2e/*'

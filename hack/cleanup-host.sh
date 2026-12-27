@@ -63,6 +63,10 @@ for l in /sys/class/net/*; do
   fi
 done
 
+if [ -e .e2e/contexts.json ]; then
+  echo "cleanup-host: the contexts ectobase-demo, ectobase-demo-cell-a and ectobase-demo-cell-b stay in your kubeconfig." \
+    "For each: kubectl config delete-context NAME; kubectl config delete-cluster NAME; kubectl config delete-user NAME" >&2
+fi
 rm -rf .e2e /tmp/ectobase-e2e-images-*
 # kind removes its nodes' volumes (docker rm -v); report dangling ones,
 # which may also be others' (a kind node killed outside kind), but remove

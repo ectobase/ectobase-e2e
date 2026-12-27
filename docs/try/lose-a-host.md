@@ -10,11 +10,11 @@ after it was silent for more than two minutes.
 
 ```sh
 kubectl apply -f examples/network.yaml -f examples/web.yaml
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Running --timeout=5m
+ectoctl start web
 kubectl patch machine web --type=merge -p '{"spec":{"cellSelector":null}}'
-demo console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
+ectoctl demo console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
 node=$(kubectl get machine web -o jsonpath='{.status.host}')
-other=$(kubectl --context cell-a get hosts -o name | grep -v "$node\$" | cut -d/ -f2)
+other=$(kubectl --context ectobase-demo-cell-a get hosts -o name | grep -v "$node\$" | cut -d/ -f2)
 run=$(kubectl get machine web -o jsonpath='{.status.executionEpoch}')
 ```
 
@@ -25,8 +25,8 @@ nothing, and cannot know that the VM still runs there. (The hosts here share you
 really killing one would leave things behind on it.)
 
 ```sh
-demo break host "$node"
-kubectl --context cell-a wait "host/$node" --for=condition=Lost --timeout=5m
+ectoctl demo break host "$node"
+kubectl --context ectobase-demo-cell-a wait "host/$node" --for=condition=Lost --timeout=5m
 ```
 
 ```text
@@ -38,20 +38,20 @@ That took more than two and a half minutes. Now the cell starts the VM on its ot
 
 ```sh
 kubectl wait machine/web --for=jsonpath='{.status.host}'="$other" --timeout=5m
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Running --timeout=5m
-demo console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
+ectoctl start web
+ectoctl demo console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
 ```
 
 ```text
 machine.compute.ectobase.dev/web condition met
-machine.compute.ectobase.dev/web condition met
+web runs on host ectobase-e2e-worker3 in the cell cell-a
 hello
 ```
 
 The VM is back, with its disk and its address. But the old one still runs too:
 
 ```sh
-demo console web --epoch "$run" -- echo still here
+ectoctl demo console web --epoch "$run" -- echo still here
 ```
 
 ```text
@@ -63,8 +63,8 @@ Two VMs that write to one disk would destroy it. So before the cell started the 
 is a Fence:
 
 ```sh
-fence=$(kubectl --context cell-a get fences -o name)
-kubectl --context cell-a get "$fence" -o jsonpath='{.metadata.name}: {.spec.reason}{"\n"}'
+fence=$(kubectl --context ectobase-demo-cell-a get fences -o name)
+kubectl --context ectobase-demo-cell-a get "$fence" -o jsonpath='{.metadata.name}: {.spec.reason}{"\n"}'
 ```
 
 ```text
@@ -74,9 +74,9 @@ web.e2.5b0c9d3a: HostLost
 Now the host comes back:
 
 ```sh
-demo repair host "$node"
-kubectl --context cell-a wait "host/$node" --for=condition=Lost=False --timeout=10m
-kubectl --context cell-a wait "machineinstance/web.e$run" --for=delete --timeout=5m
+ectoctl demo repair host "$node"
+kubectl --context ectobase-demo-cell-a wait "host/$node" --for=condition=Lost=False --timeout=10m
+kubectl --context ectobase-demo-cell-a wait "machineinstance/web.e$run" --for=delete --timeout=5m
 ```
 
 ```text
@@ -88,12 +88,12 @@ The host learned that its VM runs elsewhere, and ended the old one. Nobody had t
 Fence:
 
 ```sh
-kubectl --context cell-a get "$fence" -o jsonpath="$CONDITIONS"
+kubectl --context ectobase-demo-cell-a get "$fence" -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}{"\n"}{end}'
 ```
 
 ```text
 …
-HostHealthy=True HostLetGo: …
+HostHealthy=True/HostLetGo
 …
 ```
 
@@ -103,7 +103,7 @@ the VM leaves the cell. It blocks nothing else, and you have nothing to do about
 ## Stop central
 
 ```sh
-demo break central
+ectoctl demo break central
 kubectl get machines || echo "central does not answer"
 ```
 
@@ -116,8 +116,8 @@ central does not answer
 Nobody can create or change a Machine now. But the VM runs, and its cell still looks after it:
 
 ```sh
-demo console web -- uptime
-kubectl --context cell-a get machineinstances
+ectoctl demo console web -- uptime
+kubectl --context ectobase-demo-cell-a get machineinstances
 ```
 
 ```text
@@ -128,21 +128,20 @@ web.e3 Execution Running …
 A cell works without central. Empty the host that has the VM, as in [Maintenance](maintenance.md#empty-a-host):
 
 ```sh
-kubectl --context cell-a patch host "$other" --type=merge -p '{"spec":{"drain":true}}'
-kubectl --context cell-a wait "host/$other" --for=condition=Drained --timeout=5m
-kubectl --context cell-a patch host "$other" --type=merge -p '{"spec":{"drain":false}}'
+ectoctl --context ectobase-demo-cell-a host drain "$other" --yes
+ectoctl --context ectobase-demo-cell-a host undrain "$other" --yes
 ```
 
 ```text
-host.runtime.ectobase.dev/ectobase-e2e-worker3 patched
-host.runtime.ectobase.dev/ectobase-e2e-worker3 condition met
-host.runtime.ectobase.dev/ectobase-e2e-worker3 patched
+ectobase-e2e-worker3 is empty
+…
+ectobase-e2e-worker3 takes VMs again
 ```
 
 The cell moved the VM. Start central again, and it learns where the VM is:
 
 ```sh
-demo repair central
+ectoctl demo repair central
 kubectl wait machine/web --for=jsonpath='{.status.host}'="$node" --timeout=5m
 ```
 

@@ -20,7 +20,7 @@
 //	e2e-console --id <instance UID> --machine-id <Machine UID> --epoch N [--timeout 1m] -- COMMAND
 //
 // With --interactive and no command it connects its own terminal, which has to be in raw
-// mode, with the console until ctrl-] is typed (demo console).
+// mode, with the console until ctrl-] is typed (ectoctl demo console).
 //
 // The id, machine id and epoch are the MachineRef core's computelet uses: the
 // central MachineInstance's UID, the Machine's UID and the epoch.

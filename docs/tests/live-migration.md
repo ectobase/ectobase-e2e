@@ -56,7 +56,7 @@ The selector counts for a later recovery too, so widen it again once the VM is t
 kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec":{"cellSelector":null}}'
 ```
 
-`demo move <name> --to cell-b --live` does all of that. [Move a VM](../try/move.md) shows it.
+`ectoctl move <name> --to cell-b --live` does all of that. [Move a VM](../try/move.md) shows it.
 
 ## The scenarios
 

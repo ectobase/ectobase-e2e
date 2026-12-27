@@ -124,7 +124,16 @@
             oras # pushes the guest disk artifact
             skopeo # pulls the images of core and the providers
             cloud-hypervisor # make guest-smoke
-          ];
+            # "ectoctl demo", from the sources of this repository.
+            (writeShellScriptBin "ectoctl-demo" ''
+              root=$(git -C "''${ECTOBASE_E2E_SOURCE:-.}" rev-parse --show-toplevel) || exit 1
+              go build -C "$root" -o "$root/bin/" ./cmd/ectoctl-demo || exit 1
+              exec "$root/bin/ectoctl-demo" "$@"
+            '')
+          ] ++ lib.optional (core ? ectoctl) core.ectoctl; # not in every core that can be pinned
+          shellHook = ''
+            export ECTOBASE_E2E_SOURCE=$(git rev-parse --show-toplevel 2> /dev/null)
+          '';
           # make guest-smoke boots the guest with this firmware.
           E2E_CH_FIRMWARE = pkgs.OVMF-cloud-hypervisor.firmware;
         };

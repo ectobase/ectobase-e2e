@@ -25,25 +25,39 @@ network.evpn.ectobase.dev/demo-net condition met
 
 ```sh
 kubectl apply -f examples/web.yaml
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Running --timeout=5m
-kubectl get machines
+ectoctl start web
 ```
 
 ```text
 volume.storage.ectobase.dev/web-root created
 machine.compute.ectobase.dev/web created
-machine.compute.ectobase.dev/web condition met
-NAME   STATE     HOST                   RESPONSIBLE   AGE
-web    Running   ectobase-e2e-worker2   cell-a        35s
+…
+web runs on host ectobase-e2e-worker2 in the cell cell-a
 ```
 
-Central chose the cell. The cell chose the host, made the disk ready there and started the VM.
-`RESPONSIBLE` says who looks after the VM now: cell-a. You may have the other host of cell-a.
+The VM is to be on from the start, so here `ectoctl start` only waits until it runs, and shows what it waits for
+meanwhile. Now look at it:
+
+```sh
+ectoctl status web
+```
+
+```text
+web: Running
+  Runs on       host ectobase-e2e-worker2 in the cell cell-a (epoch 2)
+  Responsible   cell-a, which starts it, and recovers it if its host is lost
+  …
+  Disks         root: volume web-root, Available …
+  Networks      net0: …
+```
+
+Central chose the cell. The cell chose the host, made the disk ready there and started the VM. Now
+cell-a looks after it. You may have the other host of cell-a.
 
 ## Its console
 
 ```sh
-demo console web -- ip -4 addr show dev eth0
+ectoctl demo console web -- ip -4 addr show dev eth0
 ```
 
 ```text
@@ -56,7 +70,7 @@ This ran one command on the serial console of the VM. It has an address of the n
 To type there yourself, leave the command out. `ctrl-]` brings you back:
 
 ``` { .sh .not-tested }
-demo console web
+ectoctl demo console web
 ```
 
 The VM is a very small Linux without a file system. It has a shell and the usual small tools,
@@ -65,14 +79,13 @@ and it uses its disk as a raw device.
 ## Switch it off and on
 
 ```sh
-kubectl patch machine web --type=merge -p '{"spec":{"power":"Off"}}'
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Stopped --timeout=3m
+ectoctl stop web
 kubectl get machine web
 ```
 
 ```text
-machine.compute.ectobase.dev/web patched
-machine.compute.ectobase.dev/web condition met
+…
+web is off
 NAME   STATE     HOST                   RESPONSIBLE   AGE
 web    Stopped   ectobase-e2e-worker2   cell-a        2m
 ```
@@ -80,13 +93,22 @@ web    Stopped   ectobase-e2e-worker2   cell-a        2m
 The guest was asked to shut down, as with a power button. The VM keeps its place on the host.
 
 ```sh
-kubectl patch machine web --type=merge -p '{"spec":{"power":"On"}}'
-kubectl wait machine/web --for=jsonpath='{.status.state}'=Running --timeout=3m
+ectoctl start web
 ```
 
 ```text
-machine.compute.ectobase.dev/web patched
-machine.compute.ectobase.dev/web condition met
+…
+web runs on host ectobase-e2e-worker2 in the cell cell-a
+```
+
+Both commands set `spec.power` of the Machine and wait. This shows how you do the same with kubectl:
+
+```sh
+ectoctl stop web --dry-run
+```
+
+```text
+kubectl … patch machine web --type=merge -p '{"spec":{"power":"Off"}}'
 ```
 
 ## Clean up

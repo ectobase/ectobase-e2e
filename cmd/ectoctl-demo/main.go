@@ -1,17 +1,15 @@
 // Copyright ectobase contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Command demo is what is clumsy with kubectl alone in the environment of make demo-up
-// (https://e2e.ectobase.dev/try/):
+// Command ectoctl-demo is an extension of ectoctl for the environment of make demo-up
+// (https://e2e.ectobase.dev/try/): "ectoctl demo" starts it. It has what only this environment can do:
 //
-//	demo console NAME                     the serial console of a VM, until ctrl-]
-//	demo console NAME [--epoch N] -- CMD  one command on it, with its output and exit status
-//	demo move NAME --to CELL [--live]     move a VM, within its cell or to another one
-//	demo break host|cell|central [NAME]   cut a host off its cell, or a cell off central, or stop central
-//	demo repair host|cell|central [NAME]  undo that
+//	ectoctl demo console NAME                     the serial console of a VM, until ctrl-]
+//	ectoctl demo console NAME [--epoch N] -- CMD  one command on it, with its output and exit status
+//	ectoctl demo break host|cell|central [NAME]   cut a host off its cell, or a cell off central, or stop central
+//	ectoctl demo repair host|cell|central [NAME]  undo that
 //
-// It prints the kubectl commands that it uses to change something. Nothing here is part of
-// ectobase.
+// Nothing here is part of ectobase.
 package main
 
 import (
@@ -33,17 +31,16 @@ import (
 )
 
 const usage = `usage:
-  demo console NAME                     the serial console of a VM, until ctrl-]
-  demo console NAME [--epoch N] -- CMD  one command on it
-  demo move NAME --to CELL [--live]     move a VM, within its cell or to another one
-  demo break host NAME                  cut a host off its cell
-  demo break cell NAME                  cut a cell off central
-  demo break central                    stop central
-  demo repair host|cell|central [NAME]  undo that`
+  ectoctl demo console NAME                     the serial console of a VM, until ctrl-]
+  ectoctl demo console NAME [--epoch N] -- CMD  one command on it
+  ectoctl demo break host NAME                  cut a host off its cell
+  ectoctl demo break cell NAME                  cut a cell off central
+  ectoctl demo break central                    stop central
+  ectoctl demo repair host|cell|central [NAME]  undo that`
 
 func main() {
 	log.SetFlags(0)
-	log.SetPrefix("demo: ")
+	log.SetPrefix("ectoctl demo: ")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	rc, err := run(ctx, os.Args[1:])
 	stop()
@@ -69,8 +66,6 @@ func run(ctx context.Context, args []string) (int, error) {
 	switch c.verb {
 	case "console":
 		return console(ctx, e, c)
-	case "move":
-		return 0, move(ctx, e, c)
 	case "break":
 		return 0, breakIt(ctx, e, c)
 	default:
@@ -83,8 +78,6 @@ type call struct {
 	verb, kind, name string
 	command          string // console
 	epoch            int64  // console
-	to               *harness.Cell
-	live             bool
 }
 
 // parse reads the command line. Flags may stand before and after the name.
@@ -124,23 +117,13 @@ func parse(args []string) (call, error) {
 			if err != nil || c.epoch <= 0 {
 				return call{}, fmt.Errorf("--epoch needs a number above 0")
 			}
-		case c.verb == "move" && flag == "--to":
-			v, err := next()
-			if err != nil {
-				return call{}, err
-			}
-			if c.to = harness.CellNamed(v); c.to == nil {
-				return call{}, fmt.Errorf("there is no cell %q; there are %v", v, harness.Cells)
-			}
-		case c.verb == "move" && args[i] == "--live":
-			c.live = true
 		default:
 			return call{}, errUsage
 		}
 	}
 	switch c.verb {
-	case "console", "move":
-		if len(names) != 1 || c.verb == "move" && c.to == nil {
+	case "console":
+		if len(names) != 1 {
 			return call{}, errUsage
 		}
 		c.name = names[0]
@@ -170,7 +153,7 @@ func parse(args []string) (call, error) {
 	return call{}, errUsage
 }
 
-// environment is what make demo-up made in the repository of this program, bin/demo.
+// environment is what make demo-up made in the repository of this program, bin/ectoctl-demo.
 func environment() (*harness.Env, error) {
 	exe, err := os.Executable()
 	if err != nil {

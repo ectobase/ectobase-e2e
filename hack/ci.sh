@@ -107,7 +107,10 @@ run() {
   awk -v g="$group" '$1 == g { found = 1 } END { exit !found }' <<<"$groups" || { say "$group is no group: hack/ci.sh list"; exit 2; }
   if [ "${ECTOBASE_CI_SHELL:-}" != "$root" ]; then
     prepare "$group"
-    ECTOBASE_CI_SHELL=$root exec nix shell --inputs-from "$root" nixpkgs#jq --command nix develop --command "$0" run "$group"
+    # The core of with_core brings ectoctl too.
+    local flags; read -ra flags <<<"${E2E_NIX_FLAGS:-}"
+    ECTOBASE_CI_SHELL=$root exec nix shell --inputs-from "$root" nixpkgs#jq --command \
+      nix develop "${flags[@]}" --command "$0" run "$group"
   fi
   export GOWORK=off
   tmp=$(mktemp -d -p "${TMPDIR_ROOT:-/dev/shm}" ci.XXXX)

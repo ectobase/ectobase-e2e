@@ -107,15 +107,14 @@ e2e-down: ## Remove the environment and check that the host is clean
 DEMO = E2E_LIVE_MIGRATION=1 E2E_LOCAL_EPHEMERAL=1
 
 .PHONY: demo-up demo-down demo-test
-demo-up: ## Make the environment to try ectobase in: two cells, every provider, live migration on
-	$(GO) build -o bin/demo ./cmd/demo
+demo-up: ## Make the environment to try ectobase in: two cells, every provider, live migration on. kubectl gets its contexts
 	$(MAKE) e2e-up $(DEMO)
-	@echo 'Next: . hack/demo-env.sh, then https://e2e.ectobase.dev/try/first-vm/'
+	@bin/e2e-env contexts
+	@echo 'Next: https://e2e.ectobase.dev/try/start/#look-around'
 
-demo-down: e2e-down ## Remove it and check that the host is clean
+demo-down: e2e-down ## Remove it and its contexts, and check that the host is clean
 
 demo-test: ## Run every command of the pages of docs/try in an environment of its own; E2E_REUSE=1 takes that of make demo-up
-	$(GO) build -o bin/demo ./cmd/demo
 	$(MAKE) e2e $(DEMO) E2E_RUN='^TestGuide$$$$'
 
 # E2E_TIMEOUT bounds Up and the scenarios together: TestMain's deadline,

@@ -1,0 +1,7 @@
+usage:
+  ectoctl demo console NAME                     the serial console of a VM, until ctrl-]
+  ectoctl demo console NAME [--epoch N] -- CMD  one command on it
+  ectoctl demo break host NAME                  cut a host off its cell
+  ectoctl demo break cell NAME                  cut a cell off central
+  ectoctl demo break central                    stop central
+  ectoctl demo repair host|cell|central [NAME]  undo that

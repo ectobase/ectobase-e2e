@@ -38,6 +38,9 @@ make e2e CORE_DIR=../ectobase
 `LOCAL=1` takes all five from the directories beside this one, `../ectobase` and `../ectobase-provider-*`. A linked worktree
 works too. Changes that are not committed count, but **files that git does not know are left out**: `git add` them.
 
+`ectoctl` comes with the shell, from the pinned core. To have that of your checkout, enter the shell with
+`nix develop --override-input ectobase git+file://$HOME/ectobase`. `hack/ci.sh ../ectobase guide` does both.
+
 ## Which images are built { #images }
 
 Core and the providers publish the images of their `main` at `ghcr.io/ectobase`, with the commit as the tag. The start pulls an image

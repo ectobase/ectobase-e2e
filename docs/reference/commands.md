@@ -57,13 +57,17 @@ Give them to make: `make e2e E2E_KEEP=1`.
 | `VMTEST_DIR` | `/tmp/ectobase-vmtest` | where the VMs keep their disks and sockets. Keep the path short |
 | `ECTOBASE_VMTEST_UNSEEN=1` | off | [the counter-check](../tests/vms.md#the-test-of-local-ephemeral-disks) of the ephemeral test |
 
-## demo { #demo }
+## ectoctl { #ectoctl }
 
-What is clumsy with kubectl, for the pages under [Try it](../try/index.md). It is not part of ectobase. It prints the kubectl commands with which it changes
-something.
+The command line program of ectobase, from the pinned commit. [Use ectoctl](https://ectobase.dev/get-started/ectoctl/) describes it.
+
+## ectoctl demo { #demo }
+
+An extension of ectoctl with what only this environment can do, for the pages under [Try it](../try/index.md). It is not part of ectobase. The shell of
+`nix develop` builds it from the sources here.
 
 ```text
---8<-- "docs/reference/demo.txt"
+--8<-- "docs/reference/ectoctl-demo.txt"
 ```
 
 ## e2e-env { #e2e-env }
@@ -74,7 +78,8 @@ something.
 |---|---|
 | `e2e-env preflight` | check the computer: tools, devices, Docker, disk space, what an earlier run left |
 | `e2e-env up` | make the environment and leave it running |
-| `e2e-env down` | remove it, and check that the computer is clean |
+| `e2e-env contexts` | add its contexts to the kubeconfig that kubectl uses. `make demo-up` does that |
+| `e2e-env down` | remove it and these contexts, and check that the computer is clean |
 | `e2e-env logs` | collect its logs into `artifacts/<time>/` |
 | `e2e-env go-timeout` | print the `-timeout` of `go test` that fits `E2E_TIMEOUT` |
 
@@ -98,7 +103,6 @@ It exits with the status of the command, or with:
 
 | Script | Does |
 |---|---|
-| `. hack/demo-env.sh` | connects a terminal with the environment. Source it in bash or zsh |
 | `hack/cleanup-host.sh` | removes what a run left, with Docker and kind alone |
 | `hack/ci.sh` | what [CI](../contribute/ci.md) runs |
 | `hack/ci-runner.sh` | makes a runner of GitHub ready. It refuses to run anywhere else |
