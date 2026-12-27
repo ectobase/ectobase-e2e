@@ -60,7 +60,7 @@ func RandomPassword() string {
 // CellKubeconfig is a kubeconfig for cell's cell-apiserver at server with the client
 // certificate <who>.crt/<who>.key of a CellPKI (files), the CA and the credentials
 // embedded. Its context, cluster and user are named after the cell, so that it can stand
-// beside central's in one KUBECONFIG (hack/demo-env.sh).
+// beside central's in one KUBECONFIG.
 func CellKubeconfig(cell, server string, files map[string][]byte, who string) []byte {
 	b64 := base64.StdEncoding.EncodeToString
 	return fmt.Appendf(nil, `apiVersion: v1

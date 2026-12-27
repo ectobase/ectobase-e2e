@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/ectobase/ectobase/eri v0.0.0-20261227170946-b88f3218d073
+	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/crypto v0.60.0
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12

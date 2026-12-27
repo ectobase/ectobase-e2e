@@ -5,7 +5,8 @@
 //
 //	e2e-env preflight   check the host: tools, devices, Docker, disk, stale state
 //	e2e-env up          make the environment and leave it running
-//	e2e-env down        remove it and check that the host is clean
+//	e2e-env contexts    add its contexts to the kubeconfig that kubectl uses (make demo-up)
+//	e2e-env down        remove it, and these contexts, and check that the host is clean
 //	e2e-env logs        collect the environment's logs into artifacts/<time>/
 //	e2e-env go-timeout  print go test's -timeout for E2E_TIMEOUT (make e2e)
 //
@@ -25,13 +26,14 @@ import (
 	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/harness"
+	"github.com/ectobase/ectobase-e2e/internal/kubeconfig"
 )
 
 func main() { os.Exit(run()) }
 
 func run() int {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|logs|go-timeout")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|contexts|down|logs|go-timeout")
 		return 2
 	}
 	if os.Args[1] == "go-timeout" {
@@ -85,8 +87,10 @@ func run() int {
 		if err = harness.CollectLogs(ctx, e, dir); err == nil {
 			log.Printf("logs in %s", dir)
 		}
+	case "contexts":
+		err = contexts(repo)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|down|logs|go-timeout")
+		fmt.Fprintln(os.Stderr, "usage: e2e-env preflight|up|contexts|down|logs|go-timeout")
 		return 2
 	}
 	if err != nil {
@@ -103,5 +107,23 @@ func run() int {
 func down(repo string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), harness.DownTimeout)
 	defer cancel()
-	return harness.Down(ctx, repo)
+	// Before Down, which removes the record of what was added.
+	return errors.Join(harness.RemoveContexts(repo), harness.Down(ctx, repo))
+}
+
+func contexts(repo string) error {
+	e, ok, err := harness.LoadEnv(repo)
+	if err != nil || !ok {
+		return fmt.Errorf("there is no environment (%v)", err)
+	}
+	files, err := kubeconfig.Files()
+	if err != nil {
+		return err
+	}
+	file, err := e.AddContexts(files)
+	if err != nil {
+		return err
+	}
+	log.Printf("kubectl and ectoctl use the context %s now, in %s", harness.DemoContext, file)
+	return nil
 }
