@@ -18,7 +18,7 @@ import (
 //
 // On, it sets what each component needs (values/live-*.yaml):
 //   - cloud-hypervisor: disable-live-migration false, with each host's
-//     migration certificate from its cell's CA (CellPKI, cellSecrets). The CAs of
+//     migration certificate from its cell's CA, which core's chart requests. The CAs of
 //     all cells, which the two ends check each other with, come from central
 //     through the cell's agent. It then advertises live migration, durable
 //     cancellation and paused receive;

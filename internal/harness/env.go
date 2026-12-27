@@ -125,11 +125,11 @@ func (e *Env) Path(elem ...string) string {
 func (e *Env) Kubeconfig() string { return e.Path(Cluster + ".kubeconfig") }
 
 // CellAdminKubeconfig is the kubeconfig of cell c with the cell-admin
-// certificate (installCell writes it).
+// certificate (cellCredentials writes it).
 func (e *Env) CellAdminKubeconfig(c *Cell) string { return e.Path(c.Name + "-admin.kubeconfig") }
 
 // HypervisorKubeconfig is the kubeconfig of host's cell with host's own
-// certificate, as its computelet has it (installCell writes it).
+// certificate, as its computelet has it (cellCredentials writes it).
 func (e *Env) HypervisorKubeconfig(host string) string {
 	return e.Path("hypervisor-" + host + ".kubeconfig")
 }

@@ -14,7 +14,8 @@
 { pkgs, charts, binaries, control, hosts, ephemeralDisks }:
 let
   lib = pkgs.lib;
-  json = name: value: pkgs.writeText name (builtins.toJSON value);
+  # The certificates come from pki.sh.
+  json = name: value: pkgs.writeText name (builtins.toJSON (value // { certManager.enabled = false; }));
   nowhere = { "vmtest" = "none"; };
   central = json "central.json" {
     image.tag = "vmtest";
@@ -83,7 +84,7 @@ pkgs.runCommand "ectobase-vmtest-charts" { nativeBuildInputs = with pkgs; [ kube
   }
   render central ectobase ectobase-system ectobase -f $values/ectobase-central.yaml -f ${central}
   render cell ectobase ectobase-cell-a ectobase -f $values/ectobase-cell.yaml -f ${cell}
-  render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f ${ceph}
+  render ceph ceph ectobase-system ceph -f $values/ceph.yaml -f $values/ceph-hosts.yaml -f ${ceph}
   render local-ephemeral local-ephemeral ectobase-system local-ephemeral -f $values/local-ephemeral.yaml -f ${localEphemeral}
   render ch ch ectobase-cell-a ch -f $values/ch.yaml -f ${ch}
   render evpn evpn ectobase-evpn-system evpn -f $values/evpn.yaml -f ${evpn}

@@ -7,6 +7,8 @@
 # - the volumeplugin on the hosts, which makes the disks in its directory. That has to be
 #   on XFS or btrfs.
 # Both reach the suite's plain-HTTP registry.
+certManager:
+  enabled: true
 volumeprovider:
   enabled: true
   flags:

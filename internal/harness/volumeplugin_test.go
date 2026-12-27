@@ -9,21 +9,13 @@ import (
 	"testing"
 )
 
-// Ceph's release gets a volumeplugin for every host on its own node.
+// Central's release of ceph has the volumeprovider alone, with the opt-in only if it is on.
 func TestCephRelease(t *testing.T) {
 	e := &Env{Repo: "/r", Charts: "/c", Tags: map[string]string{"ceph": "ceph1"}}
 	args := cephRelease(e)
-	for _, want := range []string{
-		"install ceph /c/ceph -n ectobase-system -f /r/values/ceph.yaml --set image.tag=ceph1",
-		`--set-json volumeplugin.hosts=[{"name":"ectobase-e2e-worker2","node":"ectobase-e2e-worker2"},` +
-			`{"name":"ectobase-e2e-worker3","node":"ectobase-e2e-worker3"},{"name":"ectobase-e2e-worker4","node":"ectobase-e2e-worker4"}]`,
-	} {
-		if got := strings.Join(args, " "); !strings.Contains(got, want) {
-			t.Errorf("the release lacks %q: %s", want, got)
-		}
-	}
-	if slices.Contains(args, "/r/values/live-ceph.yaml") {
-		t.Errorf("live migration is on without the opt-in: %v", args)
+	want := "install ceph /c/ceph -n ectobase-system -f /r/values/ceph.yaml --set image.tag=ceph1 --timeout 5m"
+	if got := strings.Join(args, " "); got != want {
+		t.Errorf("the release is %q, want %q", got, want)
 	}
 	e.LiveMigration = true
 	if args = cephRelease(e); !slices.Contains(args, "/r/values/live-ceph.yaml") {
@@ -55,9 +47,10 @@ func TestAgentKind(t *testing.T) {
 	}
 }
 
+// The Deployment of a cell's host is in the namespace of the cell.
 func TestScaleArgs(t *testing.T) {
-	want := []string{"-n", "ectobase-system", "scale", "deployment", "--replicas=0", "ceph-volumeplugin-ectobase-e2e-worker4"}
-	if got := scaleArgs(CephAgent, []string{"ectobase-e2e-worker4"}, 0); !slices.Equal(got, want) {
+	want := []string{"-n", "ectobase-cell-b", "scale", "deployment", "--replicas=0", "ceph-hosts-volumeplugin-ectobase-e2e-worker4"}
+	if got := scaleArgs(CephAgent, "ectobase-e2e-worker4", 0); !slices.Equal(got, want) {
 		t.Errorf("scaleArgs = %v, want %v", got, want)
 	}
 }

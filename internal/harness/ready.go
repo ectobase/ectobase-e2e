@@ -14,8 +14,7 @@ import (
 )
 
 // WaitReady waits until the environment can run Machines. Central: the
-// four APIServices are Available, every Deployment (each host's ceph
-// volumeplugin among them) is Available and every
+// four APIServices are Available, every Deployment is Available and every
 // DaemonSet (the hosts' evpn agents) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
@@ -23,7 +22,7 @@ import (
 // registered and Ready (waitCentralProviders). Each cell: the
 // cell-apiserver answers its authenticated
 // /readyz (cell-admin client), the Deployments of its namespace (each host's
-// computelet and cloud-hypervisor among them) are Available, every host's
+// computelet, cloud-hypervisor and ceph volumeplugin among them) are Available, every host's
 // Host is Ready (read through the cell; its computelet reaches the machine
 // runtime), has every plugin and is reported Ready by every provider
 // (WaitHostProviders), central's ComputeCell is Registered, Connected,

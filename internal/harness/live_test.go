@@ -34,7 +34,7 @@ func TestLiveMigrationIsOptIn(t *testing.T) {
 func TestLiveMigrationChangesNothingWhenOff(t *testing.T) {
 	off := &Env{Repo: "/r", Charts: "/c"}
 	on := &Env{Repo: "/r", Charts: "/c", LiveMigration: true}
-	ch := func(e *Env) []string { return cellReleases(e, CellA, "[]")[1] }
+	ch := func(e *Env) []string { return hostReleases(e, CellA)[0] }
 	if got := strings.Join(ch(off), " "); strings.Contains(got, "live") {
 		t.Errorf("off, the cloud-hypervisor release is %s", got)
 	}

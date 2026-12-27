@@ -83,7 +83,7 @@ func (e *Env) cellProviders() []cellProvider {
 		return cellProviders
 	}
 	return slices.Concat(cellProviders, []cellProvider{
-		{KindVolumePool, LocalEphemeralPool, "system:provider:volumepool/" + LocalEphemeralPool, "local-ephemeral-volumeprovider-cells"},
+		{KindVolumePool, LocalEphemeralPool},
 	})
 }
 

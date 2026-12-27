@@ -442,7 +442,7 @@ func (b *benchmark) timeline(t *testing.T, r *bench.Run, events []moveEvent, src
 	r.TotalMS = msBetween(requested, r.Timeline[bench.StepSucceeded])
 
 	provider := stampedLog(t, harness.ProvidersNamespace, "volumeprovider", "", requested)
-	plugin := stampedLog(t, harness.SystemNamespace, "volumeplugin", r.To, requested)
+	plugin := stampedLog(t, harness.CellOf(r.To).Namespace, "volumeplugin", r.To, requested)
 	// The provider that takes the source's word names the source's attachment.
 	show := func(s bench.LogStep, lines []stamped, atts []string) {
 		n := 0

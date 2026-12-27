@@ -1,0 +1,16 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# provider-ceph in a cell, one release ceph-hosts in each cell's namespace, where the
+# certificates of its hosts are: the krbd volumeplugin, a Deployment per host. It has no
+# API access and knows no cell. Its init container finds rbd and dm_mod loaded (the
+# harness loads them, D2) and skips. The harness adds the hosts (volumeplugin.hosts,
+# internal/harness/charts.go).
+volumeplugin:
+  enabled: true
+  nodeSelector:
+    ectobase.dev/host: "true"
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule

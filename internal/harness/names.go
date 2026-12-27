@@ -44,7 +44,7 @@ const (
 	RegistryAlias = "registry.e2e"
 	// ContainerLabel labels every container the harness starts.
 	ContainerLabel = "dev.ectobase.e2e"
-	// The namespaces: central's (core, provider-ceph's release),
+	// The namespaces: central's (core, provider-ceph in central),
 	// provider-evpn's, the tenant's. Each cell has its own (Cell.Namespace).
 	SystemNamespace = "ectobase-system"
 	EvpnNamespace   = "ectobase-evpn-system"

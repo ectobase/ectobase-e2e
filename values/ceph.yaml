@@ -1,27 +1,24 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# provider-ceph, one release in ectobase-system for every cell:
-# - the volumeprovider (on the infra worker), in ectobase-providers as the
-#   ServiceAccount ceph-volumeprovider-ceph-a: the provider identity the
-#   release's hook Job registers on the VolumePool ceph-a, which it makes.
-#   The pool is on the
-#   Ceph container (Secrets ceph-conf and ceph-keyring in
-#   ectobase-providers, made by the harness), imports from the suite's
-#   plain-HTTP registry, and may read the tenant's pull Secret (namespace
-#   e2e). The attachments'
-#   users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
-#   (6.12) cannot map; the harness lets the monitors take aes
-#   (https://ceph.ectobase.dev/install/ceph/#keys);
-# - the krbd volumeplugin, a Deployment per host. It has no API access and
-#   knows no cell. Its init container finds rbd and dm_mod loaded (the harness
-#   loads them, D2) and skips.
+# provider-ceph in central, one release in ectobase-system for every cell:
+# the volumeprovider (on the infra worker), in ectobase-providers as the
+# ServiceAccount ceph-volumeprovider-ceph-a: the provider identity the
+# release's hook Job registers on the VolumePool ceph-a, which it makes.
+# The pool is on the
+# Ceph container (Secrets ceph-conf and ceph-keyring in
+# ectobase-providers, made by the harness), imports from the suite's
+# plain-HTTP registry, and may read the tenant's pull Secret (namespace
+# e2e). The attachments'
+# users get aes keys: Ceph 20 makes aes256k ones, which the hosts' kernel
+# (6.12) cannot map; the harness lets the monitors take aes
+# (https://ceph.ectobase.dev/install/ceph/#keys).
 #
-# The harness adds what depends on the environment (internal/harness/
-# volumeplugin.go): the hosts (volumeplugin.hosts) with the Secret of each
-# one's certificate, without which no volume leaves a host but by a Fence. The
-# volumeprovider finds the cells and their CAs in central, and serves each cell
-# directly, as the cells run the Machines themselves.
+# The volumeprovider finds the cells and their CAs in central, and serves each cell
+# directly, as the cells run the Machines themselves. The volumeplugins of the hosts are
+# in ceph-hosts.yaml.
+certManager:
+  enabled: true
 volumePools:
   - name: ceph-a
     cephConfSecret: ceph-conf
@@ -36,11 +33,3 @@ volumePools:
       attachment-key-type: aes
 volumeprovider:
   secretNamespaces: [e2e]
-volumeplugin:
-  enabled: true
-  nodeSelector:
-    ectobase.dev/host: "true"
-  tolerations:
-    - key: ectobase.dev/host
-      operator: Exists
-      effect: NoSchedule

@@ -42,7 +42,7 @@ func TestLocalEphemeralLists(t *testing.T) {
 	if len(off.centralProviders()) != 2 || len(on.centralProviders()) != 3 {
 		t.Errorf("central's providers off: %v, on: %v", off.centralProviders(), on.centralProviders())
 	}
-	ch := func(e *Env) []string { return cellReleases(e, CellA, "[]")[1] }
+	ch := func(e *Env) []string { return hostReleases(e, CellA)[0] }
 	if got := ch(on); !slices.Equal(got, append(ch(off), "-f", "/r/values/local-ephemeral-ch.yaml")) {
 		t.Errorf("on, the cloud-hypervisor release is %v; want the default's and local-ephemeral-ch.yaml last", got)
 	}

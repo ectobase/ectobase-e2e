@@ -11,35 +11,6 @@ import (
 	"strings"
 )
 
-// What provider-ceph's volumeplugin needs so that a volume leaves its host on
-// the host's word, without a Fence (https://ceph.ectobase.dev/how-it-works/#letting-go,
-// https://ectobase.dev/operate/certificates/#release-statements): on each host a
-// certificate that signs the statement. The volumeprovider checks the signature
-// with the cell's CA, which it finds in central.
-
-// volumePlugin is the name of the volumeplugin's Deployments, without the host.
-const volumePlugin = "ceph-volumeplugin"
-
-// pluginSecret holds the certificate of host's volumeplugin, in the release's
-// namespace. The chart's name.
-func pluginSecret(host string) string { return "ectobase-volumeplugin-" + host }
-
-// releaseSecrets makes the Secret of each volumeplugin of cell c, from c's PKI
-// (CellPKI).
-func releaseSecrets(ctx context.Context, e *Env, c *Cell, files map[string][]byte) error {
-	for _, h := range c.Hosts {
-		if err := e.ApplySecret(ctx, SystemNamespace, pluginSecret(h), "Opaque", tlsFiles(files, "volumeplugin-"+h)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// tlsFiles are name's certificate and key in files, as a Secret has them.
-func tlsFiles(files map[string][]byte, name string) map[string][]byte {
-	return map[string][]byte{"tls.crt": files[name+".crt"], "tls.key": files[name+".key"]}
-}
-
 // chartHosts are hosts as the charts take them that make a Deployment for each:
 // a JSON list with every host on its own node.
 func chartHosts(hosts []string) string {
@@ -51,26 +22,13 @@ func chartHosts(hosts []string) string {
 	return string(b)
 }
 
-// cephRelease are helm's arguments for provider-ceph's release: the volumeprovider,
-// which finds the cells in central and serves them directly, and a volumeplugin on
-// every host.
+// cephRelease are helm's arguments for provider-ceph's release in central: the
+// volumeprovider, which finds the cells there and serves them directly. The
+// volumeplugins of the hosts have a release in each cell (hostReleases).
 func cephRelease(e *Env) []string {
 	return append([]string{"install", "ceph", e.chart("ceph"), "-n", SystemNamespace,
 		"-f", e.values("ceph"), "--set", "image.tag=" + e.Tags["ceph"],
-		"--set-json", "volumeplugin.hosts=" + chartHosts(AllHosts()),
 		"--timeout", "5m"}, e.liveValues("ceph")...)
-}
-
-// installCeph installs provider-ceph's release.
-func installCeph(ctx context.Context, e *Env) error {
-	if _, err := e.Helm(ctx, cephRelease(e)...); err != nil {
-		return err
-	}
-	perHost, err := e.agentPerHost(ctx, CephAgent)
-	if err == nil && !perHost {
-		err = fmt.Errorf("%s is not a Deployment for each host: no host could sign that it let go of a volume", volumePlugin)
-	}
-	return err
 }
 
 // pluginState is what a host's volumeplugin has on record, in its chart's
@@ -111,7 +69,7 @@ func pluginClients(state string) ([]string, error) {
 // agentPerHost reports whether a is a Deployment per host (Name-<host>), and
 // fails unless it is that or a DaemonSet.
 func (e *Env) agentPerHost(ctx context.Context, a HostAgent) (bool, error) {
-	out, err := e.Kubectl(ctx, "-n", a.Namespace, "get", "deployments,daemonsets", "-l", a.Pods, "-o", "name")
+	out, err := e.Kubectl(ctx, "get", "deployments,daemonsets", "-A", "-l", a.Pods, "-o", "name")
 	if err != nil {
 		return false, err
 	}

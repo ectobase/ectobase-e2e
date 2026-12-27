@@ -17,8 +17,8 @@ func TestRandomPassword(t *testing.T) {
 }
 
 func TestCellKubeconfig(t *testing.T) {
-	files := map[string][]byte{"ca.crt": []byte("CA"), "admin.crt": []byte("CRT"), "admin.key": []byte("KEY")}
-	kc := string(CellKubeconfig("cell-a", "https://172.18.0.2:30443", files, "admin"))
+	files := map[string][]byte{"ca.crt": []byte("CA"), "tls.crt": []byte("CRT"), "tls.key": []byte("KEY")}
+	kc := string(CellKubeconfig("cell-a", "https://172.18.0.2:30443", "admin", files))
 	for _, want := range []string{
 		"server: https://172.18.0.2:30443",
 		"certificate-authority-data: " + base64.StdEncoding.EncodeToString([]byte("CA")),

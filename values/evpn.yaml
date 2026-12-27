@@ -21,6 +21,8 @@
 # creates first. It also serves every cell directly, as the cells
 # run the Machines themselves. The agents' init container finds the modules loaded (D2)
 # and skips.
+certManager:
+  enabled: true
 bgpPasswords:
   existingSecrets:
     clients: e2e-bgp-clients

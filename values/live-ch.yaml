@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # EXPERIMENTAL, only with E2E_LIVE_MIGRATION=1, over ch.yaml: live
-# migration on. The harness issues each host's certificate from its cell's CA
-# into the Secret ectobase-migration-<host> (harness.CellPKI). The CAs of all
+# migration on. Each host's certificate is of its cell's CA, in the Secret
+# ectobase-migration-<host> that core's chart requests. The CAs of all
 # cells are in the ConfigMap ectobase-central-trust, which core's release makes
 # and the cell's agent fills. The minimum uptime is the
 # chart's default, written out because it must stay: it makes a

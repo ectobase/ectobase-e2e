@@ -514,9 +514,10 @@ func boundTo(t *testing.T, g harness.Guest) string {
 // volumePluginLog is the log of host's ceph volumeplugin since when.
 func volumePluginLog(t *testing.T, host string, since time.Time) string {
 	t.Helper()
-	pod := strings.TrimSpace(kubectl(t, "-n", harness.SystemNamespace, "get", "pods", "-l", "app.kubernetes.io/component=volumeplugin",
+	namespace := harness.CellOf(host).Namespace
+	pod := strings.TrimSpace(kubectl(t, "-n", namespace, "get", "pods", "-l", "app.kubernetes.io/component=volumeplugin",
 		"--field-selector", "spec.nodeName="+host, "-o", "name"))
-	return kubectl(t, "-n", harness.SystemNamespace, "logs", pod, "--since-time", since.UTC().Format(time.RFC3339))
+	return kubectl(t, "-n", namespace, "logs", pod, "--since-time", since.UTC().Format(time.RFC3339))
 }
 
 // letGoCleanly reports whether the volumeplugin's log line says that it let go of
