@@ -81,7 +81,7 @@ func testLiveMigrationRefused(t *testing.T) {
 	g := guest(t, vmL)
 	address(t, g)
 	boot := bootID(t, g)
-	requestMigration(t, vmL, m.Status.Epoch, "Live", "")
+	requestMigration(t, vmL, m.Status.Epoch, "Live")
 	var why string
 	waitMachine(t, vmL, 2*time.Minute, "the Live request to be Blocked", func(m harness.Machine) (bool, error) {
 		if st := m.Status.Migration; st != nil && st.Phase != "" {

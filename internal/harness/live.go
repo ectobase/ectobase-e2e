@@ -24,9 +24,9 @@ import (
 //     through the cell's broker. It then advertises live migration, durable
 //     cancellation and paused receive;
 //   - ceph: --experimental-volume-writer-handoff;
-//   - core and evpn have no switch of their own: the MachineClass, the
-//     VolumeClass and the NetworkAttachmentClass evpn allow live migration
-//     (manifests/central.yaml), and the providers' capabilities decide.
+//   - core and evpn have no switch of their own: the VolumeClass and the
+//     NetworkAttachmentClass evpn allow live migration
+//     (manifests/central.yaml), and evpn says for each grant whether it can.
 //
 // WaitReady then fails unless every one of these took effect
 // (waitLiveMigration).

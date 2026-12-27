@@ -153,7 +153,8 @@ func rescheduled(t *testing.T) {
 
 	b := machine(t, vmB).Status.Host
 	old, m = guest(t, vmA), machine(t, vmA)
-	requestMigration(t, vmA, m.Status.Epoch, "Offline", cellOf(t, b).Name)
+	moveToCell(t, vmA, m.Status.Epoch, "Offline", cellOf(t, b))
 	arrived(waitMigrated(t, vmA, m.Status.Epoch, b), m, old)
+	selectCells(t, vmA, m.Spec.CellSelector)
 	waitMappings(t, 2)
 }

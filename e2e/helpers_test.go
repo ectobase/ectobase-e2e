@@ -265,41 +265,48 @@ func waitNextRun(t *testing.T, before harness.Machine, hosts ...string) harness.
 }
 
 // requestMigration asks central for Machine name's migration away from its assignment
-// of epoch, with mode. cell, unless it is "", is the cell to prefer. A host cannot be
-// asked for: the cell picks it.
-func requestMigration(t *testing.T, name string, epoch int64, mode, cell string) {
+// of epoch, with mode. Nothing names the place: the Machine's cellSelector says which
+// cells it may go to (moveToCell), and the cell picks the host.
+func requestMigration(t *testing.T, name string, epoch int64, mode string) {
 	t.Helper()
-	ann := map[string]any{
+	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": map[string]any{
 		"compute.ectobase.dev/migrate":      strconv.FormatInt(epoch, 10),
 		"compute.ectobase.dev/migrate-mode": mode,
-		"compute.ectobase.dev/migrate-cell": nil,
-	}
-	if cell != "" {
-		ann["compute.ectobase.dev/migrate-cell"] = cell
-	}
-	patch(t, name, map[string]any{"metadata": map[string]any{"annotations": ann}})
+	}}})
 }
 
-// moveWithin moves Machine name offline to the other host of cell-a, where it is. An
-// operator asks for its own cell: the place that central holds there is never on the
-// host that the Machine leaves, and cell-a has two.
+// moveWithin moves Machine name offline to the other host of cell-a, where it is, and
+// gives it back the cellSelector that it had. An operator asks for its own cell: the place
+// that central holds there is never on the host that the Machine leaves, and cell-a has two.
 func moveWithin(t *testing.T, name string) harness.Machine {
 	t.Helper()
 	before := machine(t, name)
 	to := otherCellAHost(t, before.Status.Host)
-	requestMigration(t, name, before.Status.Epoch, "Offline", harness.CellA.Name)
+	moveToCell(t, name, before.Status.Epoch, "Offline", harness.CellA)
 	after := waitMigrated(t, name, before.Status.Epoch, to)
 	oneMove(t, before, after)
+	selectCells(t, name, before.Spec.CellSelector)
 	return after
 }
 
-// moveToCell moves Machine name away from its assignment of epoch to cell c, the only
-// one that its selector allows from then on. The selector decides, and not the
-// migrate-cell hint, which only says which cell to prefer.
+// moveToCell asks for the move of Machine name away from its assignment of epoch to cell
+// c, the only one that its selector allows from then on. The selector counts for a recovery
+// too: a Machine that is to be free again gets its old one back (selectCells).
 func moveToCell(t *testing.T, name string, epoch int64, mode string, c *harness.Cell) {
 	t.Helper()
-	patch(t, name, map[string]any{"spec": map[string]any{"cellSelector": map[string]any{"matchLabels": map[string]any{harness.CellNameLabel: c.Name}}}})
-	requestMigration(t, name, epoch, mode, "")
+	selectCells(t, name, map[string]any{"matchLabels": map[string]any{harness.CellNameLabel: c.Name}})
+	requestMigration(t, name, epoch, mode)
+}
+
+// selectCells sets Machine name's cellSelector, or removes it if there is none. That alone
+// moves nothing.
+func selectCells(t *testing.T, name string, selector map[string]any) {
+	t.Helper()
+	var v any // null removes it
+	if selector != nil {
+		v = selector
+	}
+	patch(t, name, map[string]any{"spec": map[string]any{"cellSelector": v}})
 }
 
 func setPower(t *testing.T, name, power string) {

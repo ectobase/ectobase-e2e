@@ -244,7 +244,7 @@ What the opt-in sets (`internal/harness/live.go`, `values/live-*.yaml`):
 |---|---|
 | cloud-hypervisor | `disable-live-migration: false`, and a certificate per host for the migration stream, from its cell's CA, in the Secret `ectobase-migration-<host>`. Each end checks the other with the CAs of all cells, which come from central. `live-migration-min-uptime` stays at 10s: it makes a deadlock early in a guest's boot rarer (cloud-hypervisor#9463) |
 | ceph | `--experimental-volume-writer-handoff` |
-| evpn, core | no switch: the classes allow live migration (`manifests/central.yaml`) and the providers' capabilities decide |
+| evpn, core | no switch: the classes allow live migration (`manifests/central.yaml`), and evpn says for each interface whether it can |
 
 Up fails, naming the component, unless every host and the VolumePool then
 report that they support it, and the scenario checks what the network
@@ -256,14 +256,19 @@ which Down removes if a failed run left it.
 
 A drain of its host moves a Machine live to another host of its cell, if it can migrate
 live, and offline if not. To another cell a user moves it live as offline, with another
-mode:
+mode. No annotation names the cell: the Machine's selector does.
 
 ```
+kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge \
+  -p '{"spec":{"cellSelector":{"matchLabels":{"e2e.ectobase.dev/cell":"cell-b"}}}}'
 kubectl -n e2e annotate machines.compute.ectobase.dev demo \
   compute.ectobase.dev/migrate=$(kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.epoch}') \
-  compute.ectobase.dev/migrate-mode=Live compute.ectobase.dev/migrate-cell=cell-b
+  compute.ectobase.dev/migrate-mode=Live
 kubectl -n e2e get machines.compute.ectobase.dev demo -o jsonpath='{.status.migration}'
 ```
+
+The selector counts for a later recovery too, so widen it again once the Machine is there
+(`-p '{"spec":{"cellSelector":null}}'`).
 
 The scenario (`TestLiveMigration`, `e2e/livemigration_test.go`): a VM on
 cell-a that writes to its Ceph disk all the while moves to cell-a's other
@@ -445,8 +450,8 @@ docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/m
 ```
 
 To move it (offline: live migration is off by default), annotate it with its current
-`status.epoch` (`compute.ectobase.dev/migrate-cell` names the cell to prefer; the cell picks
-the host):
+`status.epoch`. Central picks a cell that `spec.cellSelector` allows, and the cell picks the
+host:
 
 ```
 kubectl -n e2e annotate machines.compute.ectobase.dev demo \

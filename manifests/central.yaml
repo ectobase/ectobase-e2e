@@ -23,8 +23,7 @@ spec:
 ---
 # The network class of the suite's interfaces: plugin evpn.ectobase.dev,
 # on the default fabric (the agents' and the controller's --fabric, the
-# cells' label), tap devices, live migration allowed. hostFencing keeps
-# its default, Required: the plugin cuts a lost host off.
+# cells' label), tap devices, live migration allowed.
 apiVersion: networking.ectobase.dev/v1alpha1
 kind: NetworkAttachmentClass
 metadata:

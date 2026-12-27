@@ -111,7 +111,8 @@ type Object struct {
 type Machine struct {
 	Metadata Meta `json:"metadata"`
 	Spec     struct {
-		Power string `json:"power"`
+		Power        string         `json:"power"`
+		CellSelector map[string]any `json:"cellSelector,omitempty"`
 	} `json:"spec"`
 	Status MachineStatus `json:"status"`
 }

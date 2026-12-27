@@ -82,8 +82,9 @@ func testCellDisconnect(t *testing.T) {
 	before := fmt.Sprintf("%s.e%d", vmA, a.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
 	start := fencedNow(t)
-	requestMigration(t, vmA, a.Status.Epoch, "Offline", harness.CellB.Name)
+	moveToCell(t, vmA, a.Status.Epoch, "Offline", harness.CellB)
 	m := waitMigrated(t, vmA, a.Status.Epoch, target)
+	selectCells(t, vmA, a.Spec.CellSelector) // it is to recover in cell-a below
 	oneMove(t, a, m)
 	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmA, m.Status.Epoch))
 	nothingFenced(t, start, vmA, "vm-a's offline move to cell-b")
