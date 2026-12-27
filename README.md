@@ -140,7 +140,7 @@ The scenarios run in order on one environment (`TestE2E` in
     still blocks.
 
 A Fence ends by itself (core `docs/operations.md`, *A Fence that stays*). Of a lost host's
-run Ceph blocks the old client until every OSD shows that it can write no more, 3 to 4 hours
+run Ceph blocks the old client until every OSD shows that it can write no more, up to 5 hours
 later, and so long the Fence stays while the VM is on that assignment. No scenario waits for
 that. They check that nobody else has anything to do (`HostHealthy` is `True`, and `Lifted`
 is `False` with the reason `EndsByItself`), that a cell's Fence goes once the assignment has

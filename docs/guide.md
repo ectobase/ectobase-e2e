@@ -781,7 +781,7 @@ HostHealthy=True HostLetGo: …
 …
 ```
 
-The host is fine again. The Fence stays for 3 to 4 hours, until Ceph forgets the old VM by itself, or until
+The host is fine again. The Fence stays for up to 5 hours, until Ceph forgets the old VM by itself, or until
 the VM leaves the cell. It blocks nothing else, and you have nothing to do about it.
 
 ### Stop central
