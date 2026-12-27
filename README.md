@@ -1,5 +1,10 @@
 # ectobase-e2e
 
+**New here? [docs/guide.md](docs/guide.md) starts ectobase on your computer and takes you through
+it step by step:** a first VM, disks, moving a VM while it runs, maintenance and failures. The short form is
+`nix develop`, `make demo-up`, `. hack/demo-env.sh`, and at the end `make demo-down`. The rest of this page is about the
+test suite.
+
 The end-to-end suite of [ectobase](https://github.com/ectobase/ectobase).
 It runs the whole system in one kind cluster on one host, with the real
 Helm charts and Nix-built images of core and the three providers, against
@@ -189,13 +194,16 @@ ceph and one for evpn, from the providers' CA, with which they serve every cell 
 
 - **Kernel modules.** It loads `rbd`, `vxlan`, `bridge`, `tun`,
   `sch_ingress`, `cls_bpf`, `act_gact`, `nf_tables`, `nft_ct`,
-  `nft_meta_bridge` and `dm_mod` into the host's kernel from a privileged container (on
-  NixOS, from the booted system's module tree), and leaves them loaded.
+  `nft_meta_bridge` and `dm_mod` (and `loop` and `xfs` with
+  `E2E_LOCAL_EPHEMERAL=1`) into the host's kernel from a privileged container
+  (on NixOS, from the booted system's module tree), and leaves them loaded.
   Calico's ipsets may make the kernel load `ip_set` and `xt_set`
   modules on demand.
 - **krbd mappings.** It maps Ceph volumes with the host's kernel (krbd).
   The mappings are global: Down unmaps them (forced if need be). The
   preflight refuses to start while one of the suite's pool exists.
+- **Loop devices.** Only with `E2E_LOCAL_EPHEMERAL=1`: one for each kind host, for an XFS file system in a
+  sparse file of 8 GiB in the node's own storage. They go with the nodes, and Down checks that.
 - **Network devices.** It creates them only inside the kind nodes' network
   namespaces; they go with the nodes.
 - **Images.** It loads `localhost/ectobase-e2e/{hostkit,registry}` (and
@@ -225,6 +233,25 @@ make e2e-test           # the scenarios against it (they expect a fresh one)
 make e2e-logs           # collect its logs
 make e2e-down           # remove it, then check the host is clean
 ```
+
+### The guide and its test
+
+`make demo-up` is `make e2e-up` with everything on: `E2E_LIVE_MIGRATION=1` ([below](#live-migration-experimental))
+and `E2E_LOCAL_EPHEMERAL=1`, which adds provider-local-ephemeral and its disks on the hosts
+(`internal/harness/localephemeral.go`). That one is off by default. The registry then asks for no login, as this
+provider takes public images only.
+
+`make demo-test` runs every command of [docs/guide.md](docs/guide.md) in such an environment of its own, and compares
+what they print with the guide (`TestGuide` in `e2e/guide_test.go`). `make demo-test E2E_REUSE=1` takes the one of
+`make demo-up`, which must have no VM. In the guide:
+
+- a block `sh` is run, and the block `text` after it is what it prints. `sh not-tested` is not run; the unit
+  test has the list of those;
+- each line of the output has to be there, in this order. Other lines may stand between them;
+- a word with a digit stands for any word with a digit, and `…` for any words;
+- a block with only `kubectl get` or `describe` is repeated until it fits, for up to 3 minutes.
+
+`cmd/demo` is the command `demo` of the guide, and [examples](examples) has its manifests.
 
 ### Live migration (experimental)
 
