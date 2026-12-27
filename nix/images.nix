@@ -27,7 +27,7 @@ in
       cp ${kmod}/bin/kmod opt/e2e/bin/kmod
       ln -s kmod opt/e2e/bin/modprobe
       mkdir opt/e2e/etc
-      cp ${pkgs.xfsprogs}/share/xfsprogs/mkfs/lts_5.10.conf opt/e2e/etc/xfs.conf
+      cp ${pkgs.xfsprogs.out}/share/xfsprogs/mkfs/lts_5.10.conf opt/e2e/etc/xfs.conf
     '';
     config = {
       Entrypoint = [ "/opt/e2e/bin/sh" ];
