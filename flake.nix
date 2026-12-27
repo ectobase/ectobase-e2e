@@ -35,7 +35,8 @@
         };
         # The CNI (nix/calico.nix).
         calico = import ./nix/calico.nix { inherit pkgs; };
-        certManager = import ./nix/cert-manager.nix { inherit pkgs; };
+        # It issues every certificate. Core pins it (nix/cert-manager.json there), and tests with it.
+        certManager = ectobase.lib.certManager { inherit pkgs; };
       in
       {
         # The tests in VMs (nix/vmtest): make test-vm and make test-vm-ephemeral run their
@@ -64,8 +65,10 @@
           inherit (ceph) ceph-test-image;
           inherit (e2eImages) image-e2e-hostkit image-e2e-registry;
           inherit (calico) calico-manifest image-calico-node image-calico image-calico-cni-plugins;
-          inherit (certManager) cert-manager-manifest image-cert-manager-controller image-cert-manager-cainjector
-            image-cert-manager-webhook;
+          cert-manager-manifest = certManager.manifest;
+          image-cert-manager-controller = certManager.images.controller;
+          image-cert-manager-cainjector = certManager.images.cainjector;
+          image-cert-manager-webhook = certManager.images.webhook;
           # The documentation site, with core's theme.
           docs = ectobase.lib.docs.mkSite {
             inherit pkgs;

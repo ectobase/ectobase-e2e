@@ -17,7 +17,7 @@ import (
 // is central's and every cell's Kubernetes, so there is one cert-manager for all.
 
 // CertManagerNamespace is cert-manager's namespace, and CertManagerManifest the flake
-// output of its manifest (nix/cert-manager.nix).
+// output of its manifest (core's nix/cert-manager.nix).
 const (
 	CertManagerNamespace = "cert-manager"
 	CertManagerManifest  = "cert-manager-manifest"
