@@ -168,7 +168,7 @@ func TestShellRepeats(t *testing.T) {
 var untested = []string{
 	"git clone https://github.com/ectobase/ectobase-e2e\ncd ectobase-e2e\nnix develop",
 	"make demo-up",
-	"ectoctl demo console web",
+	"ectoctl console web",
 	"make demo-down",
 	"hack/cleanup-host.sh",
 	"docker images 'localhost/ectobase-e2e/*'",

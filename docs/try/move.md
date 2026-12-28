@@ -24,9 +24,9 @@ goes on from the number on the disk:
 ```sh
 count='n=$(dd if=/dev/vda bs=4096 skip=51200 count=1 2>/dev/null | tr -d "\0"); while :; do n=$((n+1)); echo $n >/tmp/n; echo $n | dd of=/dev/vda bs=4096 seek=51200 conv=sync,notrunc,fsync 2>/dev/null; sleep 1; done'
 look='echo "memory: $(cat /tmp/n 2>/dev/null) disk: $(dd if=/dev/vda bs=4096 skip=51200 count=1 2>/dev/null | tr -d "\0")"'
-ectoctl demo console web -- "($count) >/dev/null 2>&1 &"
+ectoctl console web -- "($count) >/dev/null 2>&1 &"
 sleep 5
-ectoctl demo console web -- "$look"
+ectoctl console web -- "$look"
 ```
 
 ```text
@@ -36,7 +36,7 @@ memory: 5 disk: 5
 Linux makes a new ID at each boot. It tells you later whether the VM ran on or was started again:
 
 ```sh
-boot() { ectoctl demo console web -- cat /proc/sys/kernel/random/boot_id; }
+boot() { ectoctl console web -- cat /proc/sys/kernel/random/boot_id; }
 before=$(boot)
 ```
 
@@ -71,7 +71,7 @@ killed, nobody does that last step: that is why it prints the command before it 
 
 ```sh
 [ "$(boot)" = "$before" ] && echo "it ran on" || echo "it was started again"
-ectoctl demo console web -- "$look"
+ectoctl console web -- "$look"
 ```
 
 ```text
@@ -83,7 +83,7 @@ The VM was off for some seconds. What it had in memory is gone, and what it wrot
 the program again:
 
 ```sh
-ectoctl demo console web -- "($count) >/dev/null 2>&1 &"
+ectoctl console web -- "($count) >/dev/null 2>&1 &"
 sleep 10
 before=$(boot)
 ```
@@ -104,7 +104,7 @@ web    Running   ectobase-e2e-worker4   cell-b        3m
 
 ```sh
 [ "$(boot)" = "$before" ] && echo "it ran on" || echo "it was started again"
-ectoctl demo console web -- "$look"
+ectoctl console web -- "$look"
 ```
 
 ```text

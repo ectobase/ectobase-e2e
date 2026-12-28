@@ -12,7 +12,7 @@ after it was silent for more than two minutes.
 kubectl apply -f examples/network.yaml -f examples/web.yaml
 ectoctl start web
 kubectl patch machine web --type=merge -p '{"spec":{"cellSelector":null}}'
-ectoctl demo console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
+ectoctl console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
 node=$(kubectl get machine web -o jsonpath='{.status.host}')
 other=$(kubectl --context ectobase-demo-cell-a get hosts -o name | grep -v "$node\$" | cut -d/ -f2)
 run=$(kubectl get machine web -o jsonpath='{.status.executionEpoch}')
@@ -39,7 +39,7 @@ That took more than two and a half minutes. Now the cell starts the VM on its ot
 ```sh
 kubectl wait machine/web --for=jsonpath='{.status.host}'="$other" --timeout=5m
 ectoctl start web
-ectoctl demo console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
+ectoctl console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
 ```
 
 ```text
@@ -48,10 +48,14 @@ web runs on host ectobase-e2e-worker3 in the cell cell-a
 hello
 ```
 
-The VM is back, with its disk and its address. But the old one still runs too:
+The VM is back, with its disk and its address. But the old one still runs too. `ectoctl console web` opens the new
+one, so you go to the old host itself, and ask the program there that runs the VMs. `docker exec` stands for the way
+to a host that you would take in real life:
 
 ```sh
-ectoctl demo console web --epoch "$run" -- echo still here
+id=$(kubectl --context ectobase-demo-cell-a get machineinstance "web.e$run" -o jsonpath='{.metadata.uid}')
+vm=$(kubectl get machine web -o jsonpath='{.metadata.uid}')
+docker exec "$node" /opt/e2e/bin/e2e-console --id "$id" --machine-id "$vm" --epoch "$run" -- echo still here
 ```
 
 ```text
@@ -114,10 +118,11 @@ central is stopped. The cells still run.
 central does not answer
 ```
 
-Nobody can create or change a Machine now. But the VM runs, and its cell still looks after it:
+Nobody can create or change a Machine now. But the VM runs, and its cell still looks after it. Its console opens
+through the cell too:
 
 ```sh
-ectoctl demo console web -- uptime
+ectoctl --context ectobase-demo-cell-a console web -- uptime
 kubectl --context ectobase-demo-cell-a get machineinstances
 ```
 

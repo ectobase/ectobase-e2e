@@ -100,7 +100,9 @@ A host has room for four such VMs. Delete the Machine first, then the Volume and
 
 ## Its console
 
-`ectoctl demo console demo` connects you. ctrl-] ends it. What it does, one command at a time, is this. The run is in the API of the cell:
+`ectoctl -n e2e console demo` connects you, and ctrl-] leaves. With `-- 'ip -4 addr'` behind it, it runs one command.
+
+The tests need no API for that. They ask the machine runtime on the host, which also works for a VM whose host is cut off:
 
 ```sh
 m=machines.compute.ectobase.dev
@@ -109,9 +111,11 @@ epoch=$(kubectl -n e2e get $m demo -o jsonpath='{.status.executionEpoch}')
 cell=$(kubectl -n e2e get $m demo -o jsonpath='{.status.responsible.name}')
 mid=$(kubectl -n e2e get $m demo -o jsonpath='{.metadata.uid}')
 iid=$(kubectl --kubeconfig .e2e/$cell-admin.kubeconfig -n e2e get machineinstances.runtime.ectobase.dev demo.e$epoch -o jsonpath='{.metadata.uid}')
-docker exec $host /opt/e2e/bin/e2e-console --endpoint unix:///run/ectobase/eri/machine.sock \
+docker exec $host /opt/e2e/bin/e2e-console \
   --id $iid --machine-id $mid --epoch $epoch --timeout 60s -- 'ip -4 addr show dev eth0'
 ```
+
+A VM has one console: each of these takes it over from the one before.
 
 ## Move it and switch it off
 

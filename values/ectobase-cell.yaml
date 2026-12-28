@@ -30,6 +30,8 @@ controllerManager:
   enabled: false
 computelet:
   enabled: true
+  # The consoles of the VMs, for ectoctl console (https://ectobase.dev/operate/hosts/#consoles).
+  consolePort: 9444
   nodeSelector:
     ectobase.dev/host: "true"
   tolerations:

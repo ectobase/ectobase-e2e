@@ -76,44 +76,6 @@ func (e *Env) RunOf(ctx context.Context, m Machine) (Guest, error) {
 	return Guest{Node: x.Status.Host, Cell: c, Run: x.Metadata.Name, ID: x.Metadata.UID, MachineID: m.Metadata.UID, Epoch: x.Spec.Epoch}, nil
 }
 
-// FindRun is the run of the Machine ns/name by the word of the cells alone, so it needs no
-// central. epoch chooses the run; with 0 it is the newest one, for a run that was cut off
-// may still be on record at its host. A run without a host is none yet.
-func (e *Env) FindRun(ctx context.Context, ns, name string, epoch int64) (Guest, error) {
-	var found Guest
-	for _, c := range Cells {
-		var l List[Instance]
-		if err := e.CellGet(ctx, c, &l, "-n", ns, ResMachineInstance, "-l", labelMachine+"="+name); err != nil {
-			return Guest{}, err
-		}
-		if g := newestRun(c, l.Items, epoch); g.Epoch > found.Epoch {
-			found = g
-		}
-	}
-	if found.Epoch == 0 {
-		return Guest{}, fmt.Errorf("no cell runs %s/%s now", ns, name)
-	}
-	return found, nil
-}
-
-// The labels of a MachineInstance that name its Machine.
-const (
-	labelMachine    = "runtime.ectobase.dev/machine"
-	labelMachineUID = "runtime.ectobase.dev/machine-uid"
-)
-
-// newestRun is the run of the highest epoch among items of cell c, or that of epoch if it is
-// not 0. The zero Guest is none.
-func newestRun(c *Cell, items []Instance, epoch int64) (g Guest) {
-	for _, x := range items {
-		if x.Spec.Role != "Execution" || x.Status.Host == "" || x.Spec.Epoch <= g.Epoch || epoch != 0 && x.Spec.Epoch != epoch {
-			continue
-		}
-		g = Guest{Node: x.Status.Host, Cell: c, Run: x.Metadata.Name, ID: x.Metadata.UID, MachineID: x.Metadata.Labels[labelMachineUID], Epoch: x.Spec.Epoch}
-	}
-	return g
-}
-
 // instanceIn is m's MachineInstance of epoch in cell c.
 func (e *Env) instanceIn(ctx context.Context, c *Cell, m Machine, epoch int64) (i Instance, err error) {
 	err = e.CellGet(ctx, c, &i, "-n", m.Metadata.Namespace, ResMachineInstance, fmt.Sprintf("%s.e%d", m.Metadata.Name, epoch))
@@ -133,12 +95,12 @@ const (
 const consoleRetry = time.Second
 
 // Console runs script on g's serial console (e2e-console on g's host,
-// through the MachineRuntime's Exec) and returns its output and exit
+// through the MachineRuntime) and returns its output and exit
 // status. err is set only when the console itself failed: e2e-console's
 // 254 or 255, or docker exec's own failure. It runs e2e-console again,
 // every consoleRetry within timeout, only after a 254 (the runtime was
-// unreachable, refused the start, or another session held the console
-// the whole time): never after a 255, because the script may have run,
+// unreachable, refused the start, or another session took the console
+// before the script was typed): never after a 255, because the script may have run,
 // and a script such as WriteDataScript must not run twice. A script's
 // own status 254 or 255 reads as a console failure. A non-zero status
 // with standard error that is not e2e-console's own (docker exec's

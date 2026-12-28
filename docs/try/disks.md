@@ -17,7 +17,7 @@ ectoctl start web
 Write a word to the disk, 200 MiB behind its start, where the image has nothing:
 
 ```sh
-ectoctl demo console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
+ectoctl console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
 ```
 
 Now delete the VM, but not its disk:
@@ -40,7 +40,7 @@ web-root   Available            1m
 ```sh
 kubectl apply -f examples/web.yaml
 ectoctl start web
-ectoctl demo console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
+ectoctl console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
 ```
 
 ```text
@@ -75,7 +75,7 @@ The host has the disk, but a VM that runs does not get a new one: it needs to be
 
 ```sh
 ectoctl restart web
-ectoctl demo console web -- 'echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
+ectoctl console web -- 'echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
 ```
 
 ```text
@@ -120,7 +120,7 @@ Give it back to the VM, and look at its size in GiB and its content:
 ```sh
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
 ectoctl restart web
-ectoctl demo console web -- 'echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
+ectoctl console web -- 'echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
 ```
 
 ```text
@@ -139,9 +139,9 @@ Such a disk is for VMs that keep nothing, or that copy their data themselves:
 ```sh
 kubectl apply -f examples/scratch.yaml
 ectoctl start scratch
-ectoctl demo console scratch -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
+ectoctl console scratch -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
 ectoctl restart scratch
-ectoctl demo console scratch -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | grep -q hello && echo "still there" || echo "gone"'
+ectoctl console scratch -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | grep -q hello && echo "still there" || echo "gone"'
 ```
 
 ```text
@@ -153,7 +153,7 @@ Switching the VM off and on keeps the disk. Now move the VM to the other cell:
 
 ```sh
 ectoctl move scratch --to cell-b
-ectoctl demo console scratch -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | grep -q hello && echo "still there" || echo "gone"'
+ectoctl console scratch -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | grep -q hello && echo "still there" || echo "gone"'
 ```
 
 ```text

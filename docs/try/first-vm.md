@@ -57,7 +57,7 @@ cell-a looks after it. You may have the other host of cell-a.
 ## Its console
 
 ```sh
-ectoctl demo console web -- ip -4 addr show dev eth0
+ectoctl console web -- ip -4 addr show dev eth0
 ```
 
 ```text
@@ -67,10 +67,10 @@ inet 10.30.0.2/24 …
 ```
 
 This ran one command on the serial console of the VM. It has an address of the network.
-To type there yourself, leave the command out. `ctrl-]` brings you back:
+To type there yourself, leave the command out. The console follows the VM when it moves, and `ctrl-]` brings you back:
 
 ``` { .sh .not-tested }
-ectoctl demo console web
+ectoctl console web
 ```
 
 The VM is a very small Linux without a file system. It has a shell and the usual small tools,

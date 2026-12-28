@@ -216,21 +216,3 @@ func TestPingGaps(t *testing.T) {
 		t.Errorf("%q: lost %d, silence %v s, slowest %v ms (%v); want 5, 3.1, 2500", out, lost, silence, slowest, ok)
 	}
 }
-
-func TestNewestRun(t *testing.T) {
-	run := func(role string, epoch int64, host string) (x Instance) {
-		x.Metadata = Meta{Name: fmt.Sprintf("web.e%d", epoch), UID: "u", Labels: map[string]string{labelMachineUID: "m"}}
-		x.Spec.Role, x.Spec.Epoch, x.Status.Host = role, epoch, host
-		return x
-	}
-	items := []Instance{run("Assignment", 9, ""), run("Execution", 3, "h2"), run("Execution", 2, "h1"), run("Execution", 4, ""), run("MigrationTarget", 5, "h1")}
-	if g := newestRun(CellA, items, 0); g.Epoch != 3 || g.Node != "h2" || g.Run != "web.e3" || g.MachineID != "m" || g.Cell != CellA {
-		t.Errorf("the newest run is %+v, want web.e3 on h2", g)
-	}
-	if g := newestRun(CellA, items, 2); g.Epoch != 2 || g.Node != "h1" {
-		t.Errorf("the run of epoch 2 is %+v", g)
-	}
-	if g := newestRun(CellA, items, 7); g.Epoch != 0 {
-		t.Errorf("there is no run of epoch 7: %+v", g)
-	}
-}

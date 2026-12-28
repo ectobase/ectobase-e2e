@@ -12,7 +12,7 @@ here wait.
 kubectl apply -f examples/network.yaml -f examples/web.yaml
 ectoctl start web
 kubectl patch machine web --type=merge -p '{"spec":{"cellSelector":null}}'
-ectoctl demo console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
+ectoctl console web -- 'echo hello | dd of=/dev/vda bs=1M seek=200 conv=sync,notrunc 2>/dev/null; sync'
 ```
 
 ## Cut a cell off from central
@@ -21,7 +21,7 @@ Central runs, and cell-b does not reach it. Put the VM there first:
 
 ```sh
 ectoctl move web --to cell-b
-boot() { ectoctl demo console web -- cat /proc/sys/kernel/random/boot_id; }
+boot() { ectoctl console web -- cat /proc/sys/kernel/random/boot_id; }
 before=$(boot)
 ectoctl demo break cell cell-b
 kubectl wait computecell/cell-b --for=condition=Lost --timeout=5m
@@ -98,7 +98,7 @@ off. Central believes you. This order is so dangerous that ectoctl does not have
 kubectl annotate computecell cell-b --overwrite compute.ectobase.dev/exclusion-confirmed="$(loss)"
 kubectl wait machine/web --for=jsonpath='{.status.responsible.name}'=cell-a --timeout=10m
 ectoctl start web
-ectoctl demo console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
+ectoctl console web -- 'dd if=/dev/vda bs=1M skip=200 count=1 2>/dev/null | head -n 1'
 ```
 
 ```text

@@ -4,8 +4,6 @@
 // Command ectoctl-demo is an extension of ectoctl for the environment of make demo-up
 // (https://e2e.ectobase.dev/try/): "ectoctl demo" starts it. It has what only this environment can do:
 //
-//	ectoctl demo console NAME                     the serial console of a VM, until ctrl-]
-//	ectoctl demo console NAME [--epoch N] -- CMD  one command on it, with its output and exit status
 //	ectoctl demo break host|cell|central [NAME]   cut a host off its cell, or a cell off central, or stop central
 //	ectoctl demo repair host|cell|central [NAME]  undo that
 //
@@ -18,21 +16,14 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
-	"strconv"
-	"strings"
 	"syscall"
-	"time"
 
 	"github.com/ectobase/ectobase-e2e/internal/harness"
 )
 
 const usage = `usage:
-  ectoctl demo console NAME                     the serial console of a VM, until ctrl-]
-  ectoctl demo console NAME [--epoch N] -- CMD  one command on it
   ectoctl demo break host NAME                  cut a host off its cell
   ectoctl demo break cell NAME                  cut a cell off central
   ectoctl demo break central                    stop central
@@ -63,94 +54,40 @@ func run(ctx context.Context, args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	switch c.verb {
-	case "console":
-		return console(ctx, e, c)
-	case "break":
+	if c.verb == "break" {
 		return 0, breakIt(ctx, e, c)
-	default:
-		return 0, repair(ctx, e, c)
 	}
+	return 0, repair(ctx, e, c)
 }
 
 // call is a parsed command line. kind is what break and repair are for.
 type call struct {
 	verb, kind, name string
-	command          string // console
-	epoch            int64  // console
 }
 
-// parse reads the command line. Flags may stand before and after the name.
+// parse reads the command line.
 func parse(args []string) (call, error) {
-	if len(args) == 0 {
+	if len(args) < 2 || args[0] != "break" && args[0] != "repair" {
 		return call{}, errUsage
 	}
-	c := call{verb: args[0]}
-	args = args[1:]
-	if i := slices.Index(args, "--"); i >= 0 {
-		c.command = strings.Join(args[i+1:], " ")
-		if c.verb != "console" || c.command == "" {
-			return call{}, errUsage
-		}
-		args = args[:i]
-	}
-	var names []string
-	for i := 0; i < len(args); i++ {
-		flag, value, inline := strings.Cut(args[i], "=")
-		next := func() (string, error) {
-			if inline {
-				return value, nil
-			}
-			if i++; i == len(args) {
-				return "", fmt.Errorf("%s needs a value", flag)
-			}
-			return args[i], nil
-		}
-		switch {
-		case !strings.HasPrefix(flag, "-"):
-			names = append(names, args[i])
-		case c.verb == "console" && flag == "--epoch":
-			v, err := next()
-			if err == nil {
-				c.epoch, err = strconv.ParseInt(v, 10, 64)
-			}
-			if err != nil || c.epoch <= 0 {
-				return call{}, fmt.Errorf("--epoch needs a number above 0")
-			}
-		default:
-			return call{}, errUsage
-		}
-	}
-	switch c.verb {
-	case "console":
-		if len(names) != 1 {
-			return call{}, errUsage
-		}
-		c.name = names[0]
+	c := call{verb: args[0], kind: args[1]}
+	names := args[2:]
+	switch {
+	case c.kind == "central" && len(names) == 0:
 		return c, nil
-	case "break", "repair":
-		if len(names) == 0 {
-			return call{}, errUsage
+	case c.kind == "host" && len(names) == 1:
+		if harness.CellOf(names[0]) == nil {
+			return call{}, fmt.Errorf("there is no host %q; there are %v", names[0], harness.AllHosts())
 		}
-		c.kind = names[0]
-		switch {
-		case c.kind == "central" && len(names) == 1:
-			return c, nil
-		case c.kind == "host" && len(names) == 2:
-			if harness.CellOf(names[1]) == nil {
-				return call{}, fmt.Errorf("there is no host %q; there are %v", names[1], harness.AllHosts())
-			}
-		case c.kind == "cell" && len(names) == 2:
-			if harness.CellNamed(names[1]) == nil {
-				return call{}, fmt.Errorf("there is no cell %q; there are %v", names[1], harness.Cells)
-			}
-		default:
-			return call{}, errUsage
+	case c.kind == "cell" && len(names) == 1:
+		if harness.CellNamed(names[0]) == nil {
+			return call{}, fmt.Errorf("there is no cell %q; there are %v", names[0], harness.Cells)
 		}
-		c.name = names[1]
-		return c, nil
+	default:
+		return call{}, errUsage
 	}
-	return call{}, errUsage
+	c.name = names[0]
+	return c, nil
 }
 
 // environment is what make demo-up made in the repository of this program, bin/ectoctl-demo.
@@ -168,31 +105,6 @@ func environment() (*harness.Env, error) {
 		err = errors.New("there is no environment: make demo-up makes one")
 	}
 	return e, err
-}
-
-// consoleTimeout bounds one command on a console, the wait for the guest's shell included.
-const consoleTimeout = 2 * time.Minute
-
-func console(ctx context.Context, e *harness.Env, c call) (int, error) {
-	g, err := e.FindRun(ctx, harness.TenantNamespace, c.name, c.epoch)
-	if err != nil {
-		return 1, err
-	}
-	if c.command != "" {
-		out, rc, err := e.Console(ctx, g, c.command, consoleTimeout)
-		fmt.Print(out)
-		return rc, err
-	}
-	fmt.Printf("%s runs on %s (%s, epoch %d). ctrl-] ends the session.\n", c.name, g.Node, g.Cell, g.Epoch)
-	// docker's terminal is raw already, and the container's gets raw by stty: every key goes
-	// to the guest.
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-it", g.Node, "sh", "-c", `stty raw -echo && exec "$@"`, "sh",
-		harness.ConsolePath, "--endpoint", harness.MachineEndpoint, "--id", g.ID, "--machine-id", g.MachineID,
-		"--epoch", strconv.FormatInt(g.Epoch, 10), "--interactive")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err = cmd.Run()
-	fmt.Println()
-	return 0, err
 }
 
 func breakIt(ctx context.Context, e *harness.Env, c call) error {
