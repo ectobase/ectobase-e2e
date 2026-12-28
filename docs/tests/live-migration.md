@@ -28,7 +28,7 @@ An environment keeps the setting with which it was made. `TestE2E` refuses one w
 
 | Component | Setting |
 |---|---|
-| Cloud Hypervisor | `disable-live-migration: false`, and a certificate for each host from the CA of its cell, in the Secret `ectobase-migration-<host>`. Each end checks the other with the CAs of all cells, which come from central. `live-migration-min-uptime` stays at 10 s: it makes a deadlock early in a guest's boot rarer ([cloud-hypervisor#9463](https://github.com/cloud-hypervisor/cloud-hypervisor/issues/9463)) |
+| Cloud Hypervisor | `disable-live-migration: false`, and a certificate for each host from the CA of its cell, in the Secret `ectobase-migration-<host>`. Each end checks the other with the CAs of all cells, which come from central. |
 | Ceph | `--experimental-volume-writer-handoff` |
 | evpn and core | nothing. The classes allow it (`manifests/central.yaml`), and evpn says for each interface whether it can |
 

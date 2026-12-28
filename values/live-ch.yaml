@@ -5,11 +5,7 @@
 # migration on. Each host's certificate is of its cell's CA, in the Secret
 # ectobase-migration-<host> that core's chart requests. The CAs of all
 # cells are in the ConfigMap ectobase-central-trust, which core's release makes
-# and the cell's agent fills. The minimum uptime is the
-# chart's default, written out because it must stay: it makes a
-# cloud-hypervisor deadlock early in a guest's boot rarer
-# (cloud-hypervisor#9463).
+# and the cell's agent fills.
 machineruntime:
   flags:
     disable-live-migration: false
-    live-migration-min-uptime: 10s
