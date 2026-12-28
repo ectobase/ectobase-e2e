@@ -50,6 +50,9 @@ func TestLiveMigration(t *testing.T) {
 	runScenarios(t, []scenario{
 		{"LiveMigration", testLiveMigration},
 		{"LiveDisk", testLiveDisk},
+		{"LiveDiskKilledRuntime", testKilledWhilePlugging},
+		{"LiveDiskKeptByGuest", testGuestKeepsDisk},
+		{"LiveDiskAsManyAsAllowed", testAsManyDisks},
 		{"LiveMigrationHeldSource", testHeldSource},
 		{"LiveMigrationBetweenCells", testLiveBetweenCells},
 		{"Cleanup", func(t *testing.T) { cleanup(t, vmL, vmP) }},

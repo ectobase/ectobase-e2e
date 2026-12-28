@@ -85,6 +85,17 @@ The VM gets a second disk while it runs (`e2e/livedisk_test.go`) and writes to i
 taken away and given back. The VM keeps its boot ID through all of that. It finds the disk by its serial number each time. After the move the disk has every
 write that it acknowledged. `arrivedSeconds` in `artifacts/record/live-disk.json` says how long the disk took to arrive.
 
+### When something goes wrong with a disk
+
+Three scenarios with the same VM. In each it is the same guest before and after, at the same epoch, and nothing is fenced.
+
+- **The machine runtime is killed while it plugs a disk.** The host stops the VMM and kills the runtime at the moment in which the runtime has it on
+  record that it plugs the disk, and not yet that the disk is in. The next runtime asks the VMM, and the guest has the disk once. The moment is short, so the
+  scenario tries up to four times, and fails if it never hits it.
+- **The guest does not let go of a disk.** Its ACPI event driver is unbound, so it does not hear that the disk is to leave. The VM runs on and writes to the
+  disk, and the Machine says that the disk waits for the guest. Once the driver is back, the disk leaves by itself.
+- **As many disks as a Machine may have**: 28 with its interface. The guest gets them all while it runs, the API refuses one more, and they leave again.
+
 ### With a source that cannot let go
 
 A process on the source keeps the disk open (`e2e/heldsource_test.go`). So the source does not let go within the deadline of the volumeprovider, and is
