@@ -44,6 +44,9 @@ A cell-apiserver accepts only the certificates of its own cell. In central, the 
 reads and writes only the objects of that cell: not the other cell's, not its grants, not central's own. No cell changes an
 assignment that was made, or says in central which host has a disk or an interface.
 
+A user with the right to it opens the console of vm-a with `ectoctl`, through central. A second session takes over from the
+first. A user without the right is refused.
+
 ## DrainOffline { #drain-offline }
 
 vm-a moves offline next to vm-b. Then a host is drained, and its cell moves the VM there offline, without central. Neither

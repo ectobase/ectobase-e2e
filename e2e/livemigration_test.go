@@ -136,6 +136,8 @@ func testLiveMigrationRefused(t *testing.T) {
 //     and no client was ever on Ceph's blocklist. A source that does not let
 //     go in time is cut off, which is another case (testHeldSource) and fails
 //     this one;
+//   - a user who has vm-l's console open is told that the run is over, gets it again at the
+//     target, and types into the same guest;
 //   - the source's mapping, device, user, units and tap go;
 //   - it was live: the attempt in the record of who runs it (the cell's, or central's
 //     of a move between cells), the source's report of that attempt, no Fence.
@@ -323,8 +325,12 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 	time.Sleep(3 * time.Second)
 
 	before := osdMapNow(t)
-	requested := guestClock(t, src)
+	requested, clockAt := guestClock(t, src), time.Now()
+	// After guestClock: each command of the suite takes the console over.
+	console := openConsole(t, consoleUser(t, "console-user", "get", "create"), vmL)
+	console.runs(t, `echo "before $(`+readBootID+`)"`, "before "+boot)
 	rec.RequestedAt = time.Now()
+	requested += rec.RequestedAt.Sub(clockAt).Seconds()
 	request()
 	var r harness.Machine
 	if len(cells) == 1 {
@@ -348,6 +354,10 @@ func movesLive(t *testing.T, m harness.Machine, to, name string, request func())
 	rec.SourceGoneSeconds = time.Since(rec.RequestedAt).Seconds()
 
 	// The guest runs on at the target.
+	console.sees(t, "is over")
+	console.sees(t, "the console is open again")
+	console.runs(t, `echo "after $(`+readBootID+`)"`, "after "+boot)
+	console.leave(t)
 	time.Sleep(5 * time.Second)
 	if id := bootID(t, dst); id != boot {
 		t.Errorf("%s's boot id went from %s to %s: it rebooted", vmL, boot, id)

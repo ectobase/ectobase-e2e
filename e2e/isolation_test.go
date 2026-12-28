@@ -39,6 +39,7 @@ import (
 //     even of its own: which host has what stays in the cell. cell-a moves neither its
 //     instance nor a grant to cell-b, and writes cell-b's heartbeat Lease no more than
 //     cell-b's objects.
+//   - A tenant's user opens the console of its VM through central (consoleOfTenant).
 func testCellIsolation(t *testing.T) {
 	for _, c := range harness.Cells {
 		for _, o := range harness.Cells {
@@ -147,6 +148,8 @@ func testCellIsolation(t *testing.T) {
 	}
 	_, err = asCell(t, harness.CellA, "-n", harness.CellNamespace, "annotate", harness.ResLease, harness.CellLease(harness.CellB.Name), "e2e.ectobase.dev/probe=1", "--overwrite")
 	refused(t, err, "Forbidden", "cell-a's principal writing cell-b's heartbeat Lease")
+
+	consoleOfTenant(t)
 }
 
 // grantsOfInstance are the grants of instance inst in central, as
@@ -190,14 +193,21 @@ func otherCell(c *harness.Cell) *harness.Cell {
 
 // asCell runs kubectl against central as cell c's principal, with the very
 // certificate c's agent authenticates with (harness.CellCertificate): nothing
-// else authenticates the request. The key goes into a kubeconfig of the test's temporary directory (0600), never into
-// a command line or a log.
+// else authenticates the request.
 func asCell(t *testing.T, c *harness.Cell, args ...string) (string, error) {
 	t.Helper()
 	crt, key, err := env.CellCertificate(ctx, c)
 	if err != nil {
 		t.Fatalf("reading %s's certificate for central: %v", c.Name, err)
 	}
+	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", centralKubeconfig(t, c.Name, "client-certificate-data: "+crt, "client-key-data: "+key)}, args...)...)
+}
+
+// centralKubeconfig is a kubeconfig for central of a user with credentials, the lines of
+// its entry. It is in the test's temporary directory (0600): they never go into a command
+// line or a log.
+func centralKubeconfig(t *testing.T, user string, credentials ...string) string {
+	t.Helper()
 	server := strings.TrimSpace(kubectl(t, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}"))
 	caData := strings.TrimSpace(kubectl(t, "config", "view", "--raw", "--minify", "-o", "jsonpath={.clusters[0].cluster.certificate-authority-data}"))
 	body := fmt.Sprintf(`apiVersion: v1
@@ -210,18 +220,17 @@ clusters:
 users:
   - name: %s
     user:
-      client-certificate-data: %s
-      client-key-data: %s
+      %s
 contexts:
   - name: principal
     context: {cluster: central, user: %s}
 current-context: principal
-`, server, caData, c.Name, crt, key, c.Name)
-	p := filepath.Join(t.TempDir(), c.Name+".kubeconfig")
+`, server, caData, user, strings.Join(credentials, "\n      "), user)
+	p := filepath.Join(t.TempDir(), user+".kubeconfig")
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return harness.Run(ctx, "kubectl", append([]string{"--kubeconfig", p}, args...)...)
+	return p
 }
 
 // crossCellKubeconfig is a kubeconfig with the client certificate of the

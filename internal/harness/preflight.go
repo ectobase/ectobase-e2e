@@ -14,7 +14,7 @@ import (
 )
 
 // Tools are the programs the harness runs (the dev shell has them all).
-var Tools = []string{"docker", "kind", "kubectl", "helm", "nix", "go", "oras", "skopeo"}
+var Tools = []string{"docker", "kind", "kubectl", "helm", "nix", "go", "oras", "skopeo", "ectoctl"}
 
 // MinFreeGiB is the free space the preflight wants on the filesystems of
 // Docker's root and /nix/store: E2E_MIN_FREE_GIB, 32 when unset (an

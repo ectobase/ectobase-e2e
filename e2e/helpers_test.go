@@ -406,7 +406,7 @@ func readData(t *testing.T, g harness.Guest) string {
 // bootID is the guest kernel's boot id: a new one each boot.
 func bootID(t *testing.T, g harness.Guest) string {
 	t.Helper()
-	out := strings.TrimSpace(run(t, g, "cat /proc/sys/kernel/random/boot_id", time.Minute))
+	out := strings.TrimSpace(run(t, g, readBootID, time.Minute))
 	if len(out) != 36 {
 		t.Fatalf("the boot id of %s: %q", g.ID, out)
 	}

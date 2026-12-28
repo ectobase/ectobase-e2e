@@ -73,6 +73,7 @@ The host of the VM is drained, and the cell moves it to the other host. The test
 - the target writes nothing before the source let go of the disk: its device and its writable mapping are gone from the host, and the lock and the watch
   of the image have passed over;
 - no client is on Ceph's blocklist;
+- a user who has the console of the VM open is told that the run is over, and types into the same guest at the target;
 - the mapping, the user of Ceph, the units and the network device of the source go by themselves.
 
 The durations, the downtime and the evidence are in `artifacts/record/live-migration-<time>.json`.
