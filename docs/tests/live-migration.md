@@ -60,7 +60,8 @@ kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec"
 
 ## The scenarios
 
-`TestLiveMigration` in `e2e/livemigration_test.go` runs three moves with one VM. It writes to its disk in Ceph all the while.
+`TestLiveMigration` in `e2e/livemigration_test.go` runs four moves with one VM. In three of them it writes to its boot disk in Ceph all the
+while, and in one to a disk that it got while it ran.
 
 ### Within a cell
 
@@ -77,6 +78,12 @@ The host of the VM is drained, and the cell moves it to the other host. The test
 - the mapping, the user of Ceph, the units and the network device of the source go by themselves.
 
 The durations, the downtime and the evidence are in `artifacts/record/live-migration-<time>.json`.
+
+### With a disk that came while the VM ran
+
+The VM gets a second disk while it runs (`e2e/livedisk_test.go`) and writes to it. Its host is drained, and it moves live with both disks. Then the disk is
+taken away and given back. The VM keeps its boot ID through all of that. It finds the disk by its serial number each time. After the move the disk has every
+write that it acknowledged. `arrivedSeconds` in `artifacts/record/live-disk.json` says how long the disk took to arrive.
 
 ### With a source that cannot let go
 

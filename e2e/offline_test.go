@@ -19,12 +19,12 @@ const dataVolume = vmA + "-data"
 // testOfflineMigration (spec §4.3 and §8.1). vm-a and vm-b share a cell-a
 // host (colocate, at the start of the drain).
 //  0. An operator reschedules vm-a, and it is brought back (rescheduled).
-//  1. An empty data Volume is added to the running vm-a. Its grant is
-//     Ready and it is staged on vm-a's host (a third mapping there), but
-//     the guest has no new disk for 30 s: core has no hot-plug (recorded gap).
+//  1. An empty data Volume is added to the running vm-a, and the guest gets it: it
+//     finds the disk by the serial number of its Volume, writes to it, and
+//     did not reboot. Its host has a third mapping.
 //  2. vm-a migrates in Offline mode to the other cell-a host (moveWithin). It
-//     boots again at a new assignment with the same IP, MAC and boot disk, now
-//     with the data disk, which takes a write; vm-b reaches it; the source
+//     boots again at a new assignment with the same IP, MAC and boot disk, and
+//     with the data disk and what was written to it; vm-b reaches it; the source
 //     runs none of the old instance's units. The old epoch left no Fence.
 //  3. The data volume is removed from vm-a's spec: it is hot-unplugged.
 //     The guest loses the device, the mapping, the grants (central's and the
@@ -48,24 +48,23 @@ func testOfflineMigration(t *testing.T) {
 
 	apply(t, dataVolumeYAML(dataVolume))
 	waitVolume(t, dataVolume)
+	oldBoot, added := bootID(t, old), time.Now()
 	setVolumes(t, vmA, dataVolume)
+	dev := diskOf(t, old, dataVolume)
+	arrived := time.Since(added)
 	attachmentOf(t, dataVolume, old)
 	waitMappingsOn(t, from, 3)
-	// The volume is staged; give a late attach time to show, and require
-	// the guest's disks to stay the same throughout.
-	for i := range 7 {
-		if i > 0 {
-			time.Sleep(5 * time.Second)
-		}
-		if after := disks(t, old); !slices.Equal(after, before) {
-			t.Fatalf("vm-a's disks went from %+v to %+v without it being created again: core hot-plugs volumes now; update spec §8.1 and this scenario", before, after)
-		}
+	if id := bootID(t, old); id != oldBoot {
+		t.Fatalf("vm-a's boot id went from %s to %s as it got a disk: it rebooted", oldBoot, id)
 	}
+	if after := disks(t, old); len(after) != len(before)+1 {
+		t.Fatalf("with the data disk vm-a has the disks %+v, want one more than %+v", after, before)
+	}
+	written := writeReadDevice(t, old, dev)
 	record(t, "data-volume.json", map[string]any{
-		"hotPlug":            false,
-		"stagedWhileRunning": true,
-		"host":               from,
-		"note":               "a volume added to a running Machine is staged on its host but reaches the guest only when the machine is created again",
+		"hotPlug":        true,
+		"arrivedSeconds": arrived.Seconds(),
+		"host":           from,
 	})
 
 	m := moveWithin(t, vmA)
@@ -80,7 +79,10 @@ func testOfflineMigration(t *testing.T) {
 	if len(moved) != len(before)+1 {
 		t.Fatalf("after the offline migration vm-a has the disks %+v, want one more than %+v", moved, before)
 	}
-	dev := dataDisk(t, g, moved)
+	dev = diskOf(t, g, dataVolume)
+	if got := deviceHash(t, g, dev); got != written {
+		t.Errorf("after the offline migration the data disk hashes to %s, want %s", got, written)
+	}
 	writeReadDevice(t, g, dev)
 	ping(t, guest(t, vmB), s.ipA)
 	instanceGone(t, from, old.ID, 5*time.Minute)

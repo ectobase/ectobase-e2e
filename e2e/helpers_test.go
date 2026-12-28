@@ -797,31 +797,58 @@ func disks(t *testing.T, g harness.Guest) []vdisk {
 	return ds
 }
 
-// dataDisk is the device of g's one data volume: its only writable disk
-// besides the boot volume vda. It fails the test unless g has exactly one.
-func dataDisk(t *testing.T, g harness.Guest, ds []vdisk) string {
+// diskOf waits until g has the disk of the Volume vol, and returns its device. The disk's
+// serial number says which one it is: the first 20 characters of the Volume's UID. The guest
+// has no udev, which would make /dev/disk/by-id/virtio-<serial> of it.
+func diskOf(t *testing.T, g harness.Guest, vol string) string {
 	t.Helper()
-	var data []string
-	for _, d := range ds {
-		if d.Name != "vda" && !d.ReadOnly {
-			data = append(data, d.Name)
+	serial := volumeUID(t, vol)[:20]
+	var dev string
+	eventually(t, 2*time.Minute, fmt.Sprintf("a disk with the serial number %s of %s in %s", serial, vol, g.ID), func() (bool, string, error) {
+		out, rc, err := env.Console(ctx, g, `for d in /sys/block/vd*; do echo "${d##*/} $(cat "$d/serial")"; done`, time.Minute)
+		if err != nil {
+			return false, out, err
 		}
-	}
-	if len(data) != 1 {
-		t.Fatalf("%s has %d writable disks besides vda, want 1: %+v", g.ID, len(data), ds)
-	}
-	return "/dev/" + data[0]
+		if rc != 0 {
+			return false, out, fmt.Errorf("reading the serial numbers of the disks of %s exited %d", g.ID, rc)
+		}
+		var devs []string
+		for line := range strings.Lines(out) {
+			if f := strings.Fields(line); len(f) == 2 && f[1] == serial {
+				devs = append(devs, "/dev/"+f[0])
+			}
+		}
+		if len(devs) > 1 {
+			t.Fatalf("%s has the disks %v with the serial number %s", g.ID, devs, serial)
+		}
+		if len(devs) == 1 {
+			dev = devs[0]
+		}
+		return dev != "", out, nil
+	})
+	return dev
 }
 
 // writeReadDevice writes 4 MiB of random data to the start of g's device
-// dev and fails unless the same data reads back (both with O_DIRECT).
-func writeReadDevice(t *testing.T, g harness.Guest, dev string) {
+// dev and fails unless the same data reads back (both with O_DIRECT). It returns its SHA-256.
+func writeReadDevice(t *testing.T, g harness.Guest, dev string) string {
 	t.Helper()
 	out := run(t, g, fmt.Sprintf(`dd if=/dev/urandom of=/tmp/dev.blk bs=1M count=4 2>/dev/null && dd if=/tmp/dev.blk of=%[1]s bs=1M count=4 oflag=direct conv=notrunc 2>/dev/null && dd if=%[1]s of=/tmp/dev.rd bs=1M count=4 iflag=direct 2>/dev/null && sha256sum /tmp/dev.blk /tmp/dev.rd`, dev), 2*time.Minute)
 	f := strings.Fields(out)
 	if len(f) != 4 || f[0] != f[2] {
 		t.Fatalf("what was written to %s on %s does not read back: %q", dev, g.ID, out)
 	}
+	return f[0]
+}
+
+// deviceHash is the SHA-256 of what writeReadDevice wrote to g's device dev.
+func deviceHash(t *testing.T, g harness.Guest, dev string) string {
+	t.Helper()
+	f := strings.Fields(run(t, g, fmt.Sprintf(`dd if=%s bs=1M count=4 iflag=direct 2>/dev/null | sha256sum`, dev), 2*time.Minute))
+	if len(f) != 2 {
+		t.Fatalf("reading %s on %s: %q", dev, g.ID, f)
+	}
+	return f[0]
 }
 
 // record writes v as JSON to artifacts/record/<name>: the Stage 0 record's

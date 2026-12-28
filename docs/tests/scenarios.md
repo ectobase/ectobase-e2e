@@ -56,8 +56,9 @@ that is deleted.
 ## OfflineMigration { #offline-migration }
 
 vm-a gets a new place on request (`compute.ectobase.dev/reschedule`), on any other host of either cell, and is brought back.
-Then a data disk is added while it runs. The host gets the disk ready, but the VM does not see it, as there is no hot-plug.
-After an offline move the disk is there. Then it is taken away while the VM runs.
+Then a data disk is added while it runs. The VM gets it at once, without a reboot, and finds it by its serial number, which
+is the beginning of the Volume's UID. After an offline move the disk is there with its data. Then it is taken away while
+the VM runs.
 
 ## SameHostRecovery { #same-host-recovery }
 

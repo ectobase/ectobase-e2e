@@ -49,6 +49,7 @@ func TestLiveMigration(t *testing.T) {
 	}
 	runScenarios(t, []scenario{
 		{"LiveMigration", testLiveMigration},
+		{"LiveDisk", testLiveDisk},
 		{"LiveMigrationHeldSource", testHeldSource},
 		{"LiveMigrationBetweenCells", testLiveBetweenCells},
 		{"Cleanup", func(t *testing.T) { cleanup(t, vmL, vmP) }},

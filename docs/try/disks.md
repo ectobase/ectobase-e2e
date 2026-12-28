@@ -63,28 +63,19 @@ kubectl wait volume/web-data --for=condition=Ready --timeout=2m
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
 ```
 
+The VM gets it within seconds, while it runs. Wait for it there, write to it, and read:
+
 ```sh
-kubectl wait machineinstance -l runtime.ectobase.dev/machine=web --for=jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'=VolumeNotPlugged --timeout=1m
+ectoctl console web -- 'until [ -b /dev/vdc ]; do sleep 1; done; echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
 ```
 
 ```text
-… condition met
-```
-
-The host has the disk, but a VM that runs does not get a new one: it needs to be switched off and on:
-
-```sh
-ectoctl restart web
-ectoctl console web -- 'echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
-```
-
-```text
-…
 my data
 ```
 
 The second disk is `/dev/vdc`. `/dev/vdb` is a small read-only disk with the configuration of the VM, which
-every VM gets.
+every VM gets. In a VM with more disks, go by the serial number and not by the letter: it is the beginning of the
+Volume's UID, in `/sys/block/vdc/serial`. A Linux with udev has the disk as `/dev/disk/by-id/virtio-<serial>` too.
 
 ## Grow it
 
@@ -115,16 +106,14 @@ volume.storage.ectobase.dev/web-data patched
 volume.storage.ectobase.dev/web-data condition met
 ```
 
-Give it back to the VM, and look at its size in GiB and its content:
+Give it back to the VM, which still runs, and look at its size in GiB and its content:
 
 ```sh
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
-ectoctl restart web
-ectoctl console web -- 'echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
+ectoctl console web -- 'until [ -b /dev/vdc ]; do sleep 1; done; echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
 ```
 
 ```text
-…
 size: 2 GiB
 my data
 ```
