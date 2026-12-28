@@ -34,6 +34,7 @@ const (
 //   - After the move only the target maps the disk. After the disk was taken away nobody does,
 //     and its grants and its user are gone.
 //   - The disk has the same content when it comes back.
+//   - The Machine says the same of its disks (status.volumes).
 //   - Nothing was fenced.
 func testLiveDisk(t *testing.T) {
 	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, harness.CellA.Name)...))
@@ -47,6 +48,19 @@ func testLiveDisk(t *testing.T) {
 		}
 	}
 
+	// says waits until the Machine itself shows its disks so: the boot disk, and the new one or not.
+	says := func(uid string, want int) {
+		t.Helper()
+		waitMachine(t, vmL, 2*time.Minute, fmt.Sprintf("%s to say that it has %d disks", vmL, want), func(m harness.Machine) (bool, error) {
+			vols := m.Status.Volumes
+			ok := len(vols) == want
+			for _, v := range vols {
+				ok = ok && v.Attached && v.Message == "" && len(v.VolumeUID) > 20 && v.Serial == v.VolumeUID[:20]
+			}
+			return ok && (want == 1 || vols[1].VolumeUID == uid), nil
+		})
+	}
+
 	apply(t, dataVolumeYAML(liveDisk))
 	uid := waitVolume(t, liveDisk).Metadata.UID
 	added := time.Now()
@@ -54,6 +68,7 @@ func testLiveDisk(t *testing.T) {
 	dev := diskOf(t, src, liveDisk)
 	arrived := time.Since(added)
 	same(src, "with the new disk")
+	says(uid, 2)
 	att := attachmentOf(t, liveDisk, src)
 	hash := writeReadDevice(t, src, dev)
 	run(t, src, fmt.Sprintf(diskWriter, dev), time.Minute)
@@ -66,6 +81,7 @@ func testLiveDisk(t *testing.T) {
 	waitMappingsOn(t, from, 0)
 	undrain()
 	same(dst, "after the move")
+	says(uid, 2)
 	arrivedWith := strings.TrimSpace(run(t, dst, "cat /tmp/disk.n; sleep 2", time.Minute))
 	if got := diskOf(t, dst, liveDisk); got != dev {
 		t.Errorf("the disk was %s before the move and is %s after it, in the same guest", dev, got)
@@ -102,6 +118,7 @@ func testLiveDisk(t *testing.T) {
 		waitMappingsOn(t, to, 1)
 		waitUser(t, att, false)
 		same(dst, "without the disk")
+		says(uid, 1)
 	}
 	takeAway()
 

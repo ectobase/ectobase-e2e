@@ -129,7 +129,18 @@ type MachineStatus struct {
 	ExecutionEpoch     int64            `json:"executionEpoch"`
 	Responsible        *Responsible     `json:"responsible,omitempty"`
 	Migration          *MigrationStatus `json:"migration,omitempty"`
+	Volumes            []MachineVolume  `json:"volumes,omitempty"`
 	Conditions         []Condition      `json:"conditions"`
+}
+
+// MachineVolume is what a Machine says of one of its disks: whether the VM has it, under
+// which serial number, and what it waits for.
+type MachineVolume struct {
+	Name      string `json:"name"`
+	VolumeUID string `json:"volumeUID,omitempty"`
+	Serial    string `json:"serial,omitempty"`
+	Attached  bool   `json:"attached"`
+	Message   string `json:"message,omitempty"`
 }
 
 // Responsible is who has a Machine: a cell or "central". Name is empty while the
