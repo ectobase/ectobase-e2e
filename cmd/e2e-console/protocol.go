@@ -13,10 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	"github.com/ectobase/ectobase/eri/eristatus"
 	machinev1alpha1 "github.com/ectobase/ectobase/eri/gen/ectobase/eri/machine/v1alpha1"
 )
 
@@ -133,57 +129,25 @@ func typed(err error) bool {
 	return errors.As(err, &se) && se.typed
 }
 
-// busy reports whether err is cloud-hypervisor's refusal of a second
-// console session of a machine (pkg/runtime/exec.go): FailedPrecondition
-// without an ERI reason (a stale epoch or a fence carries one) and the
-// message "machine … already has a console session". A session's server
-// side ends a moment after its client has gone.
-func busy(err error) bool {
-	st, ok := status.FromError(err)
-	return ok && st.Code() == codes.FailedPrecondition && eristatus.Reason(err) == "" &&
-		strings.Contains(st.Message(), "already has a console session")
-}
+// slack is how long the stream outlives the session's deadline: the
+// time to interrupt a command that timed out and to close the session.
+const slack = 2 * time.Second
 
-const (
-	// busyRetry is the pause between starts that a busy console refused.
-	busyRetry = 100 * time.Millisecond
-	// slack is how long the stream outlives the session's deadline: the
-	// time to interrupt a command that timed out and to close the session.
-	slack = 2 * time.Second
-)
-
-// session runs command on the machine's console (see attempt). It starts
-// the session again, every busyRetry until ctx ends, while the console is
-// busy with another session; nothing is typed before a start succeeds.
-func session(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *machinev1alpha1.MachineRef, command, nonce string, resend time.Duration) (string, int, error) {
-	for {
-		body, rc, err := attempt(ctx, c, ref, command, nonce, resend)
-		if err == nil || typed(err) || !busy(err) {
-			return body, rc, err
-		}
-		select {
-		case <-ctx.Done():
-			return "", 0, &sessionError{err: fmt.Errorf("%w: the console stayed busy: %w", ctx.Err(), err)}
-		case <-time.After(busyRetry):
-		}
-	}
-}
-
-// attempt opens the machine's console (Exec, epoch-checked by the
+// session opens the machine's console (epoch-checked by the
 // runtime), types ^C (it ends what a previous session left in the
 // foreground and clears a half-typed line or a PS2 continuation; jobs in
 // the background go on), types the ready probe every resend until the
 // shell answers it (a guest still booting drops input), then types the
 // command once, and returns its output and status. It then closes its
-// side and waits for the server to end the stream: the server has then
-// released the console, and a next session is not refused. When ctx ends
+// side and waits for the server to end the stream. When ctx ends
 // after the command was typed, it types ^C before it closes. The stream
-// outlives ctx by slack for that.
-func attempt(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *machinev1alpha1.MachineRef, command, nonce string, resend time.Duration) (string, int, error) {
+// outlives ctx by slack for that. A session that another one takes over ends with
+// the server's status, and nothing is typed again.
+func session(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *machinev1alpha1.MachineRef, command, nonce string, resend time.Duration) (string, int, error) {
 	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { time.AfterFunc(slack, cancel) })()
-	stream, err := c.Exec(sctx)
+	stream, err := c.Console(sctx)
 	if err != nil {
 		return "", 0, &sessionError{err: err}
 	}
@@ -246,7 +210,7 @@ func attempt(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *m
 			return body, rc, nil
 		}
 		if sent {
-			_ = stream.Send(&machinev1alpha1.ExecRequest{Input: &machinev1alpha1.ExecRequest_Stdin{Stdin: []byte{0x03}}})
+			_ = stream.Send(&machinev1alpha1.ConsoleRequest{Input: &machinev1alpha1.ConsoleRequest_Stdin{Stdin: []byte{0x03}}})
 		}
 		_ = stream.CloseSend()
 		waitEnd(slack)
@@ -274,9 +238,9 @@ func attempt(ctx context.Context, c machinev1alpha1.MachineRuntimeClient, ref *m
 		return fail(err)
 	}
 	send := func(b string) error {
-		return stream.Send(&machinev1alpha1.ExecRequest{Input: &machinev1alpha1.ExecRequest_Stdin{Stdin: []byte(b)}})
+		return stream.Send(&machinev1alpha1.ConsoleRequest{Input: &machinev1alpha1.ConsoleRequest_Stdin{Stdin: []byte(b)}})
 	}
-	start := &machinev1alpha1.ExecRequest{Input: &machinev1alpha1.ExecRequest_Start{Start: &machinev1alpha1.ExecStart{Ref: ref}}}
+	start := &machinev1alpha1.ConsoleRequest{Input: &machinev1alpha1.ConsoleRequest_Start{Start: &machinev1alpha1.ConsoleStart{Ref: ref}}}
 	if err := stream.Send(start); err != nil {
 		return sendFailed(err)
 	}

@@ -6,11 +6,11 @@
 # initramfs init reports on the serial port
 #   E2E-GUEST-UP                the init started
 #   E2E-PWRBTN <event>          the ACPI power button is armed
-#   E2E-DHCP <event> <ip>/<n>   udhcpc configured eth0 (bound, renew)
+#   E2E-DHCP <event> <ip>/<n>   udhcpc configured eth0 (bound)
 #   E2E-NET-NONE                the machine has no eth0
 #   E2E-POWEROFF                the power button was pressed
 # and leaves a root shell on ttyS0, which the suite drives through the
-# MachineRuntime's Exec (core passes no user data, so the guest configures
+# MachineRuntime's console (core passes no user data, so the guest configures
 # itself). ttyS0 is the shell's controlling tty, so ^C interrupts a command;
 # ls prints no colour codes, and kernel messages stay off the console
 # (loglevel=1). udhcpc keeps the lease in the background and logs to
@@ -56,7 +56,8 @@ let
           ip addr add "$ip/$mask" dev "$interface"
         fi
         if [ -n "$mtu" ]; then ip link set "$interface" mtu "$mtu"; fi
-        echo "E2E-DHCP $1 $ip/$mask" >/dev/ttyS0
+        # A renewal would print into what somebody does on the console.
+        if [ "$1" = bound ]; then echo "E2E-DHCP $1 $ip/$mask" >/dev/ttyS0; fi
         ;;
     esac
     exit 0

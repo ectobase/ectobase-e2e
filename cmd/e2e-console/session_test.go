@@ -31,10 +31,9 @@ var (
 	commandRE = regexp.MustCompile(`^echo "E2E""B(\w+)"; \( (.*) \) </dev/null; echo "E2E""E\w+ rc=\$\?"$`)
 )
 
-// fakeShell is a MachineRuntime whose Exec is a guest's serial console
+// fakeShell is a MachineRuntime whose Console is a guest's serial console
 // with a shell: it echoes each typed line (as a tty does) and answers the
-// suite's markers. Like cloud-hypervisor's, it admits one session at a
-// time per machine (here: busy refusals first).
+// suite's markers.
 type fakeShell struct {
 	machinev1alpha1.UnimplementedMachineRuntimeServer
 	want *machinev1alpha1.MachineRef
@@ -43,9 +42,8 @@ type fakeShell struct {
 	// ignoreReady ready lines are dropped, as a guest still booting drops
 	// input.
 	ignoreReady int
-	// busy starts are refused as cloud-hypervisor refuses a machine's
-	// second console session.
-	busy int
+	// takenEarly: another session takes over when the shell answers.
+	takenEarly bool
 	// stuck: the shell waits for the rest of a line (PS2) until a ^C.
 	stuck bool
 	// starts and ends count the sessions begun and the handler's returns.
@@ -66,7 +64,7 @@ func (f *fakeShell) counts() (starts, ends int, interrupts []string) {
 	return f.starts, f.ends, slices.Clone(f.interrupts)
 }
 
-func (f *fakeShell) Exec(stream grpc.BidiStreamingServer[machinev1alpha1.ExecRequest, machinev1alpha1.ExecResponse]) error {
+func (f *fakeShell) Console(stream grpc.BidiStreamingServer[machinev1alpha1.ConsoleRequest, machinev1alpha1.ConsoleResponse]) error {
 	f.mu.Lock()
 	f.starts++
 	f.mu.Unlock()
@@ -82,14 +80,7 @@ func (f *fakeShell) Exec(stream grpc.BidiStreamingServer[machinev1alpha1.ExecReq
 	if !proto.Equal(first.GetStart().GetRef(), f.want) {
 		return eristatus.StaleEpoch("wrong ref")
 	}
-	f.mu.Lock()
-	if f.busy > 0 {
-		f.busy--
-		f.mu.Unlock()
-		return status.Errorf(codes.FailedPrecondition, "machine %s already has a console session", f.want.GetId())
-	}
-	f.mu.Unlock()
-	send := func(s string) error { return stream.Send(&machinev1alpha1.ExecResponse{Stdout: []byte(s)}) }
+	send := func(s string) error { return stream.Send(&machinev1alpha1.ConsoleResponse{Stdout: []byte(s)}) }
 	buf := ""
 	for {
 		msg, err := stream.Recv()
@@ -142,6 +133,9 @@ func (f *fakeShell) line(line string, send func(string) error) error {
 			return nil
 		}
 		f.mu.Unlock()
+		if f.takenEarly {
+			return eristatus.ConsoleTakenOver("another session")
+		}
 		return send("E2ER" + m[1] + "\r\n")
 	}
 	m := commandRE.FindStringSubmatch(line)
@@ -158,6 +152,10 @@ func (f *fakeShell) line(line string, send func(string) error) error {
 		f.mu.Unlock()
 		_ = send("E2EB" + m[1] + "\r\n")
 		return status.Error(codes.NotFound, "the machine was deleted")
+	case "taken over":
+		f.mu.Unlock()
+		_ = send("E2EB" + m[1] + "\r\nhalf of it\r\n")
+		return eristatus.ConsoleTakenOver("another session")
 	case "late":
 		after := f.afterEnd
 		f.mu.Unlock()
@@ -218,8 +216,7 @@ func TestSessionWaitsForTheShellThenRunsTheCommandOnce(t *testing.T) {
 	if err != nil || body != "hello\n" || rc != 0 {
 		t.Fatalf("session = %q, %d, %v; want %q, 0", body, rc, err, "hello\n")
 	}
-	// The session waits for the server to end the stream: the console is
-	// free again when session returns.
+	// The session waits for the server to end the stream.
 	if starts, ends, _ := f.counts(); starts != 1 || ends != 1 {
 		t.Errorf("after the first session: %d starts, %d ends; want 1 and 1", starts, ends)
 	}
@@ -248,17 +245,31 @@ func TestSessionReportsARefusedStart(t *testing.T) {
 	}
 }
 
-func TestSessionRetriesABusyConsole(t *testing.T) {
-	f := &fakeShell{want: ref, busy: 3}
-	c := client(t, f)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	body, rc, err := session(ctx, c, ref, "echo hello", "n5", 50*time.Millisecond)
-	if err != nil || body != "hello\n" || rc != 0 {
-		t.Fatalf("session against a console busy three times = %q, %d, %v; want %q, 0", body, rc, err, "hello\n")
-	}
-	if starts, _, _ := f.counts(); starts != 4 {
-		t.Errorf("%d starts; want 4", starts)
+// Another session that takes over ends this one, and never has the command typed twice: it
+// may have run once it was typed, and has not before.
+func TestSessionThatIsTakenOver(t *testing.T) {
+	for _, tc := range []struct {
+		name, command string
+		early, typed  bool
+		status        int
+	}{
+		{"in the middle of the command", "taken over", false, true, exitConsole},
+		{"before the command", "echo hello", true, false, exitNotTyped},
+	} {
+		f := &fakeShell{want: ref, takenEarly: tc.early}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		_, _, err := session(ctx, client(t, f), ref, tc.command, "n5", 50*time.Millisecond)
+		cancel()
+		if eristatus.Reason(err) != eristatus.ReasonConsoleTakenOver || typed(err) != tc.typed {
+			t.Errorf("%s: session = %v (typed %v); want the takeover, typed %v", tc.name, err, typed(err), tc.typed)
+		}
+		if starts, _, _ := f.counts(); starts != 1 {
+			t.Errorf("%s: %d sessions; want 1", tc.name, starts)
+		}
+		args := []string{"--endpoint", serve(t, &fakeShell{want: ref, takenEarly: tc.early}), "--id", "inst", "--machine-id", "mach", "--epoch", "2", "--timeout", "10s", "--", tc.command}
+		if got := run(args); got != tc.status {
+			t.Errorf("%s: e2e-console ends with %d, want %d", tc.name, got, tc.status)
+		}
 	}
 }
 

@@ -3,16 +3,16 @@ module github.com/ectobase/ectobase-e2e
 go 1.27.4
 
 require (
-	github.com/ectobase/ectobase/eri v0.0.0-20261227214754-778b7034c1df
+	github.com/ectobase/ectobase/eri v0.0.0-20261227235306-9227f17b10bd
 	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/crypto v0.60.0
+	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12
 )
 
 require (
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260803160001-6ac0973c030d // indirect
 )

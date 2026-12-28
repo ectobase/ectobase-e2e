@@ -96,8 +96,8 @@ It exits with the status of the command, or with:
 
 | Status | Means |
 |---|---|
-| 254 | the console failed before the command was typed. Run it again |
-| 255 | the console failed later, or the call was wrong. The command may have run, so look before you run it again |
+| 254 | the console failed, or another session took it over, before the command was typed. Run it again |
+| 255 | that happened later, or the call was wrong. The command may have run, so look before you run it again |
 
 ## Scripts { #scripts }
 
