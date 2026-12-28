@@ -26,7 +26,8 @@ volumePools:
     flags:
       pool: ceph-a
       provisioner: ceph.ectobase.dev
-      capacity: 20Gi
+      # More than the test cluster has. The disks are thin, and one VM of the tests has 26 of them.
+      capacity: 1Ti
       ceph-pool: ectobase
       ceph-user: ectobase
       plain-http-registry: [registry.e2e:5000]
