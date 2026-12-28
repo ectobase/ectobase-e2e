@@ -53,6 +53,7 @@ func TestLiveMigration(t *testing.T) {
 		{"LiveDiskKilledRuntime", testKilledWhilePlugging},
 		{"LiveDiskKeptByGuest", testGuestKeepsDisk},
 		{"LiveDiskAsManyAsAllowed", testAsManyDisks},
+		{"LiveInterface", testLiveInterface},
 		{"LiveMigrationHeldSource", testHeldSource},
 		{"LiveMigrationBetweenCells", testLiveBetweenCells},
 		{"Cleanup", func(t *testing.T) { cleanup(t, vmL, vmP) }},
