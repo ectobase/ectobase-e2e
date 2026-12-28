@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	// benchDisk is the size of every disk of the benchmark's Machines: room
+	// benchDiskSize is the size of every disk of the benchmark's Machines: room
 	// for what the heavy load writes across one migration.
-	benchDisk = "4Gi"
+	benchDiskSize = "4Gi"
 	// benchLead and benchTail are how long the guest writes before the
 	// request and after the cell showed the next run Running.
 	benchLead, benchTail = 3 * time.Second, 3 * time.Second
@@ -40,11 +40,50 @@ const (
 	benchPeer   = "vm-p"
 )
 
-// benchMachines are the Machines that move, by their number of volumes.
-var benchMachines = []struct {
+// benchMachine is a Machine that moves, with that many volumes: vm-<volumes>.
+type benchMachine struct {
 	name    string
 	volumes int
-}{{"vm-1", 1}, {"vm-2", 2}}
+}
+
+// data are the names of its volumes other than the boot volume.
+func (m benchMachine) data() (names []string) {
+	for i := 1; i < m.volumes; i++ {
+		names = append(names, fmt.Sprintf("%s-data-%d", m.name, i))
+	}
+	return names
+}
+
+// benchMachines are the Machines that E2E_BENCH_VOLUMES names, by their numbers of volumes,
+// and benchLoads the write loads of E2E_BENCH_LOADS.
+func benchMachines(t *testing.T) (ms []benchMachine) {
+	t.Helper()
+	for _, f := range strings.Fields(os.Getenv("E2E_BENCH_VOLUMES")) {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 || n >= machineDevices { // it has an interface too
+			t.Fatalf("E2E_BENCH_VOLUMES: %q is no number of volumes from 1 to %d", f, machineDevices-1)
+		}
+		ms = append(ms, benchMachine{"vm-" + f, n})
+	}
+	if len(ms) == 0 {
+		t.Fatal("E2E_BENCH_VOLUMES names no number of volumes")
+	}
+	return ms
+}
+
+func benchLoads(t *testing.T) []string {
+	t.Helper()
+	loads := strings.Fields(os.Getenv("E2E_BENCH_LOADS"))
+	for _, l := range loads {
+		if _, ok := guestload.Loads[l]; !ok {
+			t.Fatalf("E2E_BENCH_LOADS: there is no load %q", l)
+		}
+	}
+	if len(loads) == 0 {
+		t.Fatal("E2E_BENCH_LOADS names no load")
+	}
+	return loads
+}
 
 // benchCase is a Machine and a write load.
 type benchCase struct {
@@ -52,11 +91,11 @@ type benchCase struct {
 	volumes             int
 }
 
-// benchCases are the cases of Machine machine, which has that many volumes.
-func benchCases(machine string, volumes int) []benchCase {
+// benchCases are the cases of the Machine m.
+func benchCases(m benchMachine, loads []string) []benchCase {
 	var cs []benchCase
-	for _, load := range []string{"light", "heavy"} {
-		cs = append(cs, benchCase{name: fmt.Sprintf("%d-volume-%s", volumes, load), machine: machine, load: load, volumes: volumes})
+	for _, load := range loads {
+		cs = append(cs, benchCase{name: fmt.Sprintf("%d-volume-%s", m.volumes, load), machine: m.name, load: load, volumes: m.volumes})
 	}
 	return cs
 }
@@ -65,7 +104,8 @@ func benchCases(machine string, volumes int) []benchCase {
 // (https://e2e.ectobase.dev/tests/benchmark/), inside a cell: round after round, one
 // migration per case, the case's Machine moving to and fro between cell-a's two
 // hosts. A drain of its host starts each one, and that moves every Machine there, so
-// the Machines are measured one after the other, each alone in cell-a. A
+// the Machines are measured one after the other, each alone in cell-a: one for each number of
+// volumes in E2E_BENCH_VOLUMES, with the loads in E2E_BENCH_LOADS. A
 // round reverses the order of the cases of the one before, so that each case
 // moves in both directions. A Machine's turn ends after E2E_BENCH_ROUNDS rounds, or
 // before the first round that would start after its equal share of E2E_BENCH_BUDGET;
@@ -92,35 +132,22 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	}
 	t.Logf("results: %s", dir)
 
-	var disks, machines []string
-	machines = append(machines, benchPeer)
-	manifest := volumeYAML(benchPeer)
-	for _, m := range benchMachines {
-		root := m.name + "-root"
-		manifest += "---\n" + strings.Replace(volumeYAML(m.name), "size: 1Gi", "size: "+benchDisk, 1)
-		disks = append(disks, root)
-		if m.volumes == 2 {
-			data := m.name + "-data"
-			manifest += "---\n" + strings.Replace(dataVolumeYAML(data), "size: 1Gi", "size: "+benchDisk, 1)
-			disks = append(disks, data)
-		}
-		machines = append(machines, m.name)
-	}
+	moves, loads := benchMachines(t), benchLoads(t)
 	apply(t, networkYAML())
-	apply(t, manifest)
-	for _, d := range append(slices.Clone(disks), benchPeer+"-root") {
-		waitVolume(t, d)
-	}
+	apply(t, volumeYAML(benchPeer))
+	waitVolume(t, benchPeer+"-root")
 	apply(t, pinnedMachineYAML(benchPeer, harness.CellB.Name))
 	waitMachine(t, benchPeer, 10*time.Minute, benchPeer+" to run on cell-b", running(cellHosts(t, "cell-b")...))
-	b := &benchmark{dir: dir, peer: guest(t, benchPeer), ip: map[string]string{}, boot: map[string]string{}}
+	b := &benchmark{dir: dir, peer: guest(t, benchPeer), ip: map[string]string{}, boot: map[string]string{}, disks: map[string][]benchDisk{}}
 	address(t, b.peer)
 	b.conditions(t)
 
 	start := time.Now()
-	for i, m := range benchMachines {
-		b.place(t, m.name, m.volumes)
-		cases, end := benchCases(m.name, m.volumes), budget*time.Duration(i+1)/time.Duration(len(benchMachines))
+	machines := []string{benchPeer}
+	for i, m := range moves {
+		machines = append(machines, m.name)
+		b.place(t, m)
+		cases, end := benchCases(m, loads), budget*time.Duration(i+1)/time.Duration(len(moves))
 		for round := 1; round <= rounds && time.Since(start) < end && ctx.Err() == nil; round++ {
 			for _, c := range cases {
 				if !t.Run(fmt.Sprintf("%s/%d", c.name, round), failOnPanic(func(t *testing.T) { b.migrate(t, c, round) })) {
@@ -131,6 +158,10 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 		}
 		kubectl(t, "-n", ns, "delete", harness.ResMachine, m.name)
 		waitMappings(t, 1) // the peer's
+		// At once, so that what one wrote takes no room from the next.
+		for _, d := range m.data() {
+			deleteVolume(t, d)
+		}
 	}
 	t.Logf("measured for %v", time.Since(start).Round(time.Second))
 	runs, err := bench.Load(filepath.Join(dir, bench.RunsFile))
@@ -144,44 +175,44 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	}
 	t.Logf("\n%s", summary.String())
 
-	for _, d := range disks {
-		if strings.HasSuffix(d, "-data") {
-			deleteVolume(t, d)
-		}
-	}
 	cleanup(t, machines...)
-}
-
-// benchMachineYAML is Machine name on cell-a, with its boot volume and,
-// unless it is empty, the volume data.
-func benchMachineYAML(name, data string) string {
-	y := pinnedMachineYAML(name, harness.CellA.Name)
-	if data == "" {
-		return y
-	}
-	root := fmt.Sprintf("      volumeRef: {name: %s-root}\n", name)
-	return strings.Replace(y, root, root+fmt.Sprintf("    - name: data\n      volumeRef: {name: %s}\n", data), 1)
 }
 
 // benchmark is what the migrations share.
 type benchmark struct {
 	dir  string
 	peer harness.Guest
-	// ip and boot are each Machine's address and boot id.
+	// ip and boot are each Machine's address and boot id, and disks its disks.
 	ip, boot map[string]string
+	disks    map[string][]benchDisk
 }
 
-// place makes Machine name with that many volumes in cell-a, and notes what every
-// migration must keep of it.
-func (b *benchmark) place(t *testing.T, name string, volumes int) {
+// benchDisk is a disk of a Machine: its Volume, that one's UID and the guest's device, which
+// stays the same as long as the guest does not boot.
+type benchDisk struct{ volume, uid, device string }
+
+// place makes the Machine m with its volumes in cell-a, and notes what every migration
+// must keep of it.
+func (b *benchmark) place(t *testing.T, m benchMachine) {
 	t.Helper()
-	data := ""
-	if volumes == 2 {
-		data = name + "-data"
+	name, volumes := m.name, append([]string{m.name + "-root"}, m.data()...)
+	manifest, machine := volumeYAML(name), pinnedMachineYAML(name, harness.CellA.Name)
+	root := fmt.Sprintf("      volumeRef: {name: %s-root}\n", name)
+	disks := root
+	for _, v := range m.data() {
+		manifest += "---\n" + dataVolumeYAML(v)
+		disks += fmt.Sprintf("    - name: %s\n      volumeRef: {name: %s}\n", v, v)
 	}
-	apply(t, benchMachineYAML(name, data))
+	apply(t, strings.ReplaceAll(manifest, "size: 1Gi", "size: "+benchDiskSize))
+	for _, v := range volumes {
+		waitVolume(t, v)
+	}
+	apply(t, strings.Replace(machine, root, disks, 1))
 	waitMachine(t, name, 10*time.Minute, name+" to run on cell-a", running(cellHosts(t, "cell-a")...))
 	g := guest(t, name)
+	for _, v := range volumes {
+		b.disks[name] = append(b.disks[name], benchDisk{volume: v, uid: volumeUID(t, v), device: diskOf(t, g, v)})
+	}
 	b.ip[name], _ = address(t, g)
 	b.boot[name] = bootID(t, g)
 	ping(t, b.peer, b.ip[name])
@@ -205,15 +236,11 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		b.append(t, r)
 	}()
 
-	volumes := map[string]string{"/dev/vda": c.machine + "-root", "/dev/vdb": c.machine + "-data"}
-	devices := []string{"/dev/vda", "/dev/vdb"}[:c.volumes]
-	uids, atts := map[string]string{}, map[string]string{}
-	for _, d := range devices {
-		var v harness.Volume
-		if err := env.Get(ctx, &v, "-n", ns, harness.ResVolume, volumes[d]); err != nil {
-			t.Fatal(err)
-		}
-		uids[d], atts[d] = v.Metadata.UID, attachmentOf(t, volumes[d], src)
+	var devices []string
+	volumes, uids, atts := map[string]string{}, map[string]string{}, map[string]string{}
+	for _, d := range b.disks[c.machine] {
+		devices = append(devices, d.device)
+		volumes[d.device], uids[d.device], atts[d.device] = d.volume, d.uid, attachmentOf(t, d.volume, src)
 	}
 	before, err := harness.ReadOSDMap(ctx, 0)
 	if err != nil {
@@ -528,7 +555,7 @@ func (b *benchmark) conditions(t *testing.T) {
 		"at": time.Now().UTC(), "revisions": env.Tags, "ceph": strings.TrimSpace(ceph),
 		"cpus": runtime.NumCPU(), "cpu": procField("/proc/cpuinfo", "model name"), "kernel": strings.TrimSpace(readFile("/proc/sys/kernel/osrelease")),
 		"memTotal": procField("/proc/meminfo", "MemTotal"), "memAvailable": procField("/proc/meminfo", "MemAvailable"),
-		"machineClass": harness.MachineClass + ": 1 vCPU, 512Mi", "diskSize": benchDisk, "recordBytes": guestload.BlockSize, "loads": guestload.Loads,
+		"machineClass": harness.MachineClass + ": 1 vCPU, 512Mi", "diskSize": benchDiskSize, "recordBytes": guestload.BlockSize, "loads": guestload.Loads,
 		"lead": benchLead.String(), "tail": benchTail.String(),
 	}
 	out, err := json.MarshalIndent(c, "", "  ")

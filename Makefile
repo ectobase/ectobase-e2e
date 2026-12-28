@@ -160,17 +160,24 @@ e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environme
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1
 
 # The downtime benchmark (https://e2e.ectobase.dev/tests/benchmark/): E2E_BENCH_ROUNDS rounds of one migration
-# per case, none started later than E2E_BENCH_BUDGET after the first; the Machine
-# with one volume and the one with two get half of the budget each. The
+# per case, none started later than E2E_BENCH_BUDGET after the first. There is a Machine
+# for each number of volumes in E2E_BENCH_VOLUMES, and each gets an equal share of the
+# budget; a case is one of them with one of E2E_BENCH_LOADS. The
 # results go to E2E_BENCH_DIR (default: artifacts/bench/<time>); a directory
 # that has some gets more.
 E2E_BENCH_ROUNDS ?= 60
 E2E_BENCH_BUDGET ?= 110m
-export E2E_BENCH_ROUNDS E2E_BENCH_BUDGET E2E_BENCH_DIR
+E2E_BENCH_VOLUMES ?= 1 2
+E2E_BENCH_LOADS ?= light heavy
+export E2E_BENCH_ROUNDS E2E_BENCH_BUDGET E2E_BENCH_DIR E2E_BENCH_VOLUMES E2E_BENCH_LOADS
 
 .PHONY: e2e-bench
 e2e-bench: ## EXPERIMENTAL: measure the downtime of live migrations, in an environment of its own
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1 E2E_RUN='^TestLiveMigrationBenchmark$$$$' E2E_TIMEOUT=240m
+
+.PHONY: e2e-bench-volumes
+e2e-bench-volumes: ## EXPERIMENTAL: the downtime by the number of disks: 1 to 24, 20 live migrations each
+	$(MAKE) e2e-bench E2E_BENCH_VOLUMES="1 2 4 8 16 24" E2E_BENCH_LOADS=light E2E_BENCH_ROUNDS=20 E2E_BENCH_BUDGET=180m
 
 # Old and new code in turns, for a comparison: old, new, new, old, each turn
 # in an environment of its own, 30 rounds (60 migrations per case and side).

@@ -8,6 +8,7 @@ package bench
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -307,7 +308,10 @@ func byCase(runs []Run) (names []string, by map[string][]Run) {
 		}
 		by[r.Case] = append(by[r.Case], r)
 	}
-	slices.Sort(names)
+	// By the number of volumes: 16 come after 2.
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(by[a][0].Volumes, by[b][0].Volumes), strings.Compare(a, b))
+	})
 	return names, by
 }
 
