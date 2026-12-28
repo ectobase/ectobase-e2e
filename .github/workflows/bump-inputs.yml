@@ -4,7 +4,7 @@
 #
 # - pins moves them in its checkout (hack/bump-inputs.sh) and lists what moved. The run ends there if
 #   nothing did, or if exactly this content was tested before.
-# - test runs the end-to-end groups of ci.yml with these files.
+# - test runs the weekly groups of ci.yml with these files.
 # - If they pass, move opens or updates a pull request with the same files, which merges by itself
 #   once its checks have passed. So no setting of the repository can move the pins without the tests.
 # - If they fail, the pins stay, and say writes the list into an issue with the label e2e:newest-main. It
@@ -115,7 +115,7 @@ jobs:
     # actionlint does not know $/ yet. Here ./ means this commit too, as nothing is checked out.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
     with:
-      groups: e2e live-migration guide
+      groups: e2e live-migration guide vm-ephemeral
       pins: true
 
   move:

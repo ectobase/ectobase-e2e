@@ -19,6 +19,7 @@ description: "What runs when, the end-to-end tests on GitHub, and what does not 
 | `e2e` | weekly, nightly | [the scenarios](../tests/scenarios.md), and that a live move is refused |
 | `live-migration` | weekly, nightly | [live migration](../tests/live-migration.md) |
 | `guide` | weekly, nightly | [every command](../tests/add.md#the-pages) of the pages under Try it |
+| `vm-ephemeral` | weekly, nightly | [disks on the hosts](../tests/vms.md#the-tests-of-local-ephemeral-disks), with containers as the hosts |
 
 - **Always** means also for a draft. The job `result` of a draft fails, so that nobody merges it.
 - **When ready** means each pull request that is ready for review, and each push to `main`.
@@ -26,7 +27,7 @@ description: "What runs when, the end-to-end tests on GitHub, and what does not 
 - **Nightly** means with the newest `main` of core and the providers instead of the pins, if one of them has moved:
   [Follow core and the providers](index.md#follow).
 
-The three weekly groups make a whole environment and take one to two hours each, too long for every pull request. A failure on `main` opens an
+`e2e`, `live-migration` and `guide` make a whole environment and take one to two hours each, too long for every pull request. A failure on `main` opens an
 issue with the label `ci-failure`.
 
 ## Start the end-to-end tests { #start }
@@ -91,7 +92,7 @@ This runs the group `e2e` with that core and the pinned commits of the providers
 
 | Command | Why |
 |---|---|
-| `make test-vm`, `make test-vm-ephemeral` | they start VMs in VMs, and the runner is a VM itself. Nobody has seen that work there. The groups `vm-reboot` and `vm-ephemeral` exist to try it by name |
+| `make test-vm`, `make test-vm-ephemeral-loss` | [a host loses its power](../tests/vms.md#containers), so the hosts have to be VMs, and the runner is a VM itself. The groups `vm-reboot` and `vm-loss` start them by name |
 | `make test-kind-ephemeral` | it needs Docker's storage on btrfs or XFS, and a runner has ext4 |
 | `make e2e-bench` | on a shared machine the numbers mean nothing |
 
