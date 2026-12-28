@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -165,7 +166,9 @@ func (m RBDMapping) BlockEntry() string {
 
 // ListRBDMappings lists the host's krbd mappings under sysfs (normally
 // "/sys"), by id; none when rbd is not loaded. krbd mappings are global:
-// every kind node's mappings are the host's.
+// every kind node's mappings are the host's. One that goes while it is read is
+// left out: the kernel takes the attributes away after the block device, so it
+// writes no more. One that cannot be read for another reason stays in the list.
 func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 	dir := filepath.Join(sysfs, "bus", "rbd", "devices")
 	entries, err := os.ReadDir(dir)
@@ -186,7 +189,14 @@ func ListRBDMappings(sysfs string) ([]RBDMapping, error) {
 	for _, e := range entries {
 		id := e.Name()
 		ro, known := readOnlyRBD(sysfs, id)
-		out = append(out, RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientID: read(id, "client_id"), ClientAddr: read(id, "client_addr"), ReadOnly: ro, NoDevice: !known})
+		m := RBDMapping{ID: id, Pool: read(id, "pool"), Namespace: read(id, "pool_ns"), Image: read(id, "name"), ClientAddr: read(id, "client_addr"), ReadOnly: ro, NoDevice: !known}
+		// Read last: while it is there, the others were too.
+		client, err := os.ReadFile(filepath.Join(dir, id, "client_id"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENODEV) {
+			continue
+		}
+		m.ClientID = strings.TrimSpace(string(client))
+		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, _ := strconv.Atoi(out[i].ID)

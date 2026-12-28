@@ -152,6 +152,30 @@ func TestWritableWithoutDevice(t *testing.T) {
 	}
 }
 
+// A mapping goes while its attributes are read: the volume's name is there still,
+// the client is not. That is no writer without a name.
+func TestListRBDMappingsWhileOneGoes(t *testing.T) {
+	sysfs := t.TempDir()
+	dir := filepath.Join(sysfs, "bus", "rbd", "devices")
+	for path, content := range map[string]string{"1/pool_ns": "v-abc", "1/client_id": "client1", "2/pool_ns": "v-abc"} {
+		p := filepath.Join(dir, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Any other failure to read the client hides no mapping.
+	if err := os.MkdirAll(filepath.Join(dir, "3", "client_id"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := ListRBDMappings(sysfs)
+	if err != nil || len(ms) != 2 || ms[0].ClientID != "client1" || ms[1].ID != "3" {
+		t.Errorf("the mappings are %+v (%v), want 1 and 3", ms, err)
+	}
+}
+
 func TestRBDMappingBlockEntry(t *testing.T) {
 	for addr, want := range map[string]string{
 		"240.18.0.4:0/3178886688":         "240.18.0.4:0/0",
