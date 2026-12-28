@@ -6,11 +6,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798415586,
-        "narHash": "sha256-p1/f/LsUs+6h+yJtlyNEc5VXtpLounMdKqJJOI7KP1k=",
+        "lastModified": 1798415658,
+        "narHash": "sha256-3U+BAnMBDKHQzapl8uXQ0fCNYioJF1INWs/P8i1uePQ=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "9227f17b10bda9d775c4c5f8ed15b8e6a6ed21a6",
+        "rev": "fc0c0c1cac1084f9d549e8350f19acfed66fe4ac",
         "type": "github"
       },
       "original": {
