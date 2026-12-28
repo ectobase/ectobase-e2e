@@ -16,9 +16,10 @@
     provider-ch.url = "github:ectobase/ectobase-provider-cloud-hypervisor";
     provider-evpn.url = "github:ectobase/ectobase-provider-evpn";
     provider-local-ephemeral.url = "github:ectobase/ectobase-provider-local-ephemeral";
+    provider-ovn.url = "github:ectobase/ectobase-provider-ovn";
   };
 
-  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, provider-local-ephemeral, ... }:
+  outputs = { self, nixpkgs, flake-utils, ectobase, provider-ceph, provider-ch, provider-evpn, provider-local-ephemeral, provider-ovn, ... }:
     # kind, KVM and the images are x86_64 Linux only.
     flake-utils.lib.eachSystem [ "x86_64-linux" ] (system:
       let
@@ -28,6 +29,7 @@
         ch = provider-ch.packages.${system};
         evpn = provider-evpn.packages.${system};
         localEphemeral = provider-local-ephemeral.packages.${system};
+        ovn = provider-ovn.packages.${system};
         # The suite's own images, tagged with this repository's revision.
         e2eImages = import ./nix/images.nix {
           inherit pkgs;
@@ -61,6 +63,8 @@
           inherit (ch) image-ectobase-ch-machineruntime;
           inherit (evpn) image-ectobase-evpn-controller image-ectobase-evpn-rr image-ectobase-evpn-node;
           inherit (localEphemeral) image-ectobase-local-ephemeral-volumeprovider image-ectobase-local-ephemeral-volumeplugin;
+          inherit (ovn) image-ectobase-ovn-apiserver image-ectobase-ovn-controller image-ectobase-ovn-node
+            image-ectobase-ovn-openvswitch image-ectobase-ovn-ovn;
           # provider-ceph's single-node Ceph (a stream script: run it, pipe
           # it into docker load).
           inherit (ceph) ceph-test-image;
@@ -107,6 +111,7 @@
             { name = "ch"; path = "${provider-ch}/deploy/helm/ectobase-provider-cloud-hypervisor"; }
             { name = "evpn"; path = "${provider-evpn}/deploy/helm/ectobase-provider-evpn"; }
             { name = "local-ephemeral"; path = "${provider-local-ephemeral}/deploy/helm/ectobase-provider-local-ephemeral"; }
+            { name = "ovn"; path = "${provider-ovn}/deploy/helm/ectobase-provider-ovn"; }
           ];
         };
 

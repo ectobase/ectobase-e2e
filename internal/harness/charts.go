@@ -28,8 +28,8 @@ func (e *Env) values(name string) string { return filepath.Join(e.Repo, "values"
 //
 // Central, in ectobase-system and ectobase-evpn-system: core (and the operator's
 // objects, the cells' ComputeCells), evpn (its controller and reflector on the infra
-// worker, its agent on every host), ceph's volumeprovider, and local-ephemeral if the
-// environment has it (LocalEphemeralEnv). A provider's release registers its own
+// worker, its agent on every host), ceph's volumeprovider, and local-ephemeral and
+// OVN if the environment has them (LocalEphemeralEnv, OVNEnv). A provider's release registers its own
 // identity: a hook Job makes the NetworkPlugin or VolumePool, naming the provider's
 // ServiceAccount in ProvidersNamespace, which core's release makes. The Job runs once the
 // release's objects exist and the provider exits until it is registered, so the
@@ -129,6 +129,9 @@ func installCentral(ctx context.Context, e *Env, clients, originators string) er
 	if err := installLocalEphemeral(ctx, e); err != nil {
 		return fmt.Errorf("local-ephemeral: %w", err)
 	}
+	if err := installOVN(ctx, e); err != nil {
+		return fmt.Errorf("ovn: %w", err)
+	}
 	return nil
 }
 
@@ -185,12 +188,12 @@ func cellRelease(e *Env, c *Cell) []string {
 }
 
 // hostReleases are helm's arguments for what else runs on cell c's hosts:
-// cloud-hypervisor, and ceph's volumeplugin. That signs with the host's certificate that it
+// cloud-hypervisor, ceph's volumeplugin, and OVN if e has it. The volumeplugin signs with the host's certificate that it
 // let go of a volume, so that the volume leaves the host without a Fence
 // (https://ectobase.dev/operate/certificates/#release-statements). Its chart wants the
 // certificates to be there.
 func hostReleases(e *Env, c *Cell) [][]string {
-	return [][]string{
+	releases := [][]string{
 		slices.Concat([]string{"install", "ch", e.chart("ch"), "-n", c.Namespace,
 			"-f", e.values("ch"), "--set", "image.tag=" + e.Tags["ch"],
 			"--set-json", "machineruntime.hosts=" + chartHosts(c.Hosts)}, e.liveValues("ch"), e.localEphemeralValues()),
@@ -198,6 +201,10 @@ func hostReleases(e *Env, c *Cell) [][]string {
 			"-f", e.values("ceph-hosts"), "--set", "image.tag=" + e.Tags["ceph"],
 			"--set-json", "volumeplugin.hosts=" + chartHosts(c.Hosts)},
 	}
+	if e.OVN {
+		releases = append(releases, ovnCellRelease(e, c))
+	}
+	return releases
 }
 
 // The cell's CellConfiguration local, which its installer creates as the

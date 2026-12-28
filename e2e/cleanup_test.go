@@ -54,7 +54,7 @@ func cleanup(t *testing.T, machines ...string) {
 		volumes = append(volumes, m+"-root")
 	}
 	del(harness.ResVolume, volumes...)
-	kubectl(t, "-n", ns, "delete", harness.ResNetwork, network, "--wait=false")
+	kubectl(t, "-n", ns, "delete", harness.ResNetwork, network, "--ignore-not-found", "--wait=false")
 	gone(t, central, harness.ResVolume, 5*time.Minute)
 	gone(t, central, harness.ResNetwork, 5*time.Minute)
 	gone(t, central, harness.ResNetworkLease, 5*time.Minute)

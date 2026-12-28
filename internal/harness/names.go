@@ -85,6 +85,9 @@ const (
 	NetworkClass       = "evpn"
 	PinnedNetworkClass = "evpn-pinned"
 	NetworkPlugin      = "evpn.ectobase.dev"
+	// OVNClass is the class of OVN, and OVNPlugin its plugin (OVNEnv).
+	OVNClass  = "ovn"
+	OVNPlugin = "ovn.ectobase.dev"
 )
 
 // CentralServer is central's kube-apiserver URL as the cells reach it

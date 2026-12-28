@@ -34,9 +34,8 @@ const LiveMigrationEnv = "E2E_LIVE_MIGRATION"
 // LiveMigrationWanted reads LiveMigrationEnv: 1 (on) or 0 (off, the default).
 func LiveMigrationWanted() (bool, error) { return optIn(LiveMigrationEnv) }
 
-// CheckOptIns fails when e was made with another LiveMigrationEnv or
-// LocalEphemeralEnv than the caller's: a reused environment keeps those it was made
-// with.
+// CheckOptIns fails when e was made with other opt-ins than the caller's: a reused
+// environment keeps those it was made with.
 func (e *Env) CheckOptIns() error {
 	var errs []error
 	for _, o := range []struct {
@@ -45,6 +44,7 @@ func (e *Env) CheckOptIns() error {
 	}{
 		{LiveMigrationEnv, "live migration", e.LiveMigration},
 		{LocalEphemeralEnv, "the local ephemeral disks", e.LocalEphemeral},
+		{OVNEnv, "OVN", e.OVN},
 	} {
 		want, err := optIn(o.env)
 		if err == nil && want != o.has {

@@ -3,7 +3,7 @@
 #
 # The operator's objects in central, applied after core's chart and before
 # provider-ceph's (whose RoleBinding for pull Secrets goes into e2e): the
-# tenant namespace, the MachineClass, the evpn NetworkAttachmentClasses (which
+# tenant namespace, the MachineClass, the NetworkAttachmentClasses (which
 # must exist before any Machine names them), the Ceph VolumeClass (live
 # migration: krbd attachments can be held from two hosts) and that of the local
 # ephemeral disks. The harness makes the ComputeCells (internal/harness/cells.go).
@@ -49,6 +49,17 @@ spec:
     - cel:
         expression: 'plugin.attributes["evpn.ectobase.dev/fabric"].string == "default"'
   liveMigration: false
+  deviceKinds: [TAP]
+---
+# Interfaces in a VPC of OVN. Nothing serves them unless the environment was made with
+# E2E_OVN=1.
+apiVersion: networking.ectobase.dev/v1alpha1
+kind: NetworkAttachmentClass
+metadata:
+  name: ovn
+spec:
+  plugin: ovn.ectobase.dev
+  liveMigration: true
   deviceKinds: [TAP]
 ---
 apiVersion: storage.ectobase.dev/v1alpha1

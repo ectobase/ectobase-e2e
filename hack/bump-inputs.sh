@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-inputs=(ectobase provider-ceph provider-ch provider-evpn provider-local-ephemeral)
+inputs=(ectobase provider-ceph provider-ch provider-evpn provider-local-ephemeral provider-ovn)
 export GOWORK=off GOFLAGS=
 
 # rev INPUT prints the commit that flake.lock has.

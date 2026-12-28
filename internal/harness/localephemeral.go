@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -60,40 +59,6 @@ func optIn(env string) (bool, error) {
 
 // LocalEphemeralWanted reads LocalEphemeralEnv.
 func LocalEphemeralWanted() (bool, error) { return optIn(LocalEphemeralEnv) }
-
-// images are the images that e's cluster runs.
-func (e *Env) images() []Image {
-	if !e.LocalEphemeral {
-		return Images
-	}
-	return slices.Concat(Images, localEphemeralImages)
-}
-
-// modules are the kernel modules that e needs.
-func (e *Env) modules() []string {
-	if !e.LocalEphemeral {
-		return Modules
-	}
-	return slices.Concat(Modules, []string{"loop", "xfs"})
-}
-
-// cellProviders are the providers that serve the cells of e directly.
-func (e *Env) cellProviders() []cellProvider {
-	if !e.LocalEphemeral {
-		return cellProviders
-	}
-	return slices.Concat(cellProviders, []cellProvider{
-		{KindVolumePool, LocalEphemeralPool},
-	})
-}
-
-// centralProviders are the providers registered in e's central.
-func (e *Env) centralProviders() []CentralProvider {
-	if !e.LocalEphemeral {
-		return CentralProviders
-	}
-	return slices.Concat(CentralProviders, []CentralProvider{{KindVolumePool, LocalEphemeralPool, ResVolumePool}})
-}
 
 // volumeDrivers are the drivers that every host of e serves.
 func (e *Env) volumeDrivers() []string {

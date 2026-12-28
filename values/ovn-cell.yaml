@@ -1,0 +1,20 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Only with E2E_OVN=1: provider-ovn on the hosts of a cell, one release in each cell's
+# namespace, where the certificates of its hosts are. The harness loads the kernel modules,
+# and sets node.cell, node.hosts and server (internal/harness/ovn.go). A host sends the
+# packets of its VMs to the others from its node IP.
+apiserver:
+  enabled: false
+etcd:
+  enabled: false
+controller:
+  enabled: false
+node:
+  enabled: true
+  loadModules: false
+  tolerations:
+    - key: ectobase.dev/host
+      operator: Exists
+      effect: NoSchedule

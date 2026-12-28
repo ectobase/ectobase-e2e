@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -44,7 +45,11 @@ func (e *Env) waitServing(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	log.Printf("ready: %s and %s serve every cell", VolumePool, NetworkPlugin)
+	var names []string
+	for _, p := range e.cellProviders() {
+		names = append(names, p.name)
+	}
+	log.Printf("ready: %s serve every cell", strings.Join(names, ", "))
 	return nil
 }
 

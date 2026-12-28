@@ -182,6 +182,14 @@ var withinCell *moveRecord
 //
 // What is seen of both cells at once, and what is not, is in the record (Seen).
 func testLiveBetweenCells(t *testing.T) {
+	uid, run := liveBetweenCells(t, "live-migration-between-cells")
+	onlyAtEvpn(t, uid, run)
+}
+
+// liveBetweenCells is testLiveBetweenCells with any network. Its record is named
+// name-<UTC time>. It returns vm-l's UID and the epoch of its run at the target.
+func liveBetweenCells(t *testing.T, name string) (uid string, run int64) {
+	t.Helper()
 	m := waitMachine(t, vmL, 10*time.Minute, vmL+" to run on cell-a", running(cellHosts(t, harness.CellA.Name)...))
 	to := cellHosts(t, harness.CellB.Name)[0]
 	peerToCellA(t, m.Status.Host, to)
@@ -189,16 +197,16 @@ func testLiveBetweenCells(t *testing.T) {
 
 	before := fmt.Sprintf("%s.e%d", vmL, m.Status.Epoch)
 	oldGrants := grantsOfInstance(t, before)
-	rec := movesLive(t, m, to, "live-migration-between-cells", func() { moveToCell(t, vmL, m.Status.Epoch, "Live", harness.CellB) })
+	rec := movesLive(t, m, to, name, func() { moveToCell(t, vmL, m.Status.Epoch, "Live", harness.CellB) })
 	rec.checkHandover(t, harness.CellA, harness.CellB)
 	isDelegatedTo(t, vmL, harness.CellB)
 	isolatedMigratedGrants(t, before, oldGrants, fmt.Sprintf("%s.e%d", vmL, rec.TargetEpoch))
 	nothingInCell(t, harness.CellA, m.Metadata.UID)
-	onlyAtEvpn(t, m.Metadata.UID, rec.TargetRun)
 	if w := withinCell; w != nil {
 		t.Logf("downtime %.3f s between the cells, %.3f s within cell-a; the peer's outage %.1f s and %.1f s; the whole move %.1f s and %.1f s",
 			rec.DowntimeSeconds, w.DowntimeSeconds, rec.OutageSeconds, w.OutageSeconds, rec.DurationSeconds, w.DurationSeconds)
 	}
+	return m.Metadata.UID, rec.TargetRun
 }
 
 // peerToCellA moves vm-p offline from cell-b's host b to cell-a's host that is not a,

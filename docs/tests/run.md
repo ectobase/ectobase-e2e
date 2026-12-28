@@ -34,8 +34,9 @@ make e2e CORE_DIR=../ectobase
 | `CH_DIR` | ectobase-provider-cloud-hypervisor |
 | `EVPN_DIR` | ectobase-provider-evpn |
 | `EPHEMERAL_DIR` | ectobase-provider-local-ephemeral |
+| `OVN_DIR` | ectobase-provider-ovn |
 
-`LOCAL=1` takes all five from the directories beside this one, `../ectobase` and `../ectobase-provider-*`. A linked worktree
+`LOCAL=1` takes all six from the directories beside this one, `../ectobase` and `../ectobase-provider-*`. A linked worktree
 works too. Changes that are not committed count, but **files that git does not know are left out**: `git add` them.
 
 `ectoctl` comes with the shell, from the pinned core. To have that of your checkout, enter the shell with
@@ -89,6 +90,7 @@ hosts, as OfflineMigration leaves them.
 | Command | Runs | Takes about |
 |---|---|---|
 | `make e2e-live-migration` | [live migration](live-migration.md), with a source that cannot let go, and between cells | 10 min |
+| `make e2e-ovn` | [two VMs in a VPC of OVN](ovn.md), and their moves | 10 min |
 | `make e2e-test E2E_RUN='^TestLiveMigrationRefused$$'` | a live move is refused where live migration is off. On a kept default environment | 2 min |
 | `make demo-test` | [every command of the pages under Try it](add.md#the-pages) | 30 min |
 | `make e2e-bench` | the [downtime benchmark](benchmark.md) | 2.5 hours |

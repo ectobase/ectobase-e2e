@@ -1,0 +1,17 @@
+# Copyright ectobase contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Only with E2E_OVN=1: central's part of provider-ovn, one release in ectobase-system. Its
+# pods are in ectobase-providers: the API server for VPCs, Subnets and interfaces with an
+# etcd of its own, and the controller. One of each is enough here. The harness sets server,
+# where the hosts reach the API server: a NodePort at the infra worker's IP
+# (internal/harness/ovn.go).
+certManager:
+  enabled: true
+apiserver:
+  replicas: 1
+etcd:
+  persistence:
+    enabled: false
+controller:
+  replicas: 1

@@ -32,6 +32,7 @@ nav = [
     { "Add or change a test" = "tests/add.md" },
     { "Work in a kept environment" = "tests/environment.md" },
     { "Test live migration" = "tests/live-migration.md" },
+    { "Test OVN" = "tests/ovn.md" },
     { "Measure the downtime" = "tests/benchmark.md" },
     { "Tests in VMs" = "tests/vms.md" },
   ] },

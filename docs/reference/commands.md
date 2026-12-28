@@ -19,8 +19,8 @@ Give them to make: `make e2e E2E_KEEP=1`.
 
 | Variable | Does |
 |---|---|
-| `CORE_DIR`, `CEPH_DIR`, `CH_DIR`, `EVPN_DIR`, `EPHEMERAL_DIR` | a directory with a checkout to build in place of the pinned commit: [Test a change](../tests/run.md#your-own-core) |
-| `LOCAL=1` | all five from the directories beside this one |
+| `CORE_DIR`, `CEPH_DIR`, `CH_DIR`, `EVPN_DIR`, `EPHEMERAL_DIR`, `OVN_DIR` | a directory with a checkout to build in place of the pinned commit: [Test a change](../tests/run.md#your-own-core) |
+| `LOCAL=1` | all six from the directories beside this one |
 | `E2E_NIX_FLAGS` | more flags for every call of `nix`. The variables above add to it |
 | `E2E_BUILD_IMAGES=1` | builds every image. Otherwise those that core and the providers have published [are pulled](../tests/run.md#images) |
 
@@ -31,10 +31,11 @@ Give them to make: `make e2e E2E_KEEP=1`.
 | `E2E_KEEP=1` | off | `make e2e` leaves the environment |
 | `E2E_KEEP_ON_FAILURE=1` | off | `make e2e-up` and `make demo-up` leave what a failed start made |
 | `E2E_REUSE=1` | off | `make e2e` and `make demo-test` take the environment that runs. `make e2e-test` always does |
-| `E2E_RUN` | `^TestE2E$`, and `^TestLiveMigration$` with live migration on | which tests run, like `go test -run` |
+| `E2E_RUN` | `^TestE2E$`, `^TestLiveMigration$` with live migration on, and `^TestOVN$` with OVN | which tests run, like `go test -run` |
 | `E2E_TIMEOUT` | `120m` | the time for the start and the scenarios together. Logs and removal have their own |
 | `E2E_LIVE_MIGRATION=1` | off | [live migration](../tests/live-migration.md) on. Experimental |
 | `E2E_LOCAL_EPHEMERAL=1` | off | disks on the hosts too, with the provider local-ephemeral. The registry then asks for no login, as this provider takes only public images |
+| `E2E_OVN=1` | off | [OVN](../tests/ovn.md) as a second network provider beside evpn |
 | `E2E_MIN_FREE_GIB` | `32` | the free disk space that the check before the start wants |
 | `E2E_VERBOSE=1` | off | print every command that the harness runs, and the log of the builds |
 | `testargs` | | more flags for `go test` |

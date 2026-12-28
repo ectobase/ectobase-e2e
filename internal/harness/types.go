@@ -32,6 +32,9 @@ const (
 	ResNetwork            = "networks.evpn.ectobase.dev"
 	ResNetworkLease       = "networkleases.evpn.ectobase.dev"
 	ResFabricSubject      = "fabricsubjects.evpn.ectobase.dev"
+	ResVPC                = "vpcs.ovn.ectobase.dev"
+	ResSubnet             = "subnets.ovn.ectobase.dev"
+	ResNetworkInterface   = "networkinterfaces.ovn.ectobase.dev"
 )
 
 // Get reads an object or a list (kubectl get … -o json) of the cluster

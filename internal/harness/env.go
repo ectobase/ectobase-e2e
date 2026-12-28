@@ -21,14 +21,14 @@ type Env struct {
 	Dir string `json:"-"`
 	// Repo is the repository's root.
 	Repo string `json:"-"`
-	// Tags are the image tags per repository: ectobase, ceph, ch, evpn
-	// and local-ephemeral (each input's revision), and e2e (this repository's).
+	// Tags are the image tags per repository: ectobase, ceph, ch, evpn,
+	// local-ephemeral and ovn (each input's revision), and e2e (this repository's).
 	Tags map[string]string `json:"tags,omitempty"`
 	// Published are the references of the images that LoadImages pulls, by flake output; the
 	// others come from Nix.
 	Published map[string]string `json:"published,omitempty"`
 	// Charts holds the charts (flake output charts): ectobase, ceph,
-	// ch, evpn and local-ephemeral.
+	// ch, evpn, local-ephemeral and ovn.
 	Charts string `json:"charts,omitempty"`
 	// Guest holds the guest's disk.raw (flake output guest).
 	Guest string `json:"guest,omitempty"`
@@ -49,6 +49,8 @@ type Env struct {
 	LiveMigration bool `json:"liveMigration,omitempty"`
 	// LocalEphemeral: Up installed the local ephemeral disks (LocalEphemeralEnv).
 	LocalEphemeral bool `json:"localEphemeral,omitempty"`
+	// OVN: Up installed OVN beside evpn (OVNEnv).
+	OVN bool `json:"ovn,omitempty"`
 	// LoadedImages are the Docker images this run loaded; Down removes them.
 	LoadedImages []string `json:"loadedImages,omitempty"`
 }

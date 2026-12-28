@@ -14,7 +14,7 @@ import (
 )
 
 // WaitReady waits until the environment can run Machines. Central: the
-// four APIServices are Available, every Deployment is Available and every
+// APIServices are Available, every Deployment is Available and every
 // DaemonSet (the hosts' evpn agents) rolled out, the
 // ceph volumeprovider's pod is Ready (its readiness probe, ERI Identity
 // Probe, does an OSD operation: central that cannot reach Ceph fails Up
@@ -34,7 +34,11 @@ import (
 // releases are not awaited, and their computelets and cell agents crash-loop
 // until the cell-apiserver is ready, so a first Ready is not enough.
 func WaitReady(ctx context.Context, e *Env, _ *Nix) error {
-	for _, g := range []string{"compute", "storage", "networking", "runtime"} {
+	groups := []string{"compute", "storage", "networking", "runtime"}
+	if e.OVN {
+		groups = append(groups, "ovn")
+	}
+	for _, g := range groups {
 		if _, err := e.Kubectl(ctx, "wait", "--for=condition=Available", "--timeout=5m", "apiservice/v1alpha1."+g+".ectobase.dev"); err != nil {
 			return err
 		}

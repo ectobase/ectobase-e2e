@@ -14,16 +14,17 @@ E2E_NIX_FLAGS += --override-input ectobase git+file://$(WORKSPACE)/ectobase \
 	--override-input provider-ceph git+file://$(WORKSPACE)/ectobase-provider-ceph \
 	--override-input provider-ch git+file://$(WORKSPACE)/ectobase-provider-cloud-hypervisor \
 	--override-input provider-evpn git+file://$(WORKSPACE)/ectobase-provider-evpn \
-	--override-input provider-local-ephemeral git+file://$(WORKSPACE)/ectobase-provider-local-ephemeral
+	--override-input provider-local-ephemeral git+file://$(WORKSPACE)/ectobase-provider-local-ephemeral \
+	--override-input provider-ovn git+file://$(WORKSPACE)/ectobase-provider-ovn
 endif
 # CORE_DIR=<path> builds core from that checkout (a linked worktree too)
-# instead of its pin, and CEPH_DIR, CH_DIR, EVPN_DIR and EPHEMERAL_DIR a
-# provider; the others keep theirs (or LOCAL=1's). For a revision that is on
+# instead of its pin, and CEPH_DIR, CH_DIR, EVPN_DIR, EPHEMERAL_DIR and
+# OVN_DIR a provider; the others keep theirs (or LOCAL=1's). For a revision that is on
 # no remote branch yet.
 override_dir = $(if $($(1)),--override-input $(2) git+file://$(abspath $($(1))))
 E2E_NIX_FLAGS += $(call override_dir,CORE_DIR,ectobase) $(call override_dir,CEPH_DIR,provider-ceph) \
 	$(call override_dir,CH_DIR,provider-ch) $(call override_dir,EVPN_DIR,provider-evpn) \
-	$(call override_dir,EPHEMERAL_DIR,provider-local-ephemeral)
+	$(call override_dir,EPHEMERAL_DIR,provider-local-ephemeral) $(call override_dir,OVN_DIR,provider-ovn)
 export E2E_NIX_FLAGS
 
 # Core and the providers publish the images of each commit of their main at
@@ -139,8 +140,14 @@ export E2E_LIVE_MIGRATION
 # (internal/harness/localephemeral.go). Off by default, like the live migration.
 E2E_LOCAL_EPHEMERAL ?= 0
 export E2E_LOCAL_EPHEMERAL
+# E2E_OVN=1 adds OVN as a second network provider beside evpn, which stays the one of
+# the other tests (internal/harness/ovn.go). It loads openvswitch and geneve.
+E2E_OVN ?= 0
+export E2E_OVN
 # E2E_RUN picks the test: the default suite, or the one of this opt-in.
-ifeq ($(E2E_LIVE_MIGRATION),1)
+ifeq ($(E2E_OVN),1)
+E2E_RUN ?= ^TestOVN$$
+else ifeq ($(E2E_LIVE_MIGRATION),1)
 E2E_RUN ?= ^TestLiveMigration$$
 else
 E2E_RUN ?= ^TestE2E$$
@@ -158,6 +165,10 @@ e2e: ## Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 ke
 .PHONY: e2e-live-migration
 e2e-live-migration: ## EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on
 	$(MAKE) e2e E2E_LIVE_MIGRATION=1
+
+.PHONY: e2e-ovn
+e2e-ovn: ## EXPERIMENTAL: VMs in a VPC of OVN, and their moves offline and live, in an environment of its own
+	$(MAKE) e2e E2E_OVN=1 E2E_LIVE_MIGRATION=1
 
 # The downtime benchmark (https://e2e.ectobase.dev/tests/benchmark/): E2E_BENCH_ROUNDS rounds of one migration
 # per case, none started later than E2E_BENCH_BUDGET after the first. There is a Machine

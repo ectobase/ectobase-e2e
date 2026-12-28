@@ -35,18 +35,19 @@ func StaleClusters(kindGetClusters string) []string {
 // ectobaseLink matches the evpn agent's devices (
 // https://evpn.ectobase.dev/how-it-works/host/#devices): br-<vni> and vx-<vni> with a VNI of at most
 // 5 digits, and its taps, ecto<11 hex digits>. Docker's network bridges,
-// br-<12 hex digits>, do not match.
+// br-<12 hex digits>, do not match. The taps of OVN's agent are
+// ovn-<11 hex digits>.
 var (
-	ectobaseLink = regexp.MustCompile(`^(br-[0-9]{1,5}|vx-[0-9]{1,5}|ecto[0-9a-f]{11})$`)
-	ectobaseTap  = regexp.MustCompile(`^ecto[0-9a-f]{11}$`)
+	ectobaseLink = regexp.MustCompile(`^(br-[0-9]{1,5}|vx-[0-9]{1,5}|(ecto|ovn-)[0-9a-f]{11})$`)
+	ectobaseTap  = regexp.MustCompile(`^(ecto|ovn-)[0-9a-f]{11}$`)
 )
 
 // IsEctobaseLink reports whether a network device is named like one of
-// the evpn agent's.
+// a network provider's agent.
 func IsEctobaseLink(name string) bool { return ectobaseLink.MatchString(name) }
 
 // IsEctobaseTap reports whether a network device is named like a tap of
-// the evpn agent.
+// a network provider's agent.
 func IsEctobaseTap(name string) bool { return ectobaseTap.MatchString(name) }
 
 // ParseLinkNames returns the device names of `ip -o link show` output
