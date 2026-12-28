@@ -6,11 +6,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798415586,
-        "narHash": "sha256-p1/f/LsUs+6h+yJtlyNEc5VXtpLounMdKqJJOI7KP1k=",
+        "lastModified": 1798419084,
+        "narHash": "sha256-No8ljE5NGLVpo7UUEYmp7pw3WhRAle63wvHy0FsRd5w=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "9227f17b10bda9d775c4c5f8ed15b8e6a6ed21a6",
+        "rev": "85a16dc6cc2781fab9cc6805c11bb97209eaa84a",
         "type": "github"
       },
       "original": {
@@ -57,17 +57,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798414816,
-        "narHash": "sha256-OvwBdAvA8eLor9MIq20NUHqe7gecfGaFXrTU7rgiLO4=",
+        "lastModified": 1798419084,
+        "narHash": "sha256-No8ljE5NGLVpo7UUEYmp7pw3WhRAle63wvHy0FsRd5w=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "aaab339d66a872e312b15cb95fcb53eefa21eb9f",
+        "rev": "85a16dc6cc2781fab9cc6805c11bb97209eaa84a",
         "type": "github"
       },
       "original": {
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "aaab339d66a872e312b15cb95fcb53eefa21eb9f",
+        "rev": "85a16dc6cc2781fab9cc6805c11bb97209eaa84a",
         "type": "github"
       }
     },
@@ -83,17 +83,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798398825,
-        "narHash": "sha256-AbbBE0ynsAX4mvD/T12lhcgyf017Hl1v91mFyH4vEpo=",
+        "lastModified": 1798419084,
+        "narHash": "sha256-No8ljE5NGLVpo7UUEYmp7pw3WhRAle63wvHy0FsRd5w=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "5296fcdd3893ada028c9f9873f7ec6af8bf425be",
+        "rev": "85a16dc6cc2781fab9cc6805c11bb97209eaa84a",
         "type": "github"
       },
       "original": {
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "5296fcdd3893ada028c9f9873f7ec6af8bf425be",
+        "rev": "85a16dc6cc2781fab9cc6805c11bb97209eaa84a",
         "type": "github"
       }
     },
@@ -334,11 +334,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1798399861,
-        "narHash": "sha256-xYAdB4km/3HfFaoUiv1mD4lm1mIFCY91Gahi+w1KcI8=",
+        "lastModified": 1798412253,
+        "narHash": "sha256-79ONQVqOgy8ZI316swtkCYISGYcFv175g1hpgR7lrGY=",
         "owner": "ectobase",
         "repo": "ectobase-provider-ceph",
-        "rev": "169f23d1bb26feca8967b7fe9e4fe3f238dd7de4",
+        "rev": "d2471e31ea32b886a2c2af36479472e829f38cbd",
         "type": "github"
       },
       "original": {
@@ -354,11 +354,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1798414898,
-        "narHash": "sha256-KNR3+qXeNl03uE9jwrG+nL64oTc52LFyPkGuVtxUaDY=",
+        "lastModified": 1798421095,
+        "narHash": "sha256-6Y8JwMjVrmORv+LdZOCoxM7ayHsEw0DlRBg8yxF0Wpo=",
         "owner": "ectobase",
         "repo": "ectobase-provider-cloud-hypervisor",
-        "rev": "21c07c2d6dd120b1ad2538ddfe9dc174d9e6a8ed",
+        "rev": "24c9d505aab16ce2a5d6718838e9df5e334f6401",
         "type": "github"
       },
       "original": {
@@ -374,11 +374,11 @@
         "nixpkgs": "nixpkgs_5"
       },
       "locked": {
-        "lastModified": 1798399861,
-        "narHash": "sha256-5tf0r0NVQfOBs10f6zSBB15P3u3kPJKsuXNPi6xuhL4=",
+        "lastModified": 1798421175,
+        "narHash": "sha256-6ynOsxci0zGvMznBHBCUlfUf9PaRsjHmr5oqUIpAJqs=",
         "owner": "ectobase",
         "repo": "ectobase-provider-evpn",
-        "rev": "85ba538c0f3a2f1db4a224e02b4a7df6af928e6f",
+        "rev": "21be09fc0a5a62e0b09166b70fb4e6e34616cdfe",
         "type": "github"
       },
       "original": {
