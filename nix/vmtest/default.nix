@@ -205,6 +205,7 @@ let
           };
         };
         computelet = daemon {
+          environment.HOST_IP = hosts.${name};
           serviceConfig = { ExecStartPre = start "cell-ectobase-computelet-${name}-journal-init"; ExecStart = start "cell-ectobase-computelet-${name}-computelet"; };
         };
       };

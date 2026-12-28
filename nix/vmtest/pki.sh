@@ -52,7 +52,7 @@ for p in serving cell-agent scheduler controller-manager; do mount_of "$c/$p" "$
 for h in "$@"; do
   d=$dir/host/${h%%=*}
   mkdir -p "$d"
-  issue "$c" "$d/hypervisor" "/O=ectobase:hypervisors/CN=system:hypervisor:${h%%=*}" clientAuth "IP:${h#*=}"
+  issue "$c" "$d/hypervisor" "/O=ectobase:hypervisors/CN=system:hypervisor:${h%%=*}" clientAuth,serverAuth "IP:${h#*=}"
   issue "$c" "$d/plugin" "/O=ectobase:volume-plugins/CN=system:volumeplugin:${h%%=*}" codeSigning
   mount_of "$d/hypervisor" "$d/cell"
   mount_of "$d/plugin" "$d/volumeplugin"
