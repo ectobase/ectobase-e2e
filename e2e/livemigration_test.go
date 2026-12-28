@@ -1116,7 +1116,7 @@ func (w *moveWatch) finish(rec *moveRecord) {
 		w.wg.Wait()
 		slices.SortStableFunc(w.events, func(a, b moveEvent) int { return a.At.Compare(b.At) })
 		rec.Events = w.events
-		rec.Mappings, rec.Writable, rec.LockOwners, rec.Watchers = w.disk.mappings, w.disk.writable, w.disk.owners, w.disk.watchers
+		rec.Mappings, rec.Writable, rec.LockOwners, rec.Watchers = w.disk.mappings, w.disk.clients.Known(w.disk.writable), w.disk.owners, w.disk.watchers
 		rec.SourceDevice, rec.Clients = w.disk.device, w.disk.clients
 		rec.SourceSamples, rec.TargetSamples = len(w.source), len(w.target)
 		rec.SourceRan, rec.TargetRan = harness.Executing(w.source, w.origin), harness.Executing(w.target, w.origin)

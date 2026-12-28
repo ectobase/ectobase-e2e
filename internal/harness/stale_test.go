@@ -152,6 +152,40 @@ func TestWritableWithoutDevice(t *testing.T) {
 	}
 }
 
+// A target's read-only mapping is seen before it has its block device, which is no
+// second writer once the next sample shows what it is. One that turns out writable, or
+// that never shows a device, was one from the start.
+func TestKnownOnceTheDeviceIsThere(t *testing.T) {
+	for next, want := range map[string]int{"read-only": 1, "writable": 2, "": 2} {
+		var s MappingStates
+		var w HolderStates
+		at := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
+		sample := func(ms ...RBDMapping) {
+			at = at.Add(10 * time.Millisecond)
+			w.Add(at, s.Writable(at, ms), nil)
+		}
+		source := RBDMapping{ID: "0", ClientID: "client1"}
+		sample(source)
+		sample(source, RBDMapping{ID: "1", ClientID: "client2", NoDevice: true})
+		sample(source, RBDMapping{ID: "1", ClientID: "client2", NoDevice: true})
+		if next != "" {
+			sample(source, RBDMapping{ID: "1", ClientID: "client2", ReadOnly: next == "read-only"})
+			sample(source, RBDMapping{ID: "1", ClientID: "client2", NoDevice: true})
+		}
+		before := fmt.Sprintf("%+v", w)
+		most := 0
+		for _, st := range s.Known(w).States {
+			most = max(most, len(st.Clients))
+		}
+		if most != want {
+			t.Errorf("a mapping that is %q once it has its device: %d writers at once, want %d", next, most, want)
+		}
+		if after := fmt.Sprintf("%+v", w); after != before {
+			t.Errorf("Known changed what was sampled: %s, before %s", after, before)
+		}
+	}
+}
+
 // A mapping goes while its attributes are read: the volume's name is there still,
 // the client is not. That is no writer without a name.
 func TestListRBDMappingsWhileOneGoes(t *testing.T) {

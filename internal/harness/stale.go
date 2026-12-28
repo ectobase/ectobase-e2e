@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -119,7 +120,7 @@ type MappingStates []MappingState
 
 // Writable takes the sample ms of at, and returns the clients of those mappings
 // that take writes. One without a block device counts as what it was last seen to
-// be, and as one that does if it never was.
+// be, and as one that does if it never was: Known corrects that at the end.
 func (s *MappingStates) Writable(at time.Time, ms []RBDMapping) []string {
 	var out []string
 	for _, m := range ms {
@@ -151,6 +152,36 @@ func (s *MappingStates) Writable(at time.Time, ms []RBDMapping) []string {
 		}
 	}
 	return out
+}
+
+// Known is w, made by Writable of the same samples, with what later ones showed: a
+// mapping seen first before it had its block device, and read-only once it had it,
+// took no write before either.
+func (s MappingStates) Known(w HolderStates) HolderStates {
+	early := map[string]MappingState{}
+	seen := map[string]int{}
+	for _, m := range s {
+		seen[m.Client]++
+		switch {
+		case seen[m.Client] == 1 && m.State == "without a device":
+			early[m.Client] = m
+		case seen[m.Client] == 2 && m.State != "read-only":
+			delete(early, m.Client)
+		}
+	}
+	for c := range early {
+		if seen[c] == 1 {
+			delete(early, c) // never seen with its device
+		}
+	}
+	w.States = slices.Clone(w.States)
+	for i, st := range w.States {
+		w.States[i].Clients = slices.DeleteFunc(slices.Clone(st.Clients), func(c string) bool {
+			m, ok := early[c]
+			return ok && !st.First.Before(m.First) && !st.Last.After(m.Last)
+		})
+	}
+	return w
 }
 
 // BlockEntry is the entry on Ceph's blocklist that cuts off every client of m's
