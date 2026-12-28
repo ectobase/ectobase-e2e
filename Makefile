@@ -70,21 +70,20 @@ tidy: ## Tidy go.mod
 guest-smoke: ## Boot the guest in cloud-hypervisor as you (no network) and check its init
 	p=$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#guest) && hack/guest-smoke.sh "$$p"
 
-# The driver runs outside the Nix sandbox. It keeps the VMs' disks and its
-# network's sockets in a directory of its own under VMTEST_DIR, a short path, and
-# removes that itself.
-VMTEST_DIR ?= /tmp/ectobase-vmtest
+# The tests with several machines (nix/vmtest), run by core's vmtest from the dev shell. The machines are VMs,
+# or containers in a VM with VMTEST_MACHINES=containers. e2e-console is built here.
+VMTEST_BIN ?= $(CURDIR)/bin/vmtest
 
-.PHONY: test-vm test-vm-ephemeral
-test-vm: ## Crash and reboot a host under a VM, in NixOS VMs (nix/vmtest; needs /dev/kvm, no root, 6 GiB)
+.PHONY: test-vm test-vm-ephemeral test-vm-ephemeral-loss
+test-vm: ## Crash and reboot a host under a VM, in NixOS VMs (needs /dev/kvm, no root, 6 GiB)
 test-vm: VMTEST = reboot
-test-vm-ephemeral: ## A VM's local ephemeral disk through reboots, moves and the loss of its host, in the same NixOS VMs
+test-vm-ephemeral: ## A VM's local ephemeral disk through reboots and moves, in NixOS VMs, or containers with VMTEST_MACHINES=containers
 test-vm-ephemeral: VMTEST = ephemeral
-test-vm test-vm-ephemeral:
-	CGO_ENABLED=0 GOWORK=off $(GO) build -o bin/vmtest/ ./cmd/e2e-console
-	mkdir -p $(VMTEST_DIR)
-	driver="$$(nix build --no-link --print-out-paths $(E2E_NIX_FLAGS) .#checks.$$(uname -m)-linux.vm-$(VMTEST).driver)" && \
-		XDG_RUNTIME_DIR=$(VMTEST_DIR) ECTOBASE_VMTEST_BIN=$(CURDIR)/bin/vmtest "$$driver/bin/nixos-test-driver" -o $(VMTEST_DIR)
+test-vm-ephemeral-loss: ## A VM's local ephemeral disk when its host loses its power, in NixOS VMs
+test-vm-ephemeral-loss: VMTEST = ephemeral-loss
+test-vm test-vm-ephemeral test-vm-ephemeral-loss:
+	CGO_ENABLED=0 GOWORK=off $(GO) build -o $(VMTEST_BIN)/ ./cmd/e2e-console
+	ECTOBASE_VMTEST_BIN=$(VMTEST_BIN) vmtest vm-$(VMTEST) $(E2E_NIX_FLAGS)
 
 .PHONY: test-kind-ephemeral
 test-kind-ephemeral: ## The local ephemeral disks' volumeplugin as a pod, in a kind cluster of its own (Docker's storage on btrfs or XFS)

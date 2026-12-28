@@ -7,8 +7,9 @@
 | `make test` | The unit tests (no Docker, no clusters) |
 | `make tidy` | Tidy go.mod |
 | `make guest-smoke` | Boot the guest in cloud-hypervisor as you (no network) and check its init |
-| `make test-vm` | Crash and reboot a host under a VM, in NixOS VMs (nix/vmtest; needs /dev/kvm, no root, 6 GiB) |
-| `make test-vm-ephemeral` | A VM's local ephemeral disk through reboots, moves and the loss of its host, in the same NixOS VMs |
+| `make test-vm` | Crash and reboot a host under a VM, in NixOS VMs (needs /dev/kvm, no root, 6 GiB) |
+| `make test-vm-ephemeral` | A VM's local ephemeral disk through reboots and moves, in NixOS VMs, or containers with VMTEST_MACHINES=containers |
+| `make test-vm-ephemeral-loss` | A VM's local ephemeral disk when its host loses its power, in NixOS VMs |
 | `make test-kind-ephemeral` | The local ephemeral disks' volumeplugin as a pod, in a kind cluster of its own (Docker's storage on btrfs or XFS) |
 | `make e2e-preflight` | Check the host: tools, /dev/kvm, Docker, free disk, stale state |
 | `make e2e-up` | Make the environment and leave it running (E2E_KEEP_ON_FAILURE=1 keeps a failed one) |

@@ -54,8 +54,8 @@ Give them to make: `make e2e E2E_KEEP=1`.
 
 | Variable | Default | Does |
 |---|---|---|
-| `VMTEST_DIR` | `/tmp/ectobase-vmtest` | where the VMs keep their disks and sockets. Keep the path short |
-| `ECTOBASE_VMTEST_UNSEEN=1` | off | [the counter-check](../tests/vms.md#the-test-of-local-ephemeral-disks) of the ephemeral test |
+| `VMTEST_MACHINES` | `vms`, and `containers` on a runner of GitHub | [what the machines are](../tests/vms.md#containers) |
+| `ECTOBASE_VMTEST_UNSEEN=1` | off | [the counter-check](../tests/vms.md#counter-check) of `make test-vm-ephemeral` |
 
 ## ectoctl { #ectoctl }
 

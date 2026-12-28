@@ -1,27 +1,27 @@
 | 12 min (an estimate) |---
 title: "Tests in VMs"
-description: "A power failure of a host, and disks on the host itself, in NixOS VMs"
+description: "A power failure of a host, and disks on the host itself, with whole machines as hosts"
 ---
 
 # Tests in VMs
 
-A container of kind cannot lose its power, and its disks are those of your computer. For that there are two tests in NixOS VMs:
+A container of kind cannot lose its power, and its disks are those of your computer. For that there are three
+[tests with several machines](https://ectobase.dev/contribute/vm-tests/):
 
-| Command | Tests | Takes about |
-|---|---|---|
-| `make test-vm` | crashes a host under a running VM and turns it on again | 30 min |
-| `make test-vm-ephemeral` | VMs whose disk is on their own host | 12 min |
+| Command | Tests | Machines | Takes about |
+|---|---|---|---|
+| `make test-vm` | crashes a host under a running VM and turns it on again | VMs only | 15 min |
+| `make test-vm-ephemeral` | VMs whose disk is on their own host: reboots, a process that dies, a move | VMs or containers | 4 min |
+| `make test-vm-ephemeral-loss` | such a VM when its host loses its power | VMs only | 5 min |
 
-Three NixOS VMs on your computer stand in for the
-cluster: `control` (Ceph, central, the cell's control plane), `hosta` and
-`hostb`. A test needs `/dev/kvm` with nesting and 6 GiB of memory, and no root.
-Run one at a time.
+Three machines stand in for the cluster: `control` (Ceph, central, the cell's control plane), `hosta` and
+`hostb`. On your computer they are NixOS VMs. A test needs `/dev/kvm` with nesting, 6 GiB of memory and no root. Run it in the shell of
+`nix develop`.
 
 The programs, charts and values are those of the other tests, at the pins of `flake.lock`
 (`CORE_DIR=` and the others work here too). Only the wrapping differs: systemd
 units run the containers' command lines (`charts.nix`), and openssl issues the
-certificates (`pki.sh`). `setup.py` installs and has what the tests share, `reboot.py` and
-`ephemeral.py` are the tests.
+certificates (`pki.sh`). `setup.py` installs, and has what all tests share.
 
 As there, the cell runs the Machines itself and recovers them. Central
 gives one a new assignment only if the cell gave it back, as no healthy host there had room.
@@ -96,14 +96,14 @@ time between the two losses, 5 minutes at most.
   at once, but its pod shows not ready for three more minutes. No Service and no
   rollout rule depends on that today.
 
-## The test of local ephemeral disks
+## The tests of local ephemeral disks
 
 The disks of the VolumeClass `local-ephemeral` are files on the VM's own host, made by
 [provider-local-ephemeral](https://github.com/ectobase/ectobase-provider-local-ephemeral).
-They need XFS or btrfs. So each host VM has a second virtual disk with XFS, made inside the
-VM. The file systems of your computer do not matter.
+They need XFS or btrfs. So each host has a file with an XFS file system in it. The file systems of your
+computer do not matter.
 
-`ephemeral.py` goes through one story with two VMs of the same image:
+`ephemeral.py` goes through one story with two VMs of the same image, and all hosts stay up:
 
 1. `vm-e` boots from the image in the registry. There is no Ceph volume in this test.
 2. `vm-f` starts on the same host while Ceph stands still. All its processes are frozen, so
@@ -113,12 +113,19 @@ VM. The file systems of your computer do not matter.
    guest wrote is there.
 4. The process of `vm-f` is killed. The next run has a new disk, and the old one is gone.
 5. The host is drained. `vm-e` moves offline, and has a new disk on the other host.
-6. That host crashes and stays away until it is lost. `vm-e` runs on the first one with a new
-   disk. Then the lost host comes back. Its plugin begins with empty records, deletes the
-   disk that it finds, and keeps the image. The Fence stays until that host is back, and then
-   goes while `vm-e` runs on: no block stands at any backend here.
-7. The VMs are deleted. The hosts have no disk, only the image, and the APIs and the
+6. The VMs are deleted. The hosts have no disk, only the image, and the APIs and the
    provider no record.
+
+`ephemeral-loss.py` has one VM, and its host crashes:
+
+1. `vm-e` boots, and its guest writes to the disk.
+2. The host crashes and stays away until it is lost. `vm-e` runs on the other one with a new
+   disk. The Fence stays, only because that host is away: no block stands at any backend here.
+3. The lost host comes back. Its plugin begins with empty records, deletes the disk that it finds, and
+   keeps the image. The Fence goes, while `vm-e` runs on.
+4. The VM is deleted, and nothing is left, as above.
+
+Both check:
 
 - *A new disk* means that the guest read all of it: it has the image's content, and zeros
   behind that. The firmware may write its variables to the image's boot partition, so up to
@@ -129,6 +136,27 @@ VM. The file systems of your computer do not matter.
   nothing else below `/var/lib/ectobase`, and each new disk must have blocks of 512 bytes.
 - *No disk is left* means that a host has exactly the disks and the VMs of the runs that are
   there, after every step.
+
+### With containers as the machines { #containers }
+
+`make test-vm-ephemeral` also runs with containers in place of the VMs `control`, `hosta` and `hostb`. That is how
+CI runs it, as the group `vm-ephemeral`. The guests are VMs in both. On your computer the containers are in one VM:
+
+```sh
+VMTEST_MACHINES=containers make test-vm-ephemeral
+```
+
+Every check is the same. What is left out is [what all containers leave out](https://ectobase.dev/contribute/vm-tests/#containers): both hosts
+have one kernel, so `vm-e` moves between two hosts, but not between two kernels.
+
+The other two tests refuse containers. A host has to lose its power, and with it its kernel, what the kernel had
+mapped and mounted, and what was not on the disk yet. When a container is stopped, its kernel runs on and keeps all of
+that. GitHub's runners are VMs already, so with VMs as machines the guests are three levels deep. With an AMD
+processor they are then too slow, and which processor a runner has is chance. So these two run on a developer's computer.
+**Run them before a release, and before you change how a host comes back.** The groups `vm-reboot` and `vm-loss` start
+them on a runner by name.
+
+### The counter-check { #counter-check }
 
 `ECTOBASE_VMTEST_UNSEEN=1 make test-vm-ephemeral` is the counter-check, to run by hand: the
 daemon's unit has none of these mounts. It starts one VM only, and passes if that does

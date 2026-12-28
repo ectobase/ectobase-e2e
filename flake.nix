@@ -37,15 +37,16 @@
         calico = import ./nix/calico.nix { inherit pkgs; };
         # It issues every certificate. Core pins it (nix/cert-manager.json there), and tests with it.
         certManager = ectobase.lib.certManager { inherit pkgs; };
-      in
-      {
-        # The tests in VMs (nix/vmtest): make test-vm and make test-vm-ephemeral run their
-        # drivers.
-        checks = pkgs.lib.mapAttrs' (name: script: pkgs.lib.nameValuePair "vm-${name}" (import ./nix/vmtest {
-          inherit pkgs core ceph ch evpn localEphemeral name script;
+        vmtests = import ./nix/vmtest {
+          inherit pkgs core ceph ch evpn localEphemeral;
+          inherit (ectobase.lib) vmtest;
           inherit (self.packages.${system}) charts guest;
           cephTest = "${provider-ceph}/hack/ceph-test/ceph-test-bootstrap.sh";
-        })) { reboot = ./nix/vmtest/reboot.py; ephemeral = ./nix/vmtest/ephemeral.py; } // {
+        };
+      in
+      {
+        # The tests with several machines (nix/vmtest). The targets test-vm* of the Makefile run them.
+        checks = vmtests // {
           docs = self.packages.${system}.docs;
         };
 
@@ -130,6 +131,7 @@
             oras # pushes the guest disk artifact
             skopeo # pulls the images of core and the providers
             cloud-hypervisor # make guest-smoke
+            (ectobase.lib.vmtest.program { inherit pkgs; }) # make test-vm
             # "ectoctl demo", from the sources of this repository.
             (writeShellScriptBin "ectoctl-demo" ''
               root=$(git -C "''${ECTOBASE_E2E_SOURCE:-.}" rev-parse --show-toplevel) || exit 1

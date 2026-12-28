@@ -1,42 +1,34 @@
 # Copyright ectobase contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# The machines of the tests in VMs (https://e2e.ectobase.dev/tests/vms/), and the test name with its script: hosts
-# that crash and boot again, and have disks of their own, which kind's containers cannot
-# do. "control" runs Ceph, central (a kube-apiserver with core's apiserver, its
-# controllers and the providers' central parts) and the control plane of one cell; "hosta"
-# and "hostb" run what a host runs: the computelet, the volumeplugins of provider-ceph and
-# of provider-local-ephemeral, cloud-hypervisor and the evpn agent.
+# The tests with several machines (https://e2e.ectobase.dev/tests/vms/): hosts that crash and boot
+# again, and have disks of their own, which kind's containers cannot do. What such a test is, and how it
+# runs, is core's (lib.vmtest, https://ectobase.dev/contribute/vm-tests/). "control" runs Ceph, central (a
+# kube-apiserver with core's apiserver, its controllers and the providers' central parts) and the control
+# plane of one cell; "hosta" and "hostb" run what a host runs: the computelet, the volumeplugins of
+# provider-ceph and of provider-local-ephemeral, cloud-hypervisor and the evpn agent.
 # The binaries, the charts and the values are the kind suite's, at the pins.
 #
 # What stands in for something else: systemd units for the pods (their command
 # lines and central's RBAC come from the charts, charts.nix), openssl for the
 # certificates (pki.sh). The host's units start by themselves at every boot, once
 # the test gave the host its certificates; nothing else is done to a host.
-#
-# The developer's machine needs /dev/kvm only: the VMs are the user's processes,
-# and nested KVM runs the guests. make test-vm runs the driver outside the Nix
-# sandbox, where the script can copy bin/e2e-console into the hosts.
-{ pkgs, charts, core, ceph, ch, evpn, localEphemeral, guest, cephTest, name, script }:
+{ pkgs, vmtest, charts, core, ceph, ch, evpn, localEphemeral, guest, cephTest }:
 let
   lib = pkgs.lib;
-  # runNixOSTest's addresses: 192.168.1.<n> in the order of the names.
+  # The addresses are 192.168.1.<n>, in the order of the names.
   control = "192.168.1.1";
   hosts = { hosta = "192.168.1.2"; hostb = "192.168.1.3"; };
   # The local ephemeral disks, on a file system of their own.
   ephemeralDisks = "/var/lib/ectobase/local-ephemeral";
+  ephemeralFile = "/var/lib/vmtest-local-disks.img";
   chart = import ./charts.nix {
     inherit pkgs charts control hosts ephemeralDisks;
     binaries = lib.attrValues (lib.filterAttrs (n: _: lib.hasPrefix "ectobase-" n && n != "ectobase-ch-host-bundle") (core // ceph // ch // evpn // localEphemeral));
   };
   tool = name: runtimeInputs: file: pkgs.writeShellApplication { inherit name runtimeInputs; text = builtins.readFile file; };
 
-  common = {
-    networking.firewall.enable = false;
-    networking.extraHosts = "${control} central.e2e registry.e2e";
-    documentation.enable = false;
-    virtualisation.cores = 2;
-  };
+  common.networking.extraHosts = "${control} central.e2e registry.e2e";
   service = extra: attrs: lib.recursiveUpdate {
     startLimitIntervalSec = 0;
     serviceConfig = { Restart = "always"; RestartSec = 2; };
@@ -163,12 +155,9 @@ let
     {
       imports = [ common ];
       virtualisation.memorySize = 1536;
-      virtualisation.diskSize = 3072;
-      # Clones need XFS or btrfs. It is made at the first boot, in here.
-      virtualisation.emptyDiskImages = [ 2048 ];
-      virtualisation.fileSystems.${ephemeralDisks} = { device = "/dev/vdb"; fsType = "xfs"; autoFormat = true; };
-      # Nested KVM for cloud-hypervisor; krbd; what the evpn agent uses.
-      boot.kernelModules = [ "kvm-amd" "kvm-intel" "rbd" "dm_mod" "vxlan" "bridge" "tun" "sch_ingress" "cls_bpf" "act_gact" "nf_tables" "nft_ct" "nft_meta_bridge" ];
+      virtualisation.diskSize = 5120;
+      # krbd; the file system of the disks; what the evpn agent uses.
+      boot.kernelModules = [ "rbd" "dm_mod" "loop" "xfs" "vxlan" "bridge" "tun" "sch_ingress" "cls_bpf" "act_gact" "nf_tables" "nft_ct" "nft_meta_bridge" ];
       networking.dhcpcd.denyInterfaces = [ "ecto*" "br-*" "vx-*" ];
       environment.systemPackages = with pkgs; [ pkgs.ceph iproute2 jq lvm2 util-linux ];
       systemd.tmpfiles.rules = [
@@ -179,6 +168,22 @@ let
         (pkgs.linkFarm "machineruntime-mounts-${name}" { "lib/systemd/system/machineruntime.service.d/mounts.conf" = "${chart}/mounts/${name}.conf"; })
       ];
       systemd.services = {
+        # Clones need XFS or btrfs. A file holds the file system, as a container has no disk of its own.
+        local-disks = {
+          requiredBy = [ "local-ephemeral-volumeplugin.service" ];
+          before = [ "local-ephemeral-volumeplugin.service" ];
+          path = with pkgs; [ util-linux xfsprogs ];
+          serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+          script = ''
+            if [ ! -e ${ephemeralFile} ]; then
+              truncate -s 2G ${ephemeralFile}.new
+              mkfs.xfs -q ${ephemeralFile}.new
+              mv ${ephemeralFile}.new ${ephemeralFile}
+            fi
+            mkdir -p ${ephemeralDisks}
+            mount -o loop ${ephemeralFile} ${ephemeralDisks}
+          '';
+        };
         evpn-node = daemon {
           environment.HOST_IP = hosts.${name};
           path = [ pkgs.kmod ];
@@ -210,12 +215,22 @@ let
         };
       };
     };
+  # A test's script is setup.py and then the scripts.
+  test = name: scripts: args: lib.nameValuePair "vm-${name}" (vmtest.mkTest ({
+    inherit pkgs name;
+    machines = { control = controlNode; } // lib.mapAttrs (name: _: hostNode name) hosts;
+    testScript = lib.concatMapStringsSep "\n" builtins.readFile ([ ./setup.py ] ++ scripts);
+    passthru.charts = chart;
+    # Script helpers that lint cannot see across the files.
+    skipTypeCheck = true;
+  } // args));
 in
-pkgs.testers.runNixOSTest {
-  name = "ectobase-${name}";
-  nodes = { control = controlNode; } // lib.mapAttrs (name: _: hostNode name) hosts;
-  testScript = builtins.readFile ./setup.py + "\n" + builtins.readFile script;
-  passthru.charts = chart;
-  # Script helpers that lint cannot see across the two files.
-  skipTypeCheck = true;
-}
+lib.listToAttrs [
+  (test "reboot" [ ./reboot.py ] {
+    needsVMs = "a host loses its power, and with it its kernel, which has the disks of its VMs open";
+  })
+  (test "ephemeral" [ ./disks.py ./ephemeral.py ] { })
+  (test "ephemeral-loss" [ ./disks.py ./ephemeral-loss.py ] {
+    needsVMs = "a host loses its power, and boots again with the disks that it had";
+  })
+]
