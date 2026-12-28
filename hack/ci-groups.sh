@@ -4,15 +4,16 @@
 #
 # The groups of hack/ci.sh in this repository: NAME WHEN MINUTES DESCRIPTION. A draft pull request
 # runs those with draft. A ready one and main run those with ready too. Once a week main runs those
-# with weekly too. Those with manual run only by name. After the minutes the job is stopped. Those that
-# make an environment also run each night with the newest main of core and the providers: add a new one
-# to the job test of .github/workflows/bump-inputs.yml.
+# with weekly too. Those with manual run only by name. After the minutes the job is stopped. Those with
+# weekly, and vm-ephemeral, also run each night with the newest main of core and the providers: add a
+# new one to the job test of .github/workflows/bump-inputs.yml.
 #
 # Why a group is not ready:
 # - e2e, live-migration and guide make a whole environment, and take one to two hours each.
 # - e2e-planned and e2e-outages are e2e in two parts, for the case that it does not fit one job.
-# - vm-reboot and vm-ephemeral start VMs in VMs in the runner, which is a VM itself. Nobody has
-#   seen that work on a hosted runner.
+# - vm-reboot and vm-loss need VMs as their machines. A hosted runner is a VM itself, so the
+#   VMs of the test are three levels deep there. That is too slow with an AMD processor, and which one
+#   a runner has is chance.
 # shellcheck disable=SC2034 # hack/ci.sh reads it
 groups='
 lint            draft   30  linters, workflows, scripts
@@ -26,8 +27,9 @@ live-migration  weekly  120 live migration, in an environment with it on
 guide           weekly  150 every command of the pages under Try it
 e2e-planned     manual  150 half of e2e: planned work, and a provider that is away
 e2e-outages     manual  150 half of e2e: central, a host and a cell are away
+vm-ephemeral    ready   45  disks on the host itself: reboots, a process that dies, a move
+vm-loss         manual  90  disks on the host itself, and the host loses its power, in VMs
 vm-reboot       manual  90  a host loses its power, in VMs
-vm-ephemeral    manual  60  disks on the host itself, in VMs
 '
 
 # The scenarios of TestE2E in the two halves. Environment and GoldenPath make what the others use,
@@ -67,8 +69,9 @@ run_e2e_planned() { environment 110m e2e E2E_RUN="^TestE2E\$\$/^(${parts[planned
 run_e2e_outages() { environment 110m e2e E2E_RUN="^TestE2E\$\$/^(${parts[outages]})\$\$"; }
 run_live_migration() { environment 90m e2e-live-migration; }
 run_guide() { environment 115m demo-test; }
-run_vm_reboot() { make test-vm; }
 run_vm_ephemeral() { make test-vm-ephemeral; }
+run_vm_loss() { VMTEST_MACHINES=vms make test-vm-ephemeral-loss; }
+run_vm_reboot() { VMTEST_MACHINES=vms make test-vm; }
 
 # hack/ci.sh calls prepare before it enters the dev shell. Only a hosted runner is changed.
 prepare() {

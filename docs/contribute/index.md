@@ -28,7 +28,7 @@ make guest-smoke       # boots the guest of the tests. Needs /dev/kvm
 | a page under Try it, `examples/` or `cmd/ectoctl-demo` | `make test`, then `make demo-test` |
 | another page | `nix run .#docs-serve` to see it, and `nix build .#docs` to check the links |
 | a target of make, the help of a command, or `go.mod` | `make generated` |
-| `nix/vmtest` | `make test-vm`, `make test-vm-ephemeral` |
+| `nix/vmtest` | `make test-vm`, `make test-vm-ephemeral`, `make test-vm-ephemeral-loss` |
 
 A pull request does not start the end-to-end tests by itself. Give it the label `e2e` if it changes the harness, a scenario, the
 values, a page under Try it or a pin: [Continuous integration](ci.md).
@@ -40,7 +40,7 @@ and the workflow `bump-inputs` moves it by itself:
 
 1. Each night it takes the newest `main` of all five repositories. If none of them has moved, or if this combination was tested
    before, it ends. A release of core starts it at once.
-2. It runs the groups `e2e`, `live-migration` and `guide` with them.
+2. It runs the groups `e2e`, `live-migration`, `guide` and `vm-ephemeral` with them.
 3. If they pass, it opens a pull request that moves the pins, or updates the open one. That merges by itself once its checks
    have passed.
 4. If they fail, the pins stay, and an issue says so: [When the newest main fails](#newest-main).
