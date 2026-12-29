@@ -54,28 +54,62 @@ It is a new VM with the old disk, maybe on the other host. The disk is in Ceph, 
 
 ## A second disk
 
-[examples/data-volume.yaml](https://github.com/ectobase/ectobase-e2e/blob/main/examples/data-volume.yaml) is an empty disk. Create it, and add it to
-the VM's list of disks:
+[examples/data-volume.yaml](https://github.com/ectobase/ectobase-e2e/blob/main/examples/data-volume.yaml) is an empty disk.
+Create it, save the VM's boot ID and add the disk to the running VM.
 
 ```sh
 kubectl apply -f examples/data-volume.yaml
 kubectl wait volume/web-data --for=condition=Ready --timeout=2m
+boot() { ectoctl console web -- cat /proc/sys/kernel/random/boot_id; }
+before=$(boot)
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
 ```
 
-The VM gets it within seconds, while it runs. Wait for it there, write to it, and read:
+`Ready` means that Ceph has made the disk. Wait for the Machine to report `attached` for `data` and take
+its serial number from the same entry. It is the first 20 characters of the Volume's UID. The device name
+can change, and the VM also has a small read-only disk with its configuration.
 
 ```sh
-ectoctl console web -- 'until [ -b /dev/vdc ]; do sleep 1; done; echo "my data" >/dev/vdc; sync; head -n 1 /dev/vdc'
+on_data_disk() {
+  local data='.status.volumes[?(@.name=="data")]' serial
+  serial=$(kubectl wait machine/web --timeout=2m --for="jsonpath={$data.attached}=true" \
+    -o "jsonpath={$data.serial}") || return
+  [ -n "$serial" ] || { echo "web-data has no serial number"; return 1; }
+  ectoctl console web -- "serial=$serial;" \
+    'for how in hotplug rescan; do' \
+    '  if [ "$how" = rescan ]; then echo 1 >/sys/bus/pci/rescan; fi;' \
+    '  for try in 0 1 2 3 4 5; do' \
+    '    [ "$try" = 0 ] || sleep 1;' \
+    '    name=$(grep -lFx "$serial" /sys/block/vd*/serial | cut -d/ -f4);' \
+    '    disk=/dev/$name; [ -b "$disk" ] && break 2;' \
+    '  done;' \
+    'done; [ -b "$disk" ] || { echo "no disk with serial $serial"; exit 1; };' \
+    'echo "web-data ($how)";' "$1"
+}
+```
+
+The function runs your command in the guest only when it finds the right disk, with its path in `$disk`.
+Write to it, read back and check that the VM kept its boot ID.
+
+```sh
+on_data_disk 'echo "my data" >"$disk" && sync && head -n 1 "$disk"'
+[ "$(boot)" = "$before" ] && echo "it ran on" || echo "it was started again"
 ```
 
 ```text
+web-data (hotplug)
 my data
+it ran on
 ```
 
-The second disk is `/dev/vdc`. `/dev/vdb` is a small read-only disk with the configuration of the VM, which
-every VM gets. In a VM with more disks, go by the serial number and not by the letter: it is the beginning of the
-Volume's UID, in `/sys/block/vdc/serial`. A Linux with udev has the disk as `/dev/disk/by-id/virtio-<serial>` too.
+`hotplug` means Linux noticed the disk on its own. If it has not done so after five seconds, the function
+asks Linux to scan the PCI bus once and waits up to five more seconds. If that finds the disk, you see
+`web-data (rescan)` and can go on. The guide test expects `hotplug` both times.
+
+If you see `rescan` or either wait times out, save the output of `ectoctl status web` and
+`kubectl get machine web -o yaml` before restarting the VM. Compare the serial numbers with
+`ectoctl console web -- 'grep . /sys/block/vd*/serial'`. On Linux with udev you can also use
+`/dev/disk/by-id/virtio-<serial>`.
 
 ## Grow it
 
@@ -106,16 +140,20 @@ volume.storage.ectobase.dev/web-data patched
 volume.storage.ectobase.dev/web-data condition met
 ```
 
-Give it back to the VM, which still runs, and look at its size in GiB and its content:
+Give it back to the running VM and find it again by its serial number. Linux reports the size in
+512-byte sectors, so 2,097,152 of them make one GiB.
 
 ```sh
 kubectl patch machine web --type=json -p '[{"op":"add","path":"/spec/volumes/-","value":{"name":"data","volumeRef":{"name":"web-data"}}}]'
-ectoctl console web -- 'until [ -b /dev/vdc ]; do sleep 1; done; echo "size: $(($(cat /sys/block/vdc/size) / 2097152)) GiB"; head -n 1 /dev/vdc'
+on_data_disk 'sectors=$(cat "/sys/block/$name/size") && echo "size: $((sectors / 2097152)) GiB" && head -n 1 "$disk"'
+[ "$(boot)" = "$before" ] && echo "it ran on" || echo "it was started again"
 ```
 
 ```text
+web-data (hotplug)
 size: 2 GiB
 my data
+it ran on
 ```
 
 The disk is larger, and the data is still there. A disk never gets smaller.
