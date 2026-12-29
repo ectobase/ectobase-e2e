@@ -1,5 +1,5 @@
-github.com/ectobase/ectobase/eri v0.0.0-20261229000631-58fb83e439a9 h1:yNsTR2Bs8tNF7AKNtuqKAw/nzbTCPfk4kuzgofLkXhw=
-github.com/ectobase/ectobase/eri v0.0.0-20261229000631-58fb83e439a9/go.mod h1:YPKaYx+e37/CsaEMPDNLER0wkwHd0tx/lJoDsMCPLvw=
+github.com/ectobase/ectobase/eri v0.0.0-20261229134514-5aed4c2302ab h1:kYI0vs1DhLYPYAm6lnEELxRQy2FtkoAli4+RADyd1eo=
+github.com/ectobase/ectobase/eri v0.0.0-20261229134514-5aed4c2302ab/go.mod h1:YPKaYx+e37/CsaEMPDNLER0wkwHd0tx/lJoDsMCPLvw=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=
 github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
