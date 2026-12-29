@@ -20,6 +20,7 @@
 | `make e2e` | Preflight, Up, the scenarios, Down (also after a timeout); E2E_KEEP=1 keeps the environment |
 | `make e2e-live-migration` | EXPERIMENTAL: the live migration scenario in an environment of its own, with live migration on |
 | `make e2e-bench` | EXPERIMENTAL: measure the downtime of live migrations, in an environment of its own |
+| `make e2e-bench-volumes` | EXPERIMENTAL: the downtime by the number of disks: 1 to 24, 20 live migrations each |
 | `make e2e-bench-turns` | EXPERIMENTAL: the downtime benchmark of OLD='CEPH_DIR=DIR ...' and NEW='...' in turns, into E2E_BENCH_DIR |
 | `make e2e-bench-compare` | How e2e-bench-turns' new side compares with its old one |
 | `make e2e-bench-report` | The statistics of E2E_BENCH_DIR's results; BASELINE=DIR compares them with DIR's |
