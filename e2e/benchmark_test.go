@@ -134,6 +134,11 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 	t.Logf("results: %s", dir)
 
 	moves, loads := benchMachines(t), benchLoads(t)
+	// The limit is what this measures, so there is none. Of two flags of a name the last counts.
+	manager := "deployment/ectobase-cell-controller-manager"
+	kubectl(t, "-n", harness.CellA.Namespace, "patch", manager, "--type=json",
+		"-p", `[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--live-migration-max-volumes=0"}]`)
+	kubectl(t, "-n", harness.CellA.Namespace, "rollout", "status", manager, "--timeout=5m")
 	apply(t, networkYAML())
 	apply(t, volumeYAML(benchPeer))
 	waitVolume(t, benchPeer+"-root")

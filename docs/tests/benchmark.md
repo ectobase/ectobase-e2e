@@ -43,7 +43,8 @@ make e2e-bench-volumes E2E_BENCH_DIR=DIR   # 1, 2, 4, 8, 16 and 24 disks, 20 mov
 
 It says how many disks a VM may have before its pause is longer than you accept. That is the number for
 `--live-migration-max-volumes` of the two controller managers. The guest writes lightly, as heavy writes to 24 disks measure the computer
-and not the move. It takes at most three hours and the environment. `E2E_BENCH_VOLUMES` and `E2E_BENCH_LOADS` choose others.
+and not the move. The benchmark switches the limit off in `cell-a`, where it moves the VMs. It takes at most three hours and the environment.
+`E2E_BENCH_VOLUMES` and `E2E_BENCH_LOADS` choose others.
 
 ## What a round is
 
