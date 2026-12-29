@@ -27,10 +27,12 @@ const (
 // testLiveInterface: an interface comes to vm-l while it runs, and is taken away twice, once
 // from a guest that lets go of the card and once from one that does not.
 //
-//   - Added: the VM runs on without it, and the Machine says that it cannot move live because
-//     of it. Its host is drained, it moves offline, once, and then it has the interface.
+//   - Added: the guest gets the card while it runs, and reaches another VM over it. Nothing is
+//     in the way of a live move. Its host is drained, and the VM moves live with both cards.
 //   - Taken away: the card leaves the guest, and then the address is free. The VM and its first
 //     interface go on.
+//   - Added again, which is another attachment of that name. Central moves the VM offline, and it
+//     has both cards.
 //   - Taken away from a guest that keeps the card: after about ten seconds the network of the
 //     card is cut and the address is free all the same. The VM runs on, also when the guest
 //     sends through the dead card, and the Machine says that it cannot move live. Switched off
@@ -53,25 +55,11 @@ func testLiveInterface(t *testing.T) {
 	first := leaseOf(t, uid).Spec
 	saysLiveMigratable(t, vmL, "")
 
-	// Added while it runs.
-	setInterfaces(t, vmL, true)
-	saysLiveMigratable(t, vmL, second)
-	waitCards(t, g, first.MAC)
-	sameRun(t, g, m, boot, start, "with an interface that the VM does not have yet")
-	from, to := m.Status.Host, otherCellAHost(t, m.Status.Host)
-	undrain := drainHost(t, from)
-	m = waitNextRun(t, m, to)
-	instanceGone(t, from, g.ID, 5*time.Minute)
-	hostIsEmpty(t, from)
-	undrain()
-	// hasBoth fails unless vm-l's run g booted since, has both cards, and reaches a VM over each.
-	hasBoth := func(when string) (lease string) {
+	// hasBoth fails unless g has both cards and reaches a VM over each, and nothing is in the way
+	// of a live move.
+	hasBoth := func() (ip string) {
 		t.Helper()
-		was := boot
-		if boot = bootID(t, g); boot == was {
-			t.Fatalf("%s: %s has the boot id %s as before: it was to move offline", when, vmL, boot)
-		}
-		l := leaseOfInterface(t, uid, second).Spec
+		l := waitLeaseOfInterface(t, uid, second).Spec
 		waitCards(t, g, first.MAC, l.MAC)
 		configureCards(t, g, map[string]string{first.MAC: first.IP, l.MAC: l.IP})
 		ping(t, g, ipP)
@@ -80,12 +68,32 @@ func testLiveInterface(t *testing.T) {
 		saysLiveMigratable(t, vmL, "")
 		return l.IP
 	}
+
+	// Added while it runs.
+	since := time.Now()
+	setInterfaces(t, vmL, true)
+	waitCards(t, g, first.MAC, waitLeaseOfInterface(t, uid, second).Spec.MAC)
+	cardCame := time.Since(since)
+	ip := hasBoth()
+	sameRun(t, g, m, boot, start, "with the new interface")
+
+	// It moves live with both.
+	from, to := m.Status.Host, otherCellAHost(t, m.Status.Host)
+	undrain := drainHost(t, from)
+	old := g
+	m = waitNextRun(t, m, to)
+	instanceGone(t, from, old.ID, 5*time.Minute)
+	hostIsEmpty(t, from)
+	undrain()
 	g = guest(t, vmL)
-	ip := hasBoth("after the drain")
+	if now := hasBoth(); now != ip {
+		t.Errorf("after the live move %s has the address %s, and had %s", second, now, ip)
+	}
+	sameRun(t, g, m, boot, start, "after the live move")
 
 	// Taken away, and the guest lets go.
 	before := len(taps(t, g.Node))
-	since := time.Now()
+	since = time.Now()
 	setInterfaces(t, vmL, false)
 	waitCards(t, g, first.MAC)
 	cardLeft := time.Since(since)
@@ -96,14 +104,20 @@ func testLiveInterface(t *testing.T) {
 	ping(t, g, ipP)
 	noAnswer(t, peer, ip)
 
-	// Once more, and the guest keeps the card. Central moves the VM this time.
+	// Once more. Central moves the VM offline this time.
 	setInterfaces(t, vmL, true)
-	saysLiveMigratable(t, vmL, second)
-	old := g
+	hasBoth()
+	old = g
 	m = moveWithin(t, vmL)
 	instanceGone(t, old.Node, old.ID, 5*time.Minute)
 	g = guest(t, vmL)
-	ip = hasBoth("after the offline move")
+	was := boot
+	if boot = bootID(t, g); boot == was {
+		t.Fatalf("after the offline move %s has the boot id %s as before", vmL, boot)
+	}
+	ip = hasBoth()
+
+	// The guest keeps the card.
 	macs := []string{first.MAC, leaseOfInterface(t, uid, second).Spec.MAC}
 	before = len(taps(t, g.Node))
 	run(t, g, deafGuest, time.Minute)
@@ -150,7 +164,7 @@ func testLiveInterface(t *testing.T) {
 	deleteMachines(t, lanPeer)
 	deleteVolume(t, lanPeer+"-root")
 	kubectl(t, "-n", ns, "delete", harness.ResNetwork, lan, "--timeout=5m")
-	record(t, "live-interface.json", map[string]any{"cardLeftSeconds": cardLeft.Seconds(), "cutSeconds": cut.Seconds()})
+	record(t, "live-interface.json", map[string]any{"cardCameSeconds": cardCame.Seconds(), "cardLeftSeconds": cardLeft.Seconds(), "cutSeconds": cut.Seconds()})
 }
 
 // setInterfaces gives the Machine name its first interface, and with both the second one on lan.
@@ -236,6 +250,25 @@ func configureCards(t *testing.T, g harness.Guest, want map[string]string) {
 			t.Fatalf("%s has %q on %s, its NetworkLease says %s", g.ID, got, dev, ip)
 		}
 	}
+}
+
+// waitLeaseOfInterface is the lease of the interface iface of Machine uid, once it has one.
+func waitLeaseOfInterface(t *testing.T, uid, iface string) (lease harness.NetworkLease) {
+	t.Helper()
+	eventually(t, 3*time.Minute, fmt.Sprintf("the interface %s of %s to have an address", iface, uid), func() (bool, string, error) {
+		var leases harness.List[harness.NetworkLease]
+		if err := env.Get(ctx, &leases, "-n", ns, harness.ResNetworkLease); err != nil {
+			return false, "", err
+		}
+		for _, l := range leases.Items {
+			if l.Spec.MachineID == uid && l.Spec.Interface == iface {
+				lease = l
+				return true, "", nil
+			}
+		}
+		return false, fmt.Sprintf("%d leases, none of it", len(leases.Items)), nil
+	})
+	return lease
 }
 
 // waitTaps waits until node has n taps of the evpn agent. It looks every second, as the time is of interest.

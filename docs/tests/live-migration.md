@@ -60,8 +60,8 @@ kubectl -n e2e patch machines.compute.ectobase.dev demo --type merge -p '{"spec"
 
 ## The scenarios
 
-`TestLiveMigration` in `e2e/livemigration_test.go` moves one VM live four times. In three of the moves it writes to its boot disk in Ceph all the
-while, and in one to a disk that it got while it ran. In between it moves offline twice, for its interfaces.
+`TestLiveMigration` in `e2e/livemigration_test.go` moves one VM live five times. In three of the moves it writes to its boot disk in Ceph all the
+while, and in one to a disk that it got while it ran. In between it moves offline once, with an interface that it got while it ran.
 
 ### Within a cell
 
@@ -98,17 +98,18 @@ Three scenarios with the same VM. In each it is the same guest before and after,
 
 ### With an interface that comes and goes while the VM runs
 
-The same VM, and a second one on a network of its own (`e2e/liveinterface_test.go`). A VM gets a new interface only at its next start on a host, which a
-move brings. So this is about what is said until then, and about taking one away:
+The same VM, and a second one on a network of its own (`e2e/liveinterface_test.go`):
 
-- **Added.** The VM runs on without it. The Machine says in `LiveMigratable` that it cannot move live, and names the interface. Its host is drained, and
-  the VM moves offline, once. Then it has the interface, and nothing is in the way of a live move any more.
+- **Added.** The guest gets the card while it runs, and reaches the other VM over it. Its host is drained, and the VM moves live with both cards and keeps
+  its addresses.
+- **Added again**, after it was taken away. Central moves the VM offline, and it has both cards there too.
 - **Taken away.** The card leaves the guest while it runs, and the address is free. The first interface goes on.
 - **Taken away from a guest that keeps the card.** The ACPI event driver is unbound, as for the disk. After about 10 seconds the network of the card is cut
   and the address is free all the same. The VM runs on, also when the guest sends through the dead card. It is switched off and on, and starts again at the
   same epoch, without the card.
 
-`cutSeconds` in `artifacts/record/live-interface.json` says when the network was cut, and `cardLeftSeconds` how long a guest that listens takes.
+`cutSeconds` in `artifacts/record/live-interface.json` says when the network was cut, `cardLeftSeconds` how long a guest that listens takes, and
+`cardCameSeconds` how long a new card took to appear.
 
 ### With a source that cannot let go
 
