@@ -108,9 +108,10 @@ jobs:
   test:
     needs: pins
     if: needs.pins.outputs.test == 'true'
-    # The job report of ci.yml has the second one. It does not run here, but GitHub wants it granted.
+    # The group job reads Actions caches. GitHub also validates the report job permissions.
     permissions:
       contents: read
+      actions: read
       issues: write
     # actionlint does not know $/ yet. Here ./ means this commit too, as nothing is checked out.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
