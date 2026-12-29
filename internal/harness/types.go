@@ -125,17 +125,22 @@ type Machine struct {
 // changes when the Machine gets a new assignment, for a planned move, after the loss of a
 // cell, or as its cell gave it back. The epochs from there to DelegatedUpToEpoch are the
 // cell's, and ExecutionEpoch is the one of them that it runs, as it reported last.
+// InterfacesUpToEpoch is the end of the last range of an interface that was added later.
 type MachineStatus struct {
-	State              string           `json:"state"`
-	Host               string           `json:"host"`
-	Epoch              int64            `json:"epoch"`
-	DelegatedUpToEpoch int64            `json:"delegatedUpToEpoch"`
-	ExecutionEpoch     int64            `json:"executionEpoch"`
-	Responsible        *Responsible     `json:"responsible,omitempty"`
-	Migration          *MigrationStatus `json:"migration,omitempty"`
-	Volumes            []MachineVolume  `json:"volumes,omitempty"`
-	Conditions         []Condition      `json:"conditions"`
+	State               string           `json:"state"`
+	Host                string           `json:"host"`
+	Epoch               int64            `json:"epoch"`
+	DelegatedUpToEpoch  int64            `json:"delegatedUpToEpoch"`
+	InterfacesUpToEpoch int64            `json:"interfacesUpToEpoch"`
+	ExecutionEpoch      int64            `json:"executionEpoch"`
+	Responsible         *Responsible     `json:"responsible,omitempty"`
+	Migration           *MigrationStatus `json:"migration,omitempty"`
+	Volumes             []MachineVolume  `json:"volumes,omitempty"`
+	Conditions          []Condition      `json:"conditions"`
 }
+
+// UsedUpToEpoch is the last epoch that anything of the Machine may have. Central goes on above it.
+func (s MachineStatus) UsedUpToEpoch() int64 { return max(s.DelegatedUpToEpoch, s.InterfacesUpToEpoch) }
 
 // MachineVolume is what a Machine says of one of its disks: whether the VM has it, under
 // which serial number, and what it waits for.

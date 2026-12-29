@@ -768,8 +768,8 @@ func (r *moveRecord) attemptOfCentral(t *testing.T, before, after harness.Machin
 	if c := harness.ConditionOf(after.Status.Conditions, "Migration"); c == nil || c.Message != want {
 		t.Errorf("the Migration condition is %+v, want %q", c, want)
 	}
-	// The attempt has the first epoch above all that the source's cell may use.
-	attempt := before.Status.DelegatedUpToEpoch + 1
+	// The attempt has the first epoch above all that the Machine may use.
+	attempt := before.Status.UsedUpToEpoch() + 1
 	for _, e := range r.Events {
 		mig := e.Machine
 		if mig == nil {

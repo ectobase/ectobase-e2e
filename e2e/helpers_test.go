@@ -235,13 +235,13 @@ func waitMigrated(t *testing.T, name string, from int64, hosts ...string) harnes
 }
 
 // oneMove fails unless central moved a Machine from before to after with one attempt:
-// that had the first epoch after the old range, the new assignment the next, and the
+// that had the first epoch after all that were used, the new assignment the next, and the
 // first run the one after that.
 func oneMove(t *testing.T, before, after harness.Machine) {
 	t.Helper()
-	if b, a := before.Status, after.Status; a.Epoch != b.DelegatedUpToEpoch+2 || a.ExecutionEpoch != a.Epoch+1 {
-		t.Errorf("%s went from epoch %d, given up to %d, to %d and runs at %d; one move leads to %d and %d",
-			after.Metadata.Name, b.Epoch, b.DelegatedUpToEpoch, a.Epoch, a.ExecutionEpoch, b.DelegatedUpToEpoch+2, b.DelegatedUpToEpoch+3)
+	if b, a, used := before.Status, after.Status, before.Status.UsedUpToEpoch(); a.Epoch != used+2 || a.ExecutionEpoch != a.Epoch+1 {
+		t.Errorf("%s went from epoch %d, used up to %d, to %d and runs at %d; one move leads to %d and %d",
+			after.Metadata.Name, b.Epoch, used, a.Epoch, a.ExecutionEpoch, used+2, used+3)
 	}
 }
 
