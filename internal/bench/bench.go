@@ -77,9 +77,23 @@ type Run struct {
 	// Environment names the environment the run was in, when results of
 	// several are read together.
 	Environment string `json:"environment,omitempty"`
+	// CutOff are the Volumes that the source's host did not let go of in time, so that
+	// the provider cut it off from them. It is one of the Problems.
+	CutOff []string `json:"cutOff,omitempty"`
 	// Problems are what makes the run a failure.
 	Problems []string `json:"problems,omitempty"`
 }
+
+// SetCutOff notes the Volumes that the source was cut off from, as one Problem.
+func (r *Run) SetCutOff(volumes []string) (problem string) {
+	r.CutOff = volumes
+	problem = fmt.Sprintf("the source did not let go of %d of %d volumes in time and was cut off from them: %s", len(volumes), r.Volumes, strings.Join(volumes, ", "))
+	r.Problems = append(r.Problems, problem)
+	return problem
+}
+
+// OnlyCutOff reports whether the run failed by a cut-off and by nothing else.
+func (r *Run) OnlyCutOff() bool { return len(r.CutOff) > 0 && len(r.Problems) == 1 }
 
 // Writes are one disk's.
 type Writes struct {

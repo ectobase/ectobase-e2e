@@ -39,3 +39,31 @@ func TestFenceCLIFlags(t *testing.T) {
 		t.Errorf("fenceCLIFlags = %v, want %v", fenceCLIFlags, want)
 	}
 }
+
+func TestCutOff(t *testing.T) {
+	const a = "651894de-c76b-42c3-bb30-5bed775e0bcf"
+	fenced := func(att, reason string) string {
+		return `{"level":"info","logger":"rbdruntime","msg":"fenced","volume":"v","upToEpoch":11,"holders":["` + att + `"],"reason":"` + reason + `"}`
+	}
+	owed := func(att, reason string) FenceObligation {
+		return FenceObligation{Holder: "attachment/" + att, Reason: reason}
+	}
+	atts := []string{a + ".11", "b.11", "c.11", "d.11", "e.11"}
+	log := []string{
+		`{"level":"info","msg":"the host let go","attachment":"b.11"}`,
+		fenced("c.11", LiveHandover), // its host spoke right after: nothing is owed
+		fenced("d.11", "HostLost"),
+		fenced(a+".1", LiveHandover), // an earlier move's
+	}
+	// WriterHandoff is of a provider that cuts off every source: not one that was late.
+	got := CutOff(atts, []FenceObligation{owed("b.11", "WriterHandoff"), owed("e.11", LiveHandover), owed("e.1", LiveHandover)}, log)
+	if want := []string{"c.11", "e.11"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("CutOff = %v, want %v", got, want)
+	}
+	if got := CutOff(atts, nil, append(log, fenced(a+".11", LiveHandover))); !reflect.DeepEqual(got, []string{a + ".11", "c.11"}) {
+		t.Errorf("CutOff by the log = %v", got)
+	}
+	if got := CutOff(atts, nil, nil); got != nil {
+		t.Errorf("CutOff of a good move = %v", got)
+	}
+}

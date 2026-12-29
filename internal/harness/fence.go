@@ -6,6 +6,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -31,6 +32,27 @@ func (e *Env) FenceCLI(ctx context.Context, command string, args ...string) (str
 // FenceObligation is one row of `fence list`.
 type FenceObligation struct {
 	ID, Volume, Holder, Reason, Entry string
+}
+
+// LiveHandover is the reason of a Fence, and of what it leaves, if a live migration's
+// source did not let go of a volume in time.
+const LiveHandover = "LiveHandover"
+
+// CutOff are those of the attachments atts, sources of a live migration, that the
+// volumeprovider cut off because they did not let go: by what it owes for them, and by
+// its log. The log also has those whose host spoke right afterwards, which ends the
+// block early.
+func CutOff(atts []string, owed []FenceObligation, log []string) []string {
+	var cut []string
+	for _, att := range atts {
+		if slices.ContainsFunc(owed, func(o FenceObligation) bool { return o.Holder == "attachment/"+att && o.Reason == LiveHandover }) ||
+			slices.ContainsFunc(log, func(l string) bool {
+				return strings.Contains(l, `"msg":"fenced"`) && strings.Contains(l, `"reason":"`+LiveHandover+`"`) && strings.Contains(l, `"`+att+`"`)
+			}) {
+			cut = append(cut, att)
+		}
+	}
+	return cut
 }
 
 // ParseFenceList reads every obligation of `fence list`.

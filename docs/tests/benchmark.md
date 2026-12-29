@@ -53,6 +53,11 @@ are measured one after the other, with an equal share of the time each.
 
 The first migration with a problem, such as a lost write, a reboot or a way back, ends the benchmark.
 
+There is one exception. If the old host does not let go of a disk in time, the provider cuts it off from that disk. The round fails at once and names all
+such disks. The next round follows only if nothing else is wrong: the guest went on with its memory, no write is lost, and the old host has let go of
+everything. Then only the blocks are left, for 3 to 5 hours, and they stop no later move. The benchmark fails at its end. Failed rounds are counted
+but are not part of the statistics. So with cut-offs, look at their number first: the slowest moves are missing in the median.
+
 !!! note
 
     Results from before the cells ran the Machines measured moves that central made. Do not compare with those.
@@ -70,7 +75,8 @@ The first migration with a problem, such as a lost write, a reboot or a way back
 | `timeline`, `parts` | the steps that the control plane and the storage provider report, on the host's clock |
 | `writes` | how many numbered records with a checksum each disk acknowledged, and how many of them are not in Ceph afterwards |
 | `blocklisted` | every client that the migration put on Ceph's blocklist, with the times of the OSD maps that added and removed it |
-| `blocklistAdded` | those still there 10 s after the provider owed no fence any more, and until when |
+| `blocklistAdded` | those still there 10 s after the provider owed no fence any more, and until when. After a cut-off: those there at once |
+| `cutOff` | the disks that the old host did not let go of in time |
 | `host` | the load of the machine meanwhile |
 
 With a source that lets go by itself, `blocklisted` and `blocklistAdded` are empty.

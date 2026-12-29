@@ -447,14 +447,14 @@ func fenceObligations() ([]harness.FenceObligation, error) {
 	return harness.ParseFenceList(out)
 }
 
-// handoverFences are the volumeprovider's fence obligations of attachment att, a
-// live migration's source: from the Fence of a source that did not let go
+// handoverFences are the volumeprovider's fence obligations of the attachments atts,
+// live migrations' sources: from the Fence of a source that did not let go
 // (LiveHandover), or, of a provider before release statements, from every
 // handoff (WriterHandoff). The benchmark reads both.
-func handoverFences(att string) ([]harness.FenceObligation, error) {
+func handoverFences(atts ...string) ([]harness.FenceObligation, error) {
 	all, err := fenceObligations()
 	return slices.DeleteFunc(all, func(o harness.FenceObligation) bool {
-		return o.Holder != "attachment/"+att || (o.Reason != "LiveHandover" && o.Reason != "WriterHandoff")
+		return !slices.Contains(atts, strings.TrimPrefix(o.Holder, "attachment/")) || (o.Reason != harness.LiveHandover && o.Reason != "WriterHandoff")
 	}), err
 }
 

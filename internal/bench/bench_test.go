@@ -111,3 +111,29 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+// A cut-off is one problem that names every volume, and the run is counted but not measured.
+func TestCutOff(t *testing.T) {
+	runs := set(3, 1)
+	if runs[0].OnlyCutOff() {
+		t.Error("a good run failed by a cut-off")
+	}
+	r := &runs[1]
+	r.Volumes, r.PauseMS = 24, 99999
+	want := "the source did not let go of 2 of 24 volumes in time and was cut off from them: data-1, data-3"
+	if got := r.SetCutOff([]string{"data-1", "data-3"}); got != want || !slices.Equal(r.Problems, []string{want}) {
+		t.Errorf("SetCutOff = %q, problems %q; want %q", got, r.Problems, want)
+	}
+	if !r.OnlyCutOff() {
+		t.Error("the run failed by more than the cut-off")
+	}
+	var out strings.Builder
+	Report(&out, runs)
+	if s := out.String(); !strings.Contains(s, "3 migrations, 1 with problems") || strings.Contains(s, "99999") {
+		t.Errorf("the run is not counted, or it is measured:\n%s", s)
+	}
+	r.Problems = append(r.Problems, "the guest rebooted")
+	if r.OnlyCutOff() {
+		t.Error("a guest that rebooted is taken for a cut-off alone")
+	}
+}

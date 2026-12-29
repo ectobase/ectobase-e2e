@@ -108,9 +108,10 @@ func benchCases(m benchMachine, loads []string) []benchCase {
 // volumes in E2E_BENCH_VOLUMES, with the loads in E2E_BENCH_LOADS. A
 // round reverses the order of the cases of the one before, so that each case
 // moves in both directions. A Machine's turn ends after E2E_BENCH_ROUNDS rounds, or
-// before the first round that would start after its equal share of E2E_BENCH_BUDGET;
-// and all ends at the first migration that has a problem, with the environment
-// as it was then.
+// before the first round that would start after its equal share of E2E_BENCH_BUDGET.
+// All ends at the first migration that has a problem, with the environment as it was
+// then. Only after a source that was cut off, and nothing else, the next one follows
+// (migrate), and the benchmark fails at its end.
 func TestLiveMigrationBenchmark(t *testing.T) {
 	if !env.LiveMigration {
 		t.Fatalf("live migration is off in this environment; %s=1 makes one with it (make e2e-bench)", harness.LiveMigrationEnv)
@@ -150,9 +151,14 @@ func TestLiveMigrationBenchmark(t *testing.T) {
 		cases, end := benchCases(m, loads), budget*time.Duration(i+1)/time.Duration(len(moves))
 		for round := 1; round <= rounds && time.Since(start) < end && ctx.Err() == nil; round++ {
 			for _, c := range cases {
-				if !t.Run(fmt.Sprintf("%s/%d", c.name, round), failOnPanic(func(t *testing.T) { b.migrate(t, c, round) })) {
-					t.Fatalf("%s, round %d, failed; the results so far are in %s", c.name, round, dir)
+				goOn := false
+				if t.Run(fmt.Sprintf("%s/%d", c.name, round), failOnPanic(func(t *testing.T) { goOn = b.migrate(t, c, round) })) {
+					continue
 				}
+				if !goOn {
+					t.Fatalf("%s, round %d, failed, and to go on is not safe; the results so far are in %s", c.name, round, dir)
+				}
+				t.Logf("%s, round %d, failed by a cut-off only, and nothing of its source is left but the block: going on", c.name, round)
 			}
 			slices.Reverse(cases)
 		}
@@ -220,7 +226,13 @@ func (b *benchmark) place(t *testing.T, m benchMachine) {
 
 // migrate runs one migration of case c and appends its record to the
 // results, whether it had a problem or not.
-func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
+//
+// If the source was cut off from volumes, that is a problem, and goOn says whether the
+// next migration may follow all the same. It may if this one is right in all else: the
+// guest went on with its memory, no acknowledged write is lost, and the source's host
+// has let go of the VMM, the mappings and the grants. What is left then are the blocks,
+// for hours. They hit only clients that are gone: every attachment has its own.
+func (b *benchmark) migrate(t *testing.T, c benchCase, round int) (goOn bool) {
 	m := machine(t, c.machine)
 	src := guest(t, c.machine)
 	r := &bench.Run{Case: c.name, Round: round, Volumes: c.volumes, Load: c.load, From: src.Node, To: otherCellAHost(t, src.Node), SourceEpoch: src.Epoch, Timeline: map[string]time.Time{}}
@@ -229,18 +241,22 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		r.Problems = append(r.Problems, p)
 		t.Error(p)
 	}
+	finished := false
 	defer func() {
-		if t.Failed() && len(r.Problems) == 0 {
-			r.Problems = []string{"the run was given up (see the log)"}
+		if !finished || t.Failed() && len(r.Problems) == 0 {
+			r.Problems = append(r.Problems, "the run was given up (see the log)")
 		}
 		b.append(t, r)
 	}()
 
-	var devices []string
-	volumes, uids, atts := map[string]string{}, map[string]string{}, map[string]string{}
+	var devices, sources, grants []string
+	volumes, uids := map[string]string{}, map[string]string{}
+	volumeOf := map[string]string{} // by the source's attachment
 	for _, d := range b.disks[c.machine] {
-		devices = append(devices, d.device)
-		volumes[d.device], uids[d.device], atts[d.device] = d.volume, d.uid, attachmentOf(t, d.volume, src)
+		g := runGrant(t, d.volume, src)
+		att := g.attachment()
+		devices, sources, grants = append(devices, d.device), append(sources, att), append(grants, g.Metadata.Name)
+		volumes[d.device], uids[d.device], volumeOf[att] = d.volume, d.uid, d.volume
 	}
 	before, err := harness.ReadOSDMap(ctx, 0)
 	if err != nil {
@@ -258,6 +274,29 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	host := harness.ReadHostUsage()
 	requested := time.Now()
 	r.Timeline[bench.StepRequested] = requested
+	looked := false
+	checkCutOff := func() {
+		if looked {
+			return
+		}
+		looked = true
+		owed, err := fenceObligations()
+		if err != nil {
+			problem("whether the source was cut off is not known: %v", err)
+		}
+		var log []string
+		for _, l := range stampedLog(t, harness.ProvidersNamespace, "volumeprovider", "", requested) {
+			log = append(log, l.text)
+		}
+		var cut []string
+		for _, att := range harness.CutOff(sources, owed, log) {
+			cut = append(cut, volumeOf[att])
+		}
+		if len(cut) > 0 {
+			t.Error(r.SetCutOff(cut))
+		}
+	}
+	defer checkCutOff() // also of a migration that did not get there
 	undrain := drainHost(t, src.Node)
 	b.waitArrived(t, c.machine, src.Epoch+1, w)
 	undrain()
@@ -281,8 +320,11 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 		problem("%s runs on %s at epoch %d; want %s at %d", c.machine, dst.Node, dst.Epoch, r.To, src.Epoch+1)
 	}
 
-	// The source is gone: its VMM, its mappings, and what the provider still
-	// owed for them.
+	// The guest runs only once every volume is handed over: no cut-off comes later.
+	checkCutOff()
+
+	// The source is gone: its VMM, its mappings, its grants, and what the provider still
+	// owed for them. The block of one that was cut off stays for hours.
 	eventuallyFast(t, 2*time.Minute, "the source to be gone", func() (bool, string) {
 		if harness.FindVMM("/proc", src.ID) != 0 {
 			return false, "its VMM runs"
@@ -291,9 +333,16 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 			if ms, err := mappingsOf(uids[d]); err != nil || len(ms) != 1 {
 				return false, fmt.Sprintf("mappings %+v %v", ms, err)
 			}
-			left, err := handoverFences(atts[d])
-			if err != nil || len(left) > 0 {
+		}
+		if len(r.CutOff) == 0 {
+			if left, err := handoverFences(sources...); err != nil || len(left) > 0 {
 				return false, fmt.Sprintf("fence obligations %+v %v", left, err)
+			}
+		} else {
+			for _, g := range grants {
+				if left, err := grantFinalizers(src.Cell, g); err != nil || left != "" {
+					return false, fmt.Sprintf("grant %s %v", left, err)
+				}
 			}
 		}
 		_, err := env.CellKubectl(ctx, src.Cell, "-n", ns, "get", harness.ResMachineInstance, src.Run, "-o", "name")
@@ -316,17 +365,15 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 				r.BlocklistAdded = append(r.BlocklistAdded, c.BlocklistEntry)
 			}
 		}
-		if len(r.BlocklistAdded) == 0 || time.Now().After(deadline) {
+		if len(r.BlocklistAdded) == 0 || len(r.CutOff) > 0 || time.Now().After(deadline) {
 			break
 		}
 	}
-	for _, d := range devices {
-		left, err := handoverFences(atts[d])
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.Obligations += len(left)
+	left, err := handoverFences(sources...)
+	if err != nil {
+		t.Fatal(err)
 	}
+	r.Obligations = len(left)
 
 	// Every write the disks acknowledged is in Ceph.
 	if len(load.Writes) != c.volumes {
@@ -354,7 +401,8 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	w.finish(rec)
 	if len(rec.SourceRan) == 0 || len(rec.TargetRan) == 0 {
 		problem("the vCPU samples show no execution on one side: source %+v, target %+v", rec.SourceRan, rec.TargetRan)
-		return
+		finished = true
+		return false
 	}
 	r.Timeline[bench.StepSourcePaused], r.Timeline[bench.StepTargetRan] = rec.SourceRan[len(rec.SourceRan)-1].Last, rec.TargetRan[0].First
 	r.HostPauseMS = msBetween(r.Timeline[bench.StepSourcePaused], r.Timeline[bench.StepTargetRan])
@@ -364,13 +412,15 @@ func (b *benchmark) migrate(t *testing.T, c benchCase, round int) {
 	if rec.LongestSampleGapSeconds > 0.2 {
 		t.Logf("the vCPUs were not looked at for %.2f s", rec.LongestSampleGapSeconds)
 	}
-	var sources, targets []string
+	var targets []string
 	for _, d := range devices {
-		sources, targets = append(sources, atts[d]), append(targets, attachmentOf(t, volumes[d], dst))
+		targets = append(targets, attachmentOf(t, volumes[d], dst))
 	}
 	b.timeline(t, r, rec.Events, src.ID, sources, targets, requested)
 	r.SetParts()
 	t.Logf("%s: pause %.0f ms, write stall %.0f ms, outage %.0f ms, by the host %.0f ms; parts %v; blocklist +%d", r.Case, r.PauseMS, r.WriteStallMS, r.OutageMS, r.HostPauseMS, r.Parts, len(r.BlocklistAdded))
+	finished = true
+	return r.OnlyCutOff()
 }
 
 func msBetween(a, b time.Time) float64 { return float64(b.Sub(a).Microseconds()) / 1000 }

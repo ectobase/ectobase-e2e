@@ -651,7 +651,11 @@ func runGrant(t *testing.T, vol string, g harness.Guest) grant {
 // BackendAttachmentID).
 func attachmentOf(t *testing.T, vol string, g harness.Guest) string {
 	t.Helper()
-	a := runGrant(t, vol, g)
+	return runGrant(t, vol, g).attachment()
+}
+
+// attachment is the attachment ID of the run's grant a.
+func (a grant) attachment() string {
 	return fmt.Sprintf("%s.%d", a.Spec.AssignmentRef.GrantUID, a.Spec.Epoch)
 }
 
