@@ -40,10 +40,11 @@ in `internal/harness/ovn.go`.
 `TestOVN` in `e2e/ovn_test.go` has two VMs on one Subnet, vm-l in cell-a and vm-p in cell-b.
 
 1. Each gets an address of the Subnet, and they reach each other.
-2. vm-l moves offline to the other host of cell-a. It keeps its address and its MAC, and both reach each other again. Its device on the old host is gone.
-3. The host of vm-l is drained, and it moves live. All checks of [the move within a cell](live-migration.md#within-a-cell) hold: vm-p reaches it at the same
+2. vm-l gets a security group that lets only the pings of a group in. vm-p does not reach it any more, until it is in that group. This stays so in all moves below.
+3. vm-l moves offline to the other host of cell-a. It keeps its address and its MAC, and both reach each other again. Its device on the old host is gone.
+4. The host of vm-l is drained, and it moves live. All checks of [the move within a cell](live-migration.md#within-a-cell) hold: vm-p reaches it at the same
    address all the while, except for a short time that is recorded.
-4. vm-p moves offline to cell-a, and vm-l live to cell-b, with the checks of [the move between two cells](live-migration.md#between-two-cells).
-5. The VMs are deleted. The interfaces that OVN made for them go, then the Subnet and the VPC.
+5. vm-p moves offline to cell-a, and vm-l live to cell-b, with the checks of [the move between two cells](live-migration.md#between-two-cells).
+6. The VMs are deleted. The interfaces that OVN made for them go, then the security groups, the Subnet and the VPC.
 
 The durations are in `artifacts/record/ovn-live-migration-<time>.json` and `ovn-live-migration-between-cells-<time>.json`.

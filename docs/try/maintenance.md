@@ -70,10 +70,10 @@ ectoctl status member
 member: Running
 …
 It waits:
-- its host is to be emptied, and this VM is not moved by itself (evictionStrategy: External)
+- its host waits for this VM's controller to replace it (evictionStrategy: External)
 machine member: EvictionRequested=True/HostDrain
 …
-What to do: its controller, or you, make a replacement and delete it.
+What to do: check the drain and the VM's current placement with its controller.
 ```
 
 The VM runs on, and says that it should go. The line with `EvictionRequested=True/HostDrain` is the condition of the

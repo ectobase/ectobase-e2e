@@ -7,6 +7,7 @@ package e2e
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,20 @@ kind: Subnet
 metadata: {namespace: ` + ns + `, name: ` + subnet + `}
 spec: {vpcRef: {name: ` + vpc + `}, ipv4: ` + subnetRange + `}
 `
+
+	// A VM in closedGroup gets nothing but pings of the VMs in pingGroup.
+	pingGroup, closedGroup = "e2e-ping", "e2e-closed"
+	groupsYAML             = `apiVersion: ovn.ectobase.dev/v1alpha1
+kind: SecurityGroup
+metadata: {namespace: ` + ns + `, name: ` + pingGroup + `}
+spec: {vpcRef: {name: ` + vpc + `}, ingress: [{from: {prefix: ` + subnetRange + `}}]}
+---
+apiVersion: ovn.ectobase.dev/v1alpha1
+kind: SecurityGroup
+metadata: {namespace: ` + ns + `, name: ` + closedGroup + `}
+spec: {vpcRef: {name: ` + vpc + `}, ingress: [{from: {group: {name: ` + pingGroup + `}}, ports: [{protocol: ICMP}]}]}
+`
+
 	subnetRef = "{apiGroup: ovn.ectobase.dev, kind: Subnet, name: " + subnet + "}"
 )
 
@@ -52,6 +67,9 @@ func TestOVN(t *testing.T) {
 //   - it keeps its address and its MAC;
 //   - the two reach each other again;
 //   - its device on the old host goes.
+//
+// Before the move vm-l gets a security group that lets only the pings of vm-p in, which it
+// keeps over all moves here and below.
 func testOVN(t *testing.T) {
 	apply(t, ovnYAML)
 	kubectl(t, "-n", ns, "wait", "--for=condition=Ready", "--timeout=2m", harness.ResVPC+"/"+vpc, harness.ResSubnet+"/"+subnet)
@@ -72,6 +90,13 @@ func testOVN(t *testing.T) {
 		}
 	}
 	ping(t, l, peer)
+	ping(t, p, ip)
+
+	apply(t, groupsYAML)
+	kubectl(t, "-n", ns, "wait", "--for=condition=Ready", "--timeout=2m", harness.ResSecurityGroup+"/"+pingGroup, harness.ResSecurityGroup+"/"+closedGroup)
+	inGroup(t, vmL, closedGroup)
+	noPing(t, p, ip)
+	inGroup(t, vmP, pingGroup)
 	ping(t, p, ip)
 
 	moveWithin(t, vmL)
@@ -99,7 +124,37 @@ func testOVNLive(t *testing.T) {
 func testOVNCleanup(t *testing.T) {
 	cleanup(t, vmL, vmP)
 	gone(t, central, harness.ResNetworkInterface, 5*time.Minute)
+	kubectl(t, "-n", ns, "delete", harness.ResSecurityGroup+"/"+pingGroup, harness.ResSecurityGroup+"/"+closedGroup, "--timeout=2m")
 	kubectl(t, "-n", ns, "delete", harness.ResSubnet+"/"+subnet, harness.ResVPC+"/"+vpc, "--wait=false")
 	gone(t, central, harness.ResSubnet, 5*time.Minute)
 	gone(t, central, harness.ResVPC, 5*time.Minute)
+}
+
+// inGroup gives the interface of a VM that runs a security group, in place of those that it has.
+func inGroup(t *testing.T, name, group string) {
+	t.Helper()
+	nic := ""
+	for l := range strings.Lines(kubectl(t, "-n", ns, "get", harness.ResNetworkInterface, "-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{.status.usedBy.name}{"\n"}{end}`)) {
+		if n, vm, _ := strings.Cut(strings.TrimSpace(l), " "); vm == name {
+			nic = n
+		}
+	}
+	if nic == "" {
+		t.Fatalf("no interface says that %s uses it", name)
+	}
+	kubectl(t, "-n", ns, "patch", harness.ResNetworkInterface, nic, "--type", "merge", "-p", `{"spec":{"securityGroups":["`+group+`"]}}`)
+}
+
+// noPing waits until no ping from g gets an answer from ip any more.
+func noPing(t *testing.T, from harness.Guest, ip string) {
+	t.Helper()
+	eventually(t, time.Minute, "no ping from "+from.ID+" to "+ip+" to be answered", func() (bool, string, error) {
+		// It fails if none is answered.
+		out, _, err := env.Console(ctx, from, "ping -c 3 -w 5 "+ip, time.Minute)
+		if err != nil {
+			return false, "", err
+		}
+		tx, rx, ok := harness.PingCount(out)
+		return ok && tx > 0 && rx == 0, out, nil
+	})
 }

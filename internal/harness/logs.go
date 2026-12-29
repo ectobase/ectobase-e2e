@@ -79,7 +79,7 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		}
 		for _, res := range []string{ResMachine, ResComputeCell, ResMachineInstance, ResNetworkAttachment, ResVolumeAttachment,
 			ResFence, ResHost, ResHostProviderStatus, ResVolume, ResVolumePool, ResNetworkPlugin, ResNetwork, ResNetworkLease, ResFabricSubject,
-			ResVPC, ResSubnet, ResNetworkInterface} {
+			ResVPC, ResSubnet, ResSecurityGroup, ResNetworkInterface} {
 			out, err := e.RuntimeKubectl(ctx, c, "get", res, "-A", "-o", "yaml")
 			if IsNotFound(err) {
 				continue
