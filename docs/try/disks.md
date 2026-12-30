@@ -93,7 +93,8 @@ Write to it, read back and check that the VM kept its boot ID.
 
 ```sh
 on_data_disk 'echo "my data" >"$disk" && sync && head -n 1 "$disk"'
-[ "$(boot)" = "$before" ] && echo "it ran on" || echo "it was started again"
+after=$(boot)
+[ -n "$after" ] && [ "$after" = "$before" ] && echo "it ran on"
 ```
 
 ```text
