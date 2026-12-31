@@ -534,11 +534,11 @@
         "provider-local-ephemeral": "provider-local-ephemeral_2"
       },
       "locked": {
-        "lastModified": 1798673495,
-        "narHash": "sha256-zgfvX0V474s021fzJ0jaYJkolzh232NuAVGfuTXcqcM=",
+        "lastModified": 1798739423,
+        "narHash": "sha256-UCd6YOlTRXNvAd5pJR0DGJ8hCYGRfLeiLgKIdehBK9w=",
         "owner": "ectobase",
         "repo": "ectobase-provider-ovn",
-        "rev": "1cb5c9229ac93d1ea15d6e2fadb68c5b8d5c6be1",
+        "rev": "8277111164dc690c2b5df67e0e68590ad7f7fc03",
         "type": "github"
       },
       "original": {
