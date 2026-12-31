@@ -35,6 +35,7 @@ const (
 	ResVPC                 = "vpcs.ovn.ectobase.dev"
 	ResSubnet              = "subnets.ovn.ectobase.dev"
 	ResSecurityGroup       = "securitygroups.ovn.ectobase.dev"
+	ResLoadBalancer        = "loadbalancers.ovn.ectobase.dev"
 	ResNetworkInterface    = "networkinterfaces.ovn.ectobase.dev"
 	ResNetworkAddressClaim = "networkaddressclaims.evpn.ectobase.dev"
 )

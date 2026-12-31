@@ -44,7 +44,9 @@ in `internal/harness/ovn.go`.
 3. vm-l moves offline to the other host of cell-a. It keeps its address and its MAC, and both reach each other again. Its device on the old host is gone.
 4. The host of vm-l is drained, and it moves live. All checks of [the move within a cell](live-migration.md#within-a-cell) hold: vm-p reaches it at the same
    address all the while, except for a short time that is recorded.
+   Before it, each of the two opens a connection to the other one through a load balancer of its own. Both connections go on after the move: in one the target has moved, in
+   the other the client. New connections get through too.
 5. vm-p moves offline to cell-a, and vm-l live to cell-b, with the checks of [the move between two cells](live-migration.md#between-two-cells).
-6. The VMs are deleted. The interfaces that OVN made for them go, then the security groups, the Subnet and the VPC.
+6. The VMs are deleted. The interfaces that OVN made for them go, then the load balancers, the security groups, the Subnet and the VPC.
 
 The durations are in `artifacts/record/ovn-live-migration-<time>.json` and `ovn-live-migration-between-cells-<time>.json`.
