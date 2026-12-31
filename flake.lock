@@ -6,11 +6,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798576610,
-        "narHash": "sha256-63SR6ljciWiarnv0jHhg2r9jUCglxiBdinVwSj4HPzk=",
+        "lastModified": 1798648070,
+        "narHash": "sha256-K8Xr2d0Hjfmho1R6x5nqXj67znvIk5PAGWD5p+RND4o=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "5611b89b60eaaac2c62fab1a624c8aa95843a4fb",
+        "rev": "3a44096e1bff6c2dad90bc485ee4dee3576661f4",
         "type": "github"
       },
       "original": {
@@ -57,17 +57,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798549948,
-        "narHash": "sha256-eXqbfIEB2gVIA1DMn28Af0p/HzqvyFFvEmNoGqyDzqo=",
+        "lastModified": 1798576610,
+        "narHash": "sha256-63SR6ljciWiarnv0jHhg2r9jUCglxiBdinVwSj4HPzk=",
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "2ef29413ecfbbe4d1338d5e2ce3fb913facd450f",
+        "rev": "5611b89b60eaaac2c62fab1a624c8aa95843a4fb",
         "type": "github"
       },
       "original": {
         "owner": "ectobase",
         "repo": "ectobase",
-        "rev": "2ef29413ecfbbe4d1338d5e2ce3fb913facd450f",
+        "rev": "5611b89b60eaaac2c62fab1a624c8aa95843a4fb",
         "type": "github"
       }
     },
@@ -414,11 +414,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1798557545,
-        "narHash": "sha256-9C74tgi5Tk0C/dUQELhNF1PmHXHjvQppg6fSiG1X6B4=",
+        "lastModified": 1798626510,
+        "narHash": "sha256-LMUYlU3wMXbn8PtcMkH9JQj/yH9ltPJI+Yo7kFrYPNc=",
         "owner": "ectobase",
         "repo": "ectobase-provider-cloud-hypervisor",
-        "rev": "a4132a8df6269dac0a52de30b544efbdad219d04",
+        "rev": "4b7805e0876056c074a4742505e659b63caa8c8c",
         "type": "github"
       },
       "original": {
@@ -534,11 +534,11 @@
         "provider-local-ephemeral": "provider-local-ephemeral_2"
       },
       "locked": {
-        "lastModified": 1798557370,
-        "narHash": "sha256-rbcnm6ZsJ279MI6HQ2dwws2KPKH7ToH8PaG1C0NpSDY=",
+        "lastModified": 1798673495,
+        "narHash": "sha256-zgfvX0V474s021fzJ0jaYJkolzh232NuAVGfuTXcqcM=",
         "owner": "ectobase",
         "repo": "ectobase-provider-ovn",
-        "rev": "a9a8f0f5bd1ff74ab9f436a60c8e4293084979f7",
+        "rev": "1cb5c9229ac93d1ea15d6e2fadb68c5b8d5c6be1",
         "type": "github"
       },
       "original": {
