@@ -56,6 +56,9 @@ let
         };
       };
       inCell = certificate: { "/etc/ectobase/cell" = "${pki}/cell/mount/${certificate}"; };
+      # An etcd lets in only who has a certificate of its CA.
+      etcdTLS = etcd: "--client-cert-auth --trusted-ca-file=${pki}/etcd/${etcd}/ca.crt --cert-file=${pki}/etcd/${etcd}/serving.crt --key-file=${pki}/etcd/${etcd}/serving.key";
+      etcdClient = etcd: { "/etc/ectobase/etcd" = "${pki}/etcd/${etcd}/mount"; };
       # The Secret with a provider's certificate for the cells. The ConfigMap of those
       # that it knows is empty: a new provider finds them in central, which stays up.
       servesCells = provider: { "/etc/ectobase/cell-certificate" = "${pki}/providers/mount/${provider}"; };
@@ -101,10 +104,11 @@ let
         # developer's disk made every leader lose its Lease.
         # Central's Kubernetes. Core's apiserver keeps its objects in the same
         # etcd, under groups of its own.
-        etcd-central = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-central --listen-client-urls=http://127.0.0.1:2379 --advertise-client-urls=http://127.0.0.1:2379 --listen-peer-urls=http://127.0.0.1:2380"; };
+        etcd-central = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-central ${etcdTLS "central"} --listen-client-urls=https://127.0.0.1:2379 --advertise-client-urls=https://127.0.0.1:2379 --listen-peer-urls=http://127.0.0.1:2380"; };
         kube-apiserver = boot {
           serviceConfig.ExecStart = lib.concatStringsSep " " [
-            "${pkgs.kubernetes}/bin/kube-apiserver --etcd-servers=http://127.0.0.1:2379 --secure-port=6443 --authorization-mode=RBAC"
+            "${pkgs.kubernetes}/bin/kube-apiserver --etcd-servers=https://127.0.0.1:2379 --secure-port=6443 --authorization-mode=RBAC"
+            "--etcd-cafile=${pki}/etcd/central/ca.crt --etcd-certfile=${pki}/etcd/central/client.crt --etcd-keyfile=${pki}/etcd/central/client.key"
             "--service-cluster-ip-range=10.96.0.0/16 --client-ca-file=${kube}/ca.crt --tls-cert-file=${kube}/apiserver.crt --tls-private-key-file=${kube}/apiserver.key"
             "--service-account-issuer=https://central.e2e --service-account-key-file=${kube}/sa.key --service-account-signing-key-file=${kube}/sa.key"
             "--proxy-client-cert-file=${kube}/front-proxy.crt --proxy-client-key-file=${kube}/front-proxy.key --requestheader-client-ca-file=${kube}/ca.crt"
@@ -122,7 +126,7 @@ let
             + " --controllers=garbage-collector-controller,namespace-controller,serviceaccount-controller,clusterrole-aggregation-controller,certificatesigningrequest-signing-controller";
         };
 
-        central-apiserver = pod "central-ectobase-apiserver-apiserver" { sa = "ectobase-apiserver"; mounts."/etc/ectobase/tls" = "${chart}/secret/ectobase-apiserver-tls"; };
+        central-apiserver = pod "central-ectobase-apiserver-apiserver" { sa = "ectobase-apiserver"; mounts = { "/etc/ectobase/tls" = "${chart}/secret/ectobase-apiserver-tls"; } // etcdClient "central"; };
         central-controllers = pod "central-ectobase-controller-manager-controller-manager" { sa = "ectobase-controller-manager"; };
         evpn-rr = pod "evpn-evpn-rr-rr" { environment.HOST_IP = control; };
         evpn-register = pod "evpn-evpn-register-register" { sa = "evpn-register"; once = true; };
@@ -132,8 +136,8 @@ let
         local-ephemeral-register = pod "local-ephemeral-local-ephemeral-register-register" { sa = "local-ephemeral-register"; once = true; };
         local-ephemeral-volumeprovider = pod "local-ephemeral-local-ephemeral-volumeprovider-volumeprovider" { sa = "local-ephemeral-volumeprovider"; mounts = servesCells "local-ephemeral"; };
 
-        etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell --listen-client-urls=http://127.0.0.1:2479 --advertise-client-urls=http://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
-        cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts."/etc/ectobase/tls" = "${pki}/cell/mount/serving"; };
+        etcd-cell = boot { serviceConfig.ExecStart = "${pkgs.etcd}/bin/etcd --unsafe-no-fsync --data-dir=/var/lib/etcd-cell ${etcdTLS "cell"} --listen-client-urls=https://127.0.0.1:2479 --advertise-client-urls=https://127.0.0.1:2479 --listen-peer-urls=http://127.0.0.1:2480 --initial-advertise-peer-urls=http://127.0.0.1:2480 --initial-cluster=default=http://127.0.0.1:2480"; };
+        cell-apiserver = pod "cell-ectobase-apiserver-apiserver" { mounts = { "/etc/ectobase/tls" = "${pki}/cell/mount/serving"; } // etcdClient "cell"; };
         # The Kubernetes that the cell agent keeps the cell's certificate in is central's here.
         cell-agent = pod "cell-ectobase-cell-agent-cell-agent" { sa = "ectobase-cell-agent"; mounts = inCell "cell-agent"; };
         cell-scheduler = pod "cell-ectobase-cell-scheduler-cell-scheduler" { mounts = inCell "scheduler"; };
