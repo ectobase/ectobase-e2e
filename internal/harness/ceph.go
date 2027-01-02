@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -159,11 +160,17 @@ func containerStopped(state string) error {
 	return nil
 }
 
-// withContainerLog adds the last 50 lines of the container name's log to
-// err (a readiness wait that failed).
+// withContainerLog adds the end of the container name's log to err (a
+// readiness wait that failed), without credentials: CI shows it.
 func withContainerLog(ctx context.Context, name string, err error) error {
-	logs, _ := Run(ctx, "docker", "logs", "--tail", "50", name)
-	return fmt.Errorf("%w\nits log:\n%s", err, logs)
+	logs, logsErr := containerLog(ctx, name, 100)
+	return fmt.Errorf("%w\nits log:\n%s%s", err, withoutCredentials(logs), errText(logsErr))
+}
+
+// containerLog returns the last lines of the container name's log, its
+// standard error included. The container may have stopped.
+func containerLog(ctx context.Context, name string, lines int) (string, error) {
+	return Run(ctx, "sh", "-c", `docker logs --tail "$1" "$0" 2>&1`, name, strconv.Itoa(lines))
 }
 
 // containerExited reads docker inspect's "{{.State.Running}}
