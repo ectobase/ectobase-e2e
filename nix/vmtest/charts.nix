@@ -17,16 +17,18 @@ let
   # The certificates come from pki.sh.
   json = name: value: pkgs.writeText name (builtins.toJSON (value // { certManager.enabled = false; }));
   nowhere = { "vmtest" = "none"; };
+  # No Secret: the units get the files from pki.sh where the chart mounts it (default.nix).
+  etcdTLS.existingSecret = "etcd-client";
   central = json "central.json" {
     image.tag = "vmtest";
     etcd.enabled = false;
-    apiserver.etcdServers = [ "http://127.0.0.1:2379" ];
+    apiserver = { etcdServers = [ "https://127.0.0.1:2379" ]; inherit etcdTLS; };
     controllerManager.flags.metrics-bind-address = "0";
   };
   cell = json "cell.json" {
     image.tag = "vmtest";
     etcd.enabled = false;
-    apiserver = { etcdServers = [ "http://127.0.0.1:2479" ]; securePort = 9443; };
+    apiserver = { etcdServers = [ "https://127.0.0.1:2479" ]; inherit etcdTLS; securePort = 9443; };
     cellAgent.flags = { health-probe-bind-address = ":8181"; metrics-bind-address = "0"; };
     cellScheduler.flags = { health-probe-bind-address = ":8182"; metrics-bind-address = "0"; };
     cellControllerManager.flags = { health-probe-bind-address = ":8183"; metrics-bind-address = "0"; };

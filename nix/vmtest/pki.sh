@@ -7,10 +7,11 @@
 # the kind suite, and what kubeadm does for a control plane:
 #   DIR/kube/          central's kube-apiserver, its clients and front proxy
 #   DIR/cell/          the cell's CA, its apiserver, controllers and admin
+#   DIR/etcd/<etcd>/   central's etcd and the cell's: a CA each, its serving certificate and its clients'
 #   DIR/providers/     the providers' CA, and each provider's certificate for the cells
 #   DIR/host/<host>/   the host's certificate and its volume plugin's
 dir=$1 control=$2; shift 2
-mkdir -p "$dir"/{kube,cell,providers,host}
+mkdir -p "$dir"/{kube,etcd,cell,providers,host}
 
 ca() { # DIR NAME
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 \
@@ -37,6 +38,19 @@ issue "$k" "$k/admin" "/O=system:masters/CN=admin" clientAuth
 issue "$k" "$k/front-proxy" "/CN=front-proxy" clientAuth
 openssl genrsa -out "$k/sa.key" 2048 2>/dev/null
 kubeconfig "$k/admin.kubeconfig" https://127.0.0.1:6443 "$k/ca.crt" "$k/admin"
+
+# Core's chart takes an etcd of one's own only with TLS. Each has a CA of its own, as with the chart's
+# etcds: the certificate for one opens nothing at the other.
+for n in central cell; do
+  e=$dir/etcd/$n
+  mkdir -p "$e/mount"
+  ca "$e" "etcd-$n-ca"
+  issue "$e" "$e/serving" "/CN=etcd" serverAuth,clientAuth "IP:127.0.0.1"
+  issue "$e" "$e/client" "/CN=ectobase-apiserver" clientAuth
+  cp "$e/client.crt" "$e/mount/tls.crt"
+  cp "$e/client.key" "$e/mount/tls.key"
+  cp "$e/ca.crt" "$e/mount/ca.crt"
+done
 
 c=$dir/cell
 ca "$c" cell-ca
