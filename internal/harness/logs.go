@@ -26,17 +26,13 @@ import (
 //   - Ceph's status, blocklist, users, namespaces and log; the registry's
 //     and central's external endpoint's logs; the host's krbd mappings.
 //
-// No file has a credential (withoutCredentials), as CI publishes them.
+// Scrub known credential forms before saving: CI publishes these diagnostics.
 func CollectLogs(ctx context.Context, e *Env, dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := secureLogDir(dir); err != nil {
 		return err
 	}
 	save := func(name, out string, err error) {
-		out = withoutCredentials(out)
-		if err != nil {
-			out += "\nERROR: " + err.Error() + "\n"
-		}
-		_ = os.WriteFile(filepath.Join(dir, name), []byte(out), 0o644)
+		_ = saveLog(dir, name, out, err)
 	}
 	if exists(e.Kubeconfig()) && containerRunning(ctx, ControlPlane) {
 		out, err := e.Kubectl(ctx, "get", "pods", "-A", "-o", "wide")
@@ -136,12 +132,43 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 	return nil
 }
 
-// credentials are the forms in which the collected output has one: a cephx key wherever it
-// stands (ceph auth ls), and the credential of a grant, the same key in base64.
+// secureLogDir also restricts an existing directory: a caller may collect
+// diagnostics twice under the same name.
+func secureLogDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// saveLog replaces an existing diagnostic atomically with a private file.
+// Scrub after appending the error, whose text may contain the same credentials.
+func saveLog(dir, name, out string, runErr error) error {
+	if runErr != nil {
+		out += "\nERROR: " + runErr.Error() + "\n"
+	}
+	f, err := os.CreateTemp(dir, "."+name+".*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }() // it is gone after the rename
+	if _, err := f.WriteString(withoutCredentials(out)); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
+// credentials are the forms in which collected output has a cephx key, a
+// grant credential, or a Cloud Hypervisor one-time migration endpoint token.
 var credentials = []*regexp.Regexp{
 	regexp.MustCompile(`(\bkey(?:: | = |=))[A-Za-z0-9+/]{30,}={0,2}`),
 	regexp.MustCompile(`("?\bcredential"?: ?)"?[A-Za-z0-9+/=]+"?`),
 	regexp.MustCompile(`()\bAQ[A-Za-z0-9+/]{30,}={0,2}`),
+	regexp.MustCompile(`(ch-migrate://[^/\s"',}]+/)[A-Za-z0-9_-]+`),
 }
 
 // withoutCredentials is out with "(removed)" in place of every credential.
