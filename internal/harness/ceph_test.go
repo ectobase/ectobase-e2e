@@ -79,3 +79,14 @@ func TestCephAESArgs(t *testing.T) {
 		t.Errorf("cephAESArgs = %v, want %v", got, want)
 	}
 }
+
+// A container writes why it ended to its standard error.
+func TestWithContainerLog(t *testing.T) {
+	const key = "AQBx0XtnAAAAABAAq3v2m1ZfJw0o8k9y5LxQ+w=="
+	fakeDocker(t, `echo out; echo "ceph-test: not started, key = `+key+`" >&2`)
+	ended := errors.New("the container is not running")
+	err := withContainerLog(t.Context(), CephContainer, ended)
+	if got := err.Error(); !errors.Is(err, ended) || !strings.Contains(got, "out\nceph-test: not started") || strings.Contains(got, key) {
+		t.Errorf("withContainerLog = %q", got)
+	}
+}

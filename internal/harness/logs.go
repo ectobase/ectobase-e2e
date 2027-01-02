@@ -120,16 +120,12 @@ func CollectLogs(ctx context.Context, e *Env, dir string) error {
 		out, err := RBD(ctx, "namespace", "ls", CephPool)
 		fmt.Fprintf(&b, "$ rbd namespace ls %s\n%s%s\n", CephPool, out, errText(err))
 		save("ceph.txt", b.String(), nil)
-		out, err = Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, CephContainer)
-		save("ceph-container.log", out, err)
 	}
-	if containerRunning(ctx, RegistryContainer) {
-		out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, RegistryContainer)
-		save("registry.log", out, err)
-	}
-	if containerRunning(ctx, CentralContainer) {
-		out, err := Run(ctx, "sh", "-c", `docker logs --tail 500 "$0" 2>&1`, CentralContainer)
-		save("central-endpoint.log", out, err)
+	// Also of one that stopped: its log says why.
+	for name, file := range map[string]string{CephContainer: "ceph-container.log", RegistryContainer: "registry.log", CentralContainer: "central-endpoint.log"} {
+		if out, err := containerLog(ctx, name, 500); err == nil {
+			save(file, out, nil)
+		}
 	}
 	ms, err := ListRBDMappings("/sys")
 	save("host-rbd.txt", fmt.Sprintf("%+v\n", ms), err)
