@@ -151,7 +151,7 @@ func saveLog(dir, name, out string, runErr error) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }() // it is gone after the rename
 	if _, err := f.WriteString(withoutCredentials(out)); err != nil {
 		_ = f.Close()
 		return err
